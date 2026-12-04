@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { Initiative } from '@/api/types'
 import { usePatchIssue } from '@/api/mutations'
+import { useWritePending } from '@/api/pending'
 import { NO_TARGET_LABEL, targetNudgeReason } from '@/lib/target-nudge'
 import { Dialog, Field } from './Dialog'
 import { useInteractionLock } from './Live'
@@ -89,8 +90,8 @@ export function EpicTargetPanel({
   // Two weeks out is a starting point, not a default: pre-filled so the common
   // case is one click, and a real editable value, never a silent guess.
   const [due, setDue] = useState(() => dateInputValue(new Date(), 14))
-  const [busy, setBusy] = useState(false)
   const patch = usePatchIssue(project)
+  const pending = useWritePending(patch)
   const toast = useToast()
 
   useInteractionLock(true)
@@ -98,30 +99,24 @@ export function EpicTargetPanel({
   const reason = targetNudgeReason(initiative)
 
   const setTarget = async () => {
-    if (!due || busy) return
-    setBusy(true)
+    if (!due || pending) return
     try {
       await patch.mutateAsync({ id: initiative.id, patch: { due } })
       toast.push({ tone: 'ok', title: `${initiative.id} is due ${due}` })
       onClose()
     } catch (err) {
       toast.error(`Could not set a due date on ${initiative.id}`, err)
-    } finally {
-      setBusy(false)
     }
   }
 
   const markUntimed = async () => {
-    if (busy) return
-    setBusy(true)
+    if (pending) return
     try {
       await patch.mutateAsync({ id: initiative.id, patch: { labelsAdd: [NO_TARGET_LABEL] } })
       toast.push({ tone: 'ok', title: `${initiative.id} marked untimed` })
       onClose()
     } catch (err) {
       toast.error(`Could not label ${initiative.id} ${NO_TARGET_LABEL}`, err)
-    } finally {
-      setBusy(false)
     }
   }
 
@@ -137,7 +132,7 @@ export function EpicTargetPanel({
             type="button"
             className="btn btn-quiet"
             data-secondary
-            disabled={busy}
+            disabled={pending}
             onClick={() => {
               onDismiss(initiative.id)
               onClose()
@@ -149,7 +144,7 @@ export function EpicTargetPanel({
             type="button"
             className="btn btn-quiet"
             data-secondary
-            disabled={busy}
+            disabled={pending}
             onClick={() => void markUntimed()}
           >
             Not time-boxed
@@ -157,13 +152,13 @@ export function EpicTargetPanel({
           <button
             type="button"
             className="btn"
-            disabled={!due || busy}
-            style={due && !busy
+            disabled={!due || pending}
+            style={due && !pending
               ? { background: 'var(--accent)', color: 'var(--accent-text)', boxShadow: 'none' }
               : { opacity: 0.5 }}
             onClick={() => void setTarget()}
           >
-            {busy ? 'Saving…' : 'Set target'}
+            {pending ? 'Saving…' : 'Set target'}
           </button>
         </>
       }

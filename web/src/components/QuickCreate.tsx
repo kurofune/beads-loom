@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import type { CreateIssueRequest, Issue, IssueType, Priority } from '@/api/types'
 import { useCreateIssue } from '@/api/mutations'
 import { useProjectSchema, useWriteBlock } from '@/api/hooks'
+import { useWritePending } from '@/api/pending'
 import { priorityLabel } from '@/lib/beads'
 import { Dialog, Field } from './Dialog'
 import { ReadOnlyNote } from './ReadOnlyBadge'
@@ -50,6 +51,7 @@ export function QuickCreate({
   onCreated: (id: string) => void
 }) {
   const create = useCreateIssue(project)
+  const pending = useWritePending(create)
   const { types } = useProjectSchema(project)
   const writeBlock = useWriteBlock(project)
   const toast = useToast()
@@ -64,7 +66,6 @@ export function QuickCreate({
   const [design, setDesign] = useState('')
   const [notes, setNotes] = useState('')
   const [estimate, setEstimate] = useState('')
-  const [busy, setBusy] = useState(false)
   const [menu, setMenu] = useState<{ kind: 'type' | 'priority' | 'parent' | 'labels'; anchor: DOMRect } | null>(null)
 
   const labelRules = useLabelRules()
@@ -81,8 +82,7 @@ export function QuickCreate({
   )
 
   const submit = async () => {
-    if (!title.trim() || busy || writeBlock) return
-    setBusy(true)
+    if (!title.trim() || pending || writeBlock) return
     const body: CreateIssueRequest = {
       title: title.trim(),
       type,
@@ -103,8 +103,6 @@ export function QuickCreate({
       onCreated(created.id)
     } catch (err) {
       toast.error('Could not create the issue', err)
-    } finally {
-      setBusy(false)
     }
   }
 
@@ -130,16 +128,16 @@ export function QuickCreate({
             <button
               type="button"
               className="btn"
-              disabled={!title.trim() || busy || Boolean(writeBlock)}
+              disabled={!title.trim() || pending || Boolean(writeBlock)}
               title={writeBlock ?? undefined}
               style={
-                title.trim() && !busy && !writeBlock
+                title.trim() && !pending && !writeBlock
                   ? { background: 'var(--accent)', color: 'var(--accent-text)', boxShadow: 'none' }
                   : { opacity: 0.5 }
               }
               onClick={() => void submit()}
             >
-              {busy ? 'Creating…' : 'Create issue'}
+              {pending ? 'Creating…' : 'Create issue'}
             </button>
           </>
         }

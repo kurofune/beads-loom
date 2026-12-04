@@ -242,7 +242,7 @@ describe('EpicTargetPanel', () => {
 
     // Disabling the buttons is only half of it: the date field stays enabled,
     // so Enter reaches setTarget directly and a leaning-on-Enter manager would
-    // fire a second write that races the first. The busy guard is what stops it.
+    // fire a second write that races the first. The pending guard is what stops it.
     await act(async () => {
       dateField().dispatchEvent(
         new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),

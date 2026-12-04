@@ -42,6 +42,7 @@ cleanup target. Supersede, don't delete.
 | Sidebar project order is a browser-local preference (`loom.projectOrder`), applied to the one project list `App.tsx` hands every consumer. `config.yaml` is never written; unplaced projects follow in config order. | loom-0te, `web/src/lib/project-order.ts` |
 | Loom publishes as the public repo `kurofune/beads-loom` (module `github.com/kurofune/beads-loom`, binary `loom`) under the MIT license. It is the one repo: it starts from one clean first commit of a HEAD that passes `scripts/check-public.sh`, carries the harness and the backlog, and `kurofune/loom` is archived. | Operator ruling 2026-11-01 (supersedes the export-tree ruling of 2026-10-31), loom-baf, loom-pxg |
 | The write-target check counts every loopback address (127.0.0.0/8, `::1`, `localhost`) on the same port as one server. Two servers split only by IPv4 versus IPv6 loopback on one port are out of scope. | Operator ruling 2026-10-31, loom-e6g |
+| A write in flight shows from its mutation's pending state through `useWritePending(...mutations)`: in-flight labels, disabled buttons and the second-submit guard all read it. A component keeps no `busy` state or ref of its own. | lm-eu8, `web/src/api/pending.ts`, `web/src/components/WriteInFlight.test.tsx` |
 
 ## Open questions — NOT settled
 
