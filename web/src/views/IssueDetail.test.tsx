@@ -29,6 +29,7 @@ vi.mock('@/lib/recent', () => ({ rememberIssue: () => undefined }))
 vi.mock('@/components/CommentComposer', () => ({ CommentComposer: () => null }))
 vi.mock('@/components/CloseDialog', () => ({ CloseDialog: () => null }))
 vi.mock('@/components/EditMenu', () => ({ EditMenu: () => null }))
+vi.mock('@/components/IssueCommits', () => ({ IssueCommits: () => null }))
 
 const explanation = 'closed 2 in 14d, 9 remain, due in 10d — required rate 0.90/day; achieving 16% of it (at-risk)'
 

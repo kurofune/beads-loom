@@ -11,6 +11,7 @@ import { Section } from '@/components/DetailSection'
 import { useLabelRules } from '@/components/labels'
 import { useIntegrations } from '@/integrations'
 import { InitiativeHealth } from '@/components/InitiativeHealth'
+import { IssueCommits } from '@/components/IssueCommits'
 import { CloseDialog } from '@/components/CloseDialog'
 import { EditMenu } from '@/components/EditMenu'
 import { useToast } from '@/components/Toast'
@@ -628,6 +629,8 @@ function SheetBody({
         {mounted.detailSections.map((section) => (
           <section.component key={section.id} project={project} issueId={issue.id} onOpenIssue={onNavigate} />
         ))}
+
+        <IssueCommits project={project} id={issue.id} />
 
         <Section legend="Comments">
           {issue.comments.length > 0 && (

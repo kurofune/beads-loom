@@ -34,6 +34,7 @@ describe('mock mode', () => {
       discoveryRescan: () => api.discoveryRescan(),
       issues: () => api.issues(project),
       issue: () => api.issue(project, id),
+      issueCommits: () => api.issueCommits(project, id),
       stats: () => api.stats(project),
       schema: () => api.schema(project),
       initiatives: () => api.initiatives(project, false),

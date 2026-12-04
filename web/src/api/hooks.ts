@@ -18,6 +18,7 @@ import type {
   InitiativeUpdatesResponse,
   QueryResult,
   StaleResponse,
+  IssueCommits,
   IssueDetail,
   IssueFilter,
   IssueList,
@@ -38,6 +39,7 @@ export const qk = {
   // and per-keystroke, and must not evict a mounted view's accumulated pages.
   issueSearch: (project: string, q: string) => ['issue-search', project, q] as const,
   issue: (project: string, id: string) => ['issue', project, id] as const,
+  issueCommits: (project: string, id: string) => ['issue', project, id, 'commits'] as const,
   stats: (project: string) => ['stats', project] as const,
   schema: (project: string) => ['schema', project] as const,
   initiatives: (project: string, includeClosed: boolean) =>
@@ -331,6 +333,24 @@ export function useIssue(
     queryKey: qk.issue(project, id ?? ''),
     queryFn: () => api.issue(project, id!),
     retry,
+    enabled: Boolean(project && id),
+    staleTime: 5_000,
+  })
+}
+
+/**
+ * The commits whose message names an issue, newest first. Its key sits under
+ * `qk.issue`, so whatever invalidates the issue's detail refetches it too. Not
+ * retried: a failure renders nothing, and the next invalidation asks again.
+ */
+export function useIssueCommits(
+  project: string,
+  id: string,
+): UseQueryResult<IssueCommits, ApiError> {
+  return useQuery<IssueCommits, ApiError>({
+    queryKey: qk.issueCommits(project, id),
+    queryFn: () => api.issueCommits(project, id),
+    retry: false,
     enabled: Boolean(project && id),
     staleTime: 5_000,
   })
