@@ -188,7 +188,9 @@ discovery:                      # finds beads workspaces you did not list
   roots: [".", "~"]             # required when enabled; "." = working directory, ~ expanded
   depth: 3                      # directory levels below each root (1-10), default 3
   exclude: []                   # extra globs; dot-dirs, node_modules, vendor, dist,
-                                #   build, target and .Trash are always skipped
+                                #   build, target and .Trash are always skipped, and
+                                #   so is every linked git worktree (list one under
+                                #   projects: to keep it)
   interval: 5m                  # rescan cadence, minimum 30s, default 5m
 ```
 

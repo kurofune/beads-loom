@@ -276,7 +276,10 @@ inside a `bd init` workspace shows that workspace with no config file.
 ### Project auto-discovery
 
 When `discovery.enabled`, Loom scans the roots for directories containing
-`.beads/metadata.json` (never descending into a found project), merges them into
+`.beads/metadata.json` (never descending into a found project), leaves out
+linked git worktrees (a `.git` file whose gitdir is a `.git/worktrees/<name>`
+admin dir; a worktree has no Dolt server of its own) while keeping main
+checkouts and submodules, merges them into
 the registry as `source: "discovered"` — explicit config wins on any name or
 workdir collision — and rescans every `interval`. Membership changes are pushed
 over SSE as `projects-changed`. Discovered projects can be hidden/unhidden from
