@@ -414,6 +414,83 @@ const DJINN_ISSUES: Issue[] = [
   }),
 ]
 
+/**
+ * A project whose harness steps each bead through its own statuses
+ * (`bd config set status.custom "implementing:wip,checking:wip,..."`), so the
+ * mock board shows those steps as columns between In progress and Blocked.
+ * `checking` is deliberately empty: a step keeps its column with no card in it.
+ */
+const FORGE_SCHEMA: ProjectSchema = {
+  statuses: [
+    ...BUILTIN_SCHEMA.statuses,
+    { name: 'implementing', category: 'wip' },
+    { name: 'checking', category: 'wip' },
+    { name: 'reviewing', category: 'wip' },
+    { name: 'landing', category: 'wip' },
+  ],
+  types: BUILTIN_SCHEMA.types,
+}
+
+const FORGE_ISSUES: Issue[] = [
+  issue({
+    id: 'forge-k2p',
+    title: 'Rate-limit the webhook relay per tenant',
+    type: 'feature',
+    status: 'open',
+    priority: 1,
+    ready: true,
+  }),
+  issue({
+    id: 'forge-m8d',
+    title: 'Retry queue drops jobs scheduled across a DST change',
+    type: 'bug',
+    status: 'implementing',
+    priority: 0,
+    assignee: 'builder-1',
+    updated: ago(12),
+    ready: false,
+  }),
+  issue({
+    id: 'forge-q4w',
+    title: 'Structured logs for the ingest worker',
+    type: 'task',
+    status: 'implementing',
+    priority: 2,
+    assignee: 'builder-2',
+    updated: ago(25),
+    ready: false,
+  }),
+  issue({
+    id: 'forge-t7n',
+    title: 'Move secrets loading behind one interface',
+    type: 'chore',
+    status: 'reviewing',
+    priority: 2,
+    assignee: 'reviewer',
+    updated: ago(40),
+    ready: false,
+  }),
+  issue({
+    id: 'forge-v1c',
+    title: 'Paginate the audit log export',
+    type: 'feature',
+    status: 'landing',
+    priority: 2,
+    updated: ago(5),
+    ready: false,
+  }),
+  issue({
+    id: 'forge-z9a',
+    title: 'Health endpoint reports the build sha',
+    type: 'task',
+    status: 'closed',
+    priority: 3,
+    updated: ago(60 * 3),
+    closed: ago(60 * 3),
+    ready: false,
+  }),
+]
+
 /** Derived, not hand-written — otherwise the sidebar counts drift away from
  *  the rows the mock actually serves and the fixture stops being a useful
  *  rehearsal of the real thing. */
@@ -451,6 +528,18 @@ const PROJECTS: Project[] = [
     writeReason: '',
     integrations: { djinn: { capabilities: ['runs', 'evidence', 'dispatch'] } },
     health: healthOf(DJINN_ISSUES),
+  },
+  {
+    name: 'forge',
+    db: 'forge',
+    workdir: '~/code/forge',
+    source: 'config',
+    reachable: true,
+    reason: '',
+    writable: true,
+    writeReason: '',
+    integrations: {},
+    health: healthOf(FORGE_ISSUES),
   },
   {
     name: 'game',
@@ -505,8 +594,17 @@ const MOCK_ROWS = Number(import.meta.env.VITE_MOCK_ROWS ?? 0) || 0
 const BY_PROJECT: Record<string, Issue[]> = {
   loom: padded(LOOM_ISSUES, MOCK_ROWS),
   djinn: DJINN_ISSUES,
+  forge: FORGE_ISSUES,
   'game': [],
 }
+
+/** Every other project offers bd's built-ins plus one status and one type of its own. */
+const DEFAULT_SCHEMA: ProjectSchema = {
+  statuses: [...BUILTIN_SCHEMA.statuses, { name: 'in_review', category: 'active' }],
+  types: [...BUILTIN_SCHEMA.types, 'rfc'],
+}
+
+const SCHEMA_BY_PROJECT: Record<string, ProjectSchema> = { forge: FORGE_SCHEMA }
 
 const MARKDOWN_BLURB: Record<string, Partial<IssueDetail>> = {
   'loom-3ft': {
@@ -799,11 +897,7 @@ export const mockClient: LoomClient = {
 
   stats: (project: string) => delay(statsFor(BY_PROJECT[project] ?? [])),
 
-  schema: () =>
-    delay<ProjectSchema>({
-      statuses: [...BUILTIN_SCHEMA.statuses, { name: 'in_review', category: 'active' }],
-      types: [...BUILTIN_SCHEMA.types, 'rfc'],
-    }),
+  schema: (project: string) => delay<ProjectSchema>(SCHEMA_BY_PROJECT[project] ?? DEFAULT_SCHEMA),
 
   initiatives: (project: string, includeClosed: boolean) => {
     const all = BY_PROJECT[project] ?? []

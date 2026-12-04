@@ -1,4 +1,4 @@
-import type { Issue, IssueStatus } from '@/api/types'
+import { BUILTIN_SCHEMA, type Issue, type IssueStatus, type StatusDef } from '@/api/types'
 import { statusLabel } from './beads'
 // Column order is the shared issue-ordering rule, not a board-local one: the
 // Backlog's status groups ask the same question and must get the same answer.
@@ -9,8 +9,33 @@ import { sortFor } from './ordering'
  * Pure, so the column rules and the navigation model are testable without a DOM.
  */
 
-/** Left-to-right flow of work, per the phase-2 work package. */
-export const BOARD_COLUMNS: IssueStatus[] = ['open', 'in_progress', 'blocked', 'closed']
+/**
+ * The board's left-to-right flow, as slots. A `builtin` slot is one of bd's own
+ * statuses; a `custom` slot stands for every project-defined status of that
+ * category, in the order the project's schema lists them — so a harness that
+ * steps beads through `implementing`, `checking`, `reviewing` reads as columns
+ * between In progress and Blocked. `whenUsed` slots appear only while a card
+ * sits in them; custom slots always appear, so an empty step still shows.
+ */
+type FlowSlot =
+  | { kind: 'builtin'; status: IssueStatus; whenUsed?: true }
+  | { kind: 'custom'; category: string }
+
+const BOARD_FLOW: FlowSlot[] = [
+  { kind: 'builtin', status: 'open' },
+  { kind: 'custom', category: 'active' },
+  { kind: 'builtin', status: 'in_progress' },
+  { kind: 'custom', category: 'wip' },
+  { kind: 'builtin', status: 'blocked' },
+  { kind: 'builtin', status: 'hooked', whenUsed: true },
+  { kind: 'builtin', status: 'closed' },
+  { kind: 'custom', category: 'done' },
+]
+
+/** The columns every board shows, whatever its project or cards. */
+export const BOARD_COLUMNS: IssueStatus[] = BOARD_FLOW.flatMap((slot) =>
+  slot.kind === 'builtin' && !slot.whenUsed ? [slot.status] : [],
+)
 
 /**
  * The page the board asks for, rather than inheriting the server's.
@@ -154,16 +179,33 @@ export function laneShowsColumns(mode: SwimlaneMode, lane: Pick<Swimlane, 'count
   return mode !== 'epic' || lane.count > 0
 }
 
-/** Which statuses get a column: the fixed flow, plus any other status in use. */
-export function visibleStatuses(issues: Issue[]): IssueStatus[] {
+const BUILTIN_STATUSES = new Set<IssueStatus>(BUILTIN_SCHEMA.statuses.map((s) => s.name))
+
+/**
+ * Which statuses get a column, left to right: the project's status flow (see
+ * BOARD_FLOW), then any other status a card uses, by name. With no schema the
+ * project is taken to have only bd's built-in statuses.
+ */
+export function visibleStatuses(
+  issues: Issue[],
+  schema: StatusDef[] = BUILTIN_SCHEMA.statuses,
+): IssueStatus[] {
   const used = new Set(issues.map((i) => i.status))
-  // Anything else a project actually uses — bd's rarer statuses (`hooked`) and
-  // project-defined ones alike — still needs somewhere to live, unless we have
-  // deliberately withheld a column from it.
-  const extra = [...used].filter(
-    (s) => !BOARD_COLUMNS.includes(s) && !HIDDEN_STATUSES.includes(s),
+  const custom = schema.filter((s) => !BUILTIN_STATUSES.has(s.name))
+
+  const flow = BOARD_FLOW.flatMap((slot) =>
+    slot.kind === 'builtin'
+      ? !slot.whenUsed || used.has(slot.status)
+        ? [slot.status]
+        : []
+      : custom.filter((s) => s.category === slot.category).map((s) => s.name),
   )
-  return [...BOARD_COLUMNS, ...extra.sort()]
+  const placed = new Set(flow)
+  // Anything else a card actually uses — a custom status outside the flow's
+  // categories, or one the schema does not list — still needs somewhere to
+  // live, unless we have deliberately withheld a column from it.
+  const extra = [...used].filter((s) => !placed.has(s) && !HIDDEN_STATUSES.includes(s))
+  return [...placed, ...extra.sort()]
 }
 
 function toColumns(issues: Issue[], statuses: IssueStatus[]): BoardColumn[] {

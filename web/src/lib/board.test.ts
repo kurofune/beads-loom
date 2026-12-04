@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { Issue, IssueStatus, Priority } from '@/api/types'
+import { BUILTIN_SCHEMA, type Issue, type IssueStatus, type Priority, type StatusDef } from '@/api/types'
 import {
   BOARD_COLUMNS,
   boardOrder,
@@ -163,6 +163,125 @@ describe('visibleStatuses', () => {
     // fall through the custom-status branch and grow a column at the far right.
     expect(visibleStatuses([mk({ status: 'deferred' })])).toEqual(BOARD_COLUMNS)
     expect(visibleStatuses([mk({ status: 'pinned' })])).toEqual(BOARD_COLUMNS)
+  })
+})
+
+describe('visibleStatuses with a project schema', () => {
+  const def = (name: string, category: string): StatusDef => ({ name, category })
+  const schema = (...custom: StatusDef[]): StatusDef[] => [...BUILTIN_SCHEMA.statuses, ...custom]
+
+  // Listed out of alphabetical order on purpose, so a sort cannot pass for the
+  // schema's own order.
+  const steps = schema(
+    def('implementing', 'wip'),
+    def('checking', 'wip'),
+    def('reviewing', 'wip'),
+    def('landing', 'wip'),
+  )
+
+  it('is the built-in flow when no schema is given, or one with no custom statuses', () => {
+    const issues = [mk({ status: 'open' }), mk({ status: 'in_progress' })]
+    expect(visibleStatuses(issues)).toEqual(['open', 'in_progress', 'blocked', 'closed'])
+    expect(visibleStatuses(issues, BUILTIN_SCHEMA.statuses)).toEqual(visibleStatuses(issues))
+  })
+
+  it('puts the wip steps between In progress and Blocked, in schema order, with no cards in them', () => {
+    expect(visibleStatuses([], steps)).toEqual([
+      'open',
+      'in_progress',
+      'implementing',
+      'checking',
+      'reviewing',
+      'landing',
+      'blocked',
+      'closed',
+    ])
+  })
+
+  it('lays out every group of the flow in order', () => {
+    const full = schema(
+      def('zz_done', 'done'),
+      def('triaged', 'active'),
+      def('verifying', 'wip'),
+      def('accepted', 'active'),
+      def('archived', 'done'),
+      def('building', 'wip'),
+      def('icebox', 'frozen'),
+      def('limbo', ''),
+      def('parked', 'frozen'),
+    )
+    const issues = [
+      mk({ status: 'hooked' }),
+      mk({ status: 'limbo' }),
+      mk({ status: 'icebox' }),
+      mk({ status: 'unlisted' as IssueStatus }),
+      mk({ status: 'deferred' }),
+      mk({ status: 'pinned' }),
+    ]
+    expect(visibleStatuses(issues, full)).toEqual([
+      'open',
+      'triaged',
+      'accepted',
+      'in_progress',
+      'verifying',
+      'building',
+      'blocked',
+      'hooked',
+      'closed',
+      'zz_done',
+      'archived',
+      'icebox',
+      'limbo',
+      'unlisted',
+    ])
+  })
+
+  it('shows hooked between Blocked and Closed, and only while a card is hooked', () => {
+    expect(visibleStatuses([mk({ status: 'hooked' })], steps)).toEqual([
+      'open',
+      'in_progress',
+      'implementing',
+      'checking',
+      'reviewing',
+      'landing',
+      'blocked',
+      'hooked',
+      'closed',
+    ])
+    expect(visibleStatuses([mk({ status: 'hooked' })])).toEqual([
+      'open',
+      'in_progress',
+      'blocked',
+      'hooked',
+      'closed',
+    ])
+    expect(visibleStatuses([], steps)).not.toContain('hooked')
+  })
+
+  it('gives a custom status outside the flow a column only when a card uses it', () => {
+    const odd = schema(def('icebox', 'frozen'), def('limbo', ''))
+    expect(visibleStatuses([], odd)).toEqual(BOARD_COLUMNS)
+    expect(visibleStatuses([mk({ status: 'limbo' })], odd)).toEqual([...BOARD_COLUMNS, 'limbo'])
+  })
+
+  it('places a step a card is in once, at its place in the flow', () => {
+    expect(visibleStatuses([mk({ status: 'reviewing' }), mk({ status: 'landing' })], steps)).toEqual(
+      visibleStatuses([], steps),
+    )
+  })
+
+  it('never gives deferred or pinned a column, whatever the schema says', () => {
+    const statuses = visibleStatuses(
+      [mk({ status: 'deferred' }), mk({ status: 'pinned' })],
+      schema(def('implementing', 'wip')),
+    )
+    expect(statuses).not.toContain('deferred')
+    expect(statuses).not.toContain('pinned')
+  })
+
+  it('takes a built-in status in the schema as the built-in, whatever category it carries', () => {
+    const relisted = [...BUILTIN_SCHEMA.statuses, def('blocked', 'done'), def('deferred', 'wip')]
+    expect(visibleStatuses([], relisted)).toEqual(BOARD_COLUMNS)
   })
 })
 

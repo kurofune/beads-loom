@@ -13,7 +13,7 @@ import {
 } from '@dnd-kit/core'
 import clsx from 'clsx'
 import type { Issue, IssueStatus, Project } from '@/api/types'
-import { useInitiatives, useIssues } from '@/api/hooks'
+import { useInitiatives, useIssues, useProjectSchema } from '@/api/hooks'
 import { usePatchIssue, useReopenIssue } from '@/api/mutations'
 import { TopBar } from '@/components/TopBar'
 import { BoardCard } from '@/components/BoardCard'
@@ -135,7 +135,8 @@ export function BoardView({ projects }: { projects: Project[] }) {
     () => filterByCloseWindow(scoped, closedWindow),
     [scoped, closedWindow],
   )
-  const statuses = useMemo(() => visibleStatuses(windowed), [windowed])
+  const schema = useProjectSchema(projectName).statuses
+  const statuses = useMemo(() => visibleStatuses(windowed, schema), [windowed, schema])
   const lanes = useMemo(
     () => buildLanes(windowed, lanesMode, statuses),
     [windowed, lanesMode, statuses],

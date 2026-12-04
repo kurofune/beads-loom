@@ -4,7 +4,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '@/api/client'
-import type { Initiative, Issue, Project } from '@/api/types'
+import { BUILTIN_SCHEMA, type Initiative, type Issue, type Project, type ProjectSchema } from '@/api/types'
 import { ToastProvider } from '@/components/Toast'
 import { IntegrationRoots } from '@/integrations'
 import { BoardView } from './BoardView'
@@ -92,8 +92,10 @@ async function renderBoard(
   initiatives: Initiative[] = [],
   /** Rows the server says match — larger than `issues` means the page truncated. */
   total = issues.length,
+  schema: ProjectSchema = BUILTIN_SCHEMA,
 ): Promise<HTMLElement> {
   vi.spyOn(api, 'issues').mockResolvedValue({ issues, total })
+  vi.spyOn(api, 'schema').mockResolvedValue(schema)
   vi.spyOn(api, 'initiatives').mockResolvedValue({ initiatives })
 
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -180,6 +182,56 @@ describe('BoardView', () => {
       // Still a floor, so a narrow window scrolls rather than crushing them.
       expect(column.style.minWidth).not.toBe('')
     }
+  })
+
+  describe('columns follow the project status flow (lm-78t)', () => {
+    const columnOrder = (container: HTMLElement) =>
+      [...container.querySelectorAll<HTMLElement>('div[data-status] > header')].map(
+        (header) => header.querySelector('.dot + span')?.textContent,
+      )
+
+    it('shows a project\'s wip steps between In progress and Blocked, empty ones included', async () => {
+      const steps: ProjectSchema = {
+        ...BUILTIN_SCHEMA,
+        statuses: [
+          ...BUILTIN_SCHEMA.statuses,
+          { name: 'implementing', category: 'wip' },
+          { name: 'checking', category: 'wip' },
+          { name: 'reviewing', category: 'wip' },
+          { name: 'landing', category: 'wip' },
+        ],
+      }
+      const container = await renderBoard(
+        [
+          issue({ id: 'todo' }),
+          issue({ id: 'building', status: 'implementing' }),
+          issue({ id: 'shipping', status: 'landing' }),
+        ],
+        [],
+        undefined,
+        steps,
+      )
+
+      expect(columnOrder(container)).toEqual([
+        'Open',
+        'In progress',
+        'Implementing',
+        'Checking',
+        'Reviewing',
+        'Landing',
+        'Blocked',
+        'Closed',
+      ])
+      expect(container.querySelector('div[data-status="implementing"] [data-card="building"]')).not.toBeNull()
+      expect(container.querySelector('div[data-status="landing"] [data-card="shipping"]')).not.toBeNull()
+      expect(columnHeader(container, 'checking')).toContain('0')
+    })
+
+    it('keeps the four built-in columns for a project with no custom statuses', async () => {
+      const container = await renderBoard([issue({ id: 'todo' }), issue({ id: 'wip', status: 'in_progress' })])
+
+      expect(columnOrder(container)).toEqual(['Open', 'In progress', 'Blocked', 'Closed'])
+    })
   })
 
   it('shows a topbar nudge counting only close-eligible initiatives', async () => {

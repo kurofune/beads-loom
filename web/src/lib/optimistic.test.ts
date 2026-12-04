@@ -252,6 +252,17 @@ describe('boardDropIntent', () => {
     expect(boardDropIntent('all::open', 'open')).toEqual({ kind: 'none' })
   })
 
+  it('writes a project step the way it writes any other column', () => {
+    expect(boardDropIntent('all::reviewing', 'implementing')).toEqual({
+      kind: 'patch',
+      patch: { status: 'reviewing' },
+    })
+    expect(boardDropIntent('epic-a::implementing', 'closed')).toEqual({
+      kind: 'reopen',
+      then: { status: 'implementing' },
+    })
+  })
+
   it('does nothing for a drop that lands nowhere actionable', () => {
     expect(boardDropIntent('', 'open')).toEqual({ kind: 'none' })
     expect(boardDropIntent('not-a-column', 'open')).toEqual({ kind: 'none' })

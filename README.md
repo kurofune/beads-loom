@@ -309,6 +309,24 @@ Reads: `GET /api/projects/{p}/initiative-updates` (one summary per epic, one
 request for the whole table) and `GET /api/projects/{p}/initiatives/{epic}/updates`
 (one epic's history, newest first, each with its `bodySha`).
 
+### Steps on the Board
+
+The Board has one column per status. To see each step your work goes through
+rather than a single **In progress** column, define the steps as custom
+statuses in the project, then move beads through them with
+`bd update <id> --status=<step>`:
+
+```bash
+bd config set status.custom "implementing:wip,checking:wip,reviewing:wip,landing:wip"
+```
+
+Columns run left to right: Open, your `active` statuses, In progress, your
+`wip` statuses (the steps), Blocked, Hooked (only while a bead is hooked),
+Closed, your `done` statuses, then any other status a bead uses, by name. Custom
+statuses keep the order you list them in, and an `active`, `wip` or `done`
+status has a column even with no bead in it. Reload the page after changing
+the list. Deferred and pinned beads stay off the Board; the Backlog shows them.
+
 ## Troubleshooting
 
 **"no `.beads/dolt-server.port` (dolt server not running?)"**
