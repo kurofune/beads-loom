@@ -117,6 +117,13 @@ export interface Project {
    * degrades instead of throwing on `health.open`.
    */
   health: ProjectHealth | null
+  /**
+   * True exactly when the project is reported reachable and health is null:
+   * not checked yet, or up with its counts not known yet. Absent otherwise.
+   * Mirrors the SSE frame's pending. Truth: internal/httpapi/api.go
+   * projectResponse.
+   */
+  pending?: boolean
 }
 
 /** One optional integration's state for one project. */

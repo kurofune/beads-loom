@@ -241,11 +241,16 @@ type projectResponse struct {
 	// project has and what each can do here. Never null.
 	Integrations map[string]registry.Capabilities `json:"integrations"`
 	Health       *queries.Health                  `json:"health"`
+	// Pending is true exactly when the project is reported reachable and its
+	// health is null: not checked yet, or up with its counts not known yet.
+	Pending bool `json:"pending,omitempty"`
 }
 
 // handleProjects reports every configured project. An unreachable project is a
 // normal, per-project degraded state: it comes back with reachable=false, a
-// reason, and a null health block, never a failed request.
+// reason, and a null health block, never a failed request. A project the
+// registry has not checked yet is reported as the SSE snapshot reports it: up
+// and pending, without a counts query.
 func (s *Server) handleProjects(w http.ResponseWriter, r *http.Request) {
 	snap := s.reg.Snapshot()
 	out := make([]projectResponse, 0, len(snap))
@@ -256,49 +261,59 @@ func (s *Server) handleProjects(w http.ResponseWriter, r *http.Request) {
 			source = registry.SourceConfig
 		}
 		item := projectResponse{
-			Name:      p.Name,
-			DB:        p.Database,
-			Workdir:   p.Workdir,
-			Source:    source,
-			Reachable: p.Reachable,
-			Reason:    p.Reason,
+			Name:    p.Name,
+			DB:      p.Database,
+			Workdir: p.Workdir,
+			Source:  source,
 
 			Writable:    p.Writable,
 			WriteReason: p.WriteReason,
 		}
 		item.Integrations = integrationsResponse(p.Integrations)
-		if p.Reachable {
-			// Prefer the poller's cache: it is recomputed on every hash change
-			// and reachability transition, so it is fresh without this handler
-			// running a stats query per project per request.
-			if s.monitor != nil {
-				if h, ok := s.monitor.Health(p.Name); ok {
-					item.Health = &h
-					out = append(out, item)
-					continue
-				}
-			}
-
-			// Cache miss (no poller, or it has not completed a cycle yet).
-			stats, err := s.stats(r.Context(), p.Name)
-			if errors.Is(err, registry.ErrQueryTimeout) || errors.Is(err, registry.ErrStoreBusy) {
-				// The server answered but the counts are slow, or bd holds the
-				// embedded store while it writes: the project is up, its health
-				// is just not known yet.
-				s.log.Warn("project health query not ready", "project", p.Name, "err", err)
-			} else if err != nil {
-				// Degrade this one project; the rest of the list still renders.
-				s.log.Warn("project health query failed", "project", p.Name, "err", err)
-				item.Reachable = false
-				item.Reason = err.Error()
-			} else {
-				h := stats.Health()
-				item.Health = &h
-			}
+		switch p.Reachability {
+		case registry.NotChecked:
+			item.Reachable = true
+		case registry.Up:
+			item.Health, item.Reason = s.projectHealth(r.Context(), p.Name)
+			item.Reachable = item.Reason == ""
+		case registry.Down:
+			item.Reason = p.Reason
 		}
+		item.Pending = item.Reachable && item.Health == nil
 		out = append(out, item)
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// projectHealth returns the counts of a project the registry found up, or nil
+// when they are not known yet. A non-empty reason means the counts query found
+// the project down after all.
+func (s *Server) projectHealth(ctx context.Context, project string) (*queries.Health, string) {
+	// Prefer the poller's cache: it is recomputed on every hash change and
+	// reachability transition, so it is fresh without this handler running a
+	// stats query per project per request.
+	if s.monitor != nil {
+		if h, ok := s.monitor.Health(project); ok {
+			return &h, ""
+		}
+	}
+
+	// Cache miss (no poller, or it has not completed a cycle yet).
+	stats, err := s.stats(ctx, project)
+	if errors.Is(err, registry.ErrQueryTimeout) || errors.Is(err, registry.ErrStoreBusy) {
+		// The server answered but the counts are slow, or bd holds the
+		// embedded store while it writes: the project is up, its health is
+		// just not known yet.
+		s.log.Warn("project health query not ready", "project", project, "err", err)
+		return nil, ""
+	}
+	if err != nil {
+		// Degrade this one project; the rest of the list still renders.
+		s.log.Warn("project health query failed", "project", project, "err", err)
+		return nil, err.Error()
+	}
+	h := stats.Health()
+	return &h, ""
 }
 
 func (s *Server) handleIssues(w http.ResponseWriter, r *http.Request) {

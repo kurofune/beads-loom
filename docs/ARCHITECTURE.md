@@ -291,7 +291,7 @@ normal way (port file + metadata.json at query time). With discovery enabled,
 ## HTTP API (all JSON; `{error: string}` + status code on failure)
 
 ```
-GET  /api/projects                          → [{name, db, reachable, health:{ready,inProgress,blocked,total}, integrations:{<provider>:{capabilities[], reasons?{<capability>:why}}}, doltSync, source:"config"|"discovered"}]
+GET  /api/projects                          → [{name, db, reachable, health:{ready,inProgress,blocked,total}, pending? (reachable with null health), integrations:{<provider>:{capabilities[], reasons?{<capability>:why}}}, doltSync, source:"config"|"discovered"}]
 GET  /api/projects/{p}/issues?<filters>       accepted keys: internal/httpapi/api.go `knownIssueParams`
      → {issues:[Issue], groups?} — Issue includes labels[], depCounts{blockedBy,blocks},
        ready:boolean (from ready_issues), parent{id,title}?, childStats{total,closed}?;
