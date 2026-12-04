@@ -335,3 +335,70 @@ describe('structured error bodies', () => {
     expect(err.detailNumber('anything')).toBeUndefined()
   })
 })
+
+describe('now in mock mode', () => {
+  it('answers with working steps and a needs-you list carrying every reason', async () => {
+    const { mockClient } = await import('./fixtures')
+    const now = await mockClient.now()
+
+    const statuses = new Set(now.entries.map((e) => e.issue.status))
+    expect(statuses.has('in_progress')).toBe(true)
+    expect([...statuses].some((s) => s !== 'in_progress' && s !== 'hooked')).toBe(true)
+    expect(statuses.has('blocked')).toBe(false)
+
+    expect(Array.isArray(now.needsYou)).toBe(true)
+    const reasons = now.needsYou.flatMap((n) => n.reasons)
+    for (const reason of ['human', 'blocked', 'stale'] as const) expect(reasons).toContain(reason)
+    expect(now.needsYou.some((n) => n.reasons.length > 1)).toBe(true)
+    const since = now.needsYou.map((n) => Date.parse(n.since))
+    expect(since).toEqual([...since].sort((a, b) => a - b))
+    expect(now.skipped).toEqual(['game'])
+  })
+})
+
+describe('now in mock mode over time', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  it('dates a working bead from its latest step move', async () => {
+    vi.resetModules()
+    const { mockClient } = await import('./fixtures')
+    const before = await mockClient.now()
+    const startedAt = before.entries.find((e) => e.issue.id === 'forge-q4w')!.issue.startedAt
+
+    const movedAt = Date.now()
+    await mockClient.patchIssue('forge', 'forge-q4w', { status: 'reviewing' })
+    const after = await mockClient.now()
+
+    const entry = after.entries.find((e) => e.issue.id === 'forge-q4w')!
+    expect(entry.issue.status).toBe('reviewing')
+    expect(Date.parse(entry.inStatusSince!)).toBeGreaterThanOrEqual(movedAt)
+    expect(entry.issue.startedAt).toBe(startedAt)
+  })
+
+  it('keeps a working bead in its step when a write leaves the status alone', async () => {
+    vi.resetModules()
+    const { mockClient } = await import('./fixtures')
+    const before = (await mockClient.now()).entries.find((e) => e.issue.id === 'forge-t7n')!
+
+    await mockClient.patchIssue('forge', 'forge-t7n', { title: 'Move secrets loading behind a single interface' })
+    const after = (await mockClient.now()).entries.find((e) => e.issue.id === 'forge-t7n')!
+
+    expect(after.issue.status).toBe('reviewing')
+    expect(after.inStatusSince).toBe(before.inStatusSince)
+    expect(after.issue.startedAt).toBe(before.issue.startedAt)
+  })
+
+  it('judges staleness when asked, not when the mock loaded', async () => {
+    vi.resetModules()
+    const { mockClient } = await import('./fixtures')
+    const fresh = await mockClient.now()
+    expect(fresh.entries.find((e) => e.issue.id === 'forge-m8d')!.stale).toBe(false)
+
+    const realNow = Date.now()
+    vi.spyOn(Date, 'now').mockReturnValue(realNow + 25 * 60 * 60_000)
+    const later = await mockClient.now()
+
+    expect(later.entries.find((e) => e.issue.id === 'forge-m8d')!.stale).toBe(true)
+    expect(later.needsYou.find((n) => n.issue.id === 'forge-m8d')?.reasons).toEqual(['stale'])
+  })
+})

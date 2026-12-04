@@ -67,19 +67,29 @@ func TestNowAgainstSeededDB(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now().UTC()
 
-	entries, err := queries.NowFor(ctx, db, "loom", now)
+	result, err := queries.NowFor(ctx, db, "loom", now)
 	if err != nil {
 		t.Fatalf("NowFor: %v", err)
 	}
+	entries := result.Entries
 
 	// Cross-check against the list query: Now must return exactly the visible
-	// in_progress issues.
+	// issues in a working status of this project's schema.
+	schema, err := queries.SchemaFor(ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	working := schema.WorkingStatuses()
 	list, err := queries.ListIssues(ctx, db, queries.Filter{
-		Statuses: []string{queries.StatusInProgress},
+		Statuses: working,
 		Limit:    queries.MaxLimit,
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	isWorking := map[string]bool{}
+	for _, st := range working {
+		isWorking[st] = true
 	}
 
 	inList := map[string]bool{}
@@ -98,12 +108,12 @@ func TestNowAgainstSeededDB(t *testing.T) {
 	}
 	for id := range inList {
 		if !inNow[id] {
-			t.Errorf("%s is in_progress in the list but missing from /now", id)
+			t.Errorf("%s is working in the list but missing from /now", id)
 		}
 	}
 	for id := range inNow {
 		if !inList[id] {
-			t.Errorf("%s is in /now but not in the in_progress list", id)
+			t.Errorf("%s is in /now but not in the working list", id)
 		}
 	}
 
@@ -111,14 +121,14 @@ func TestNowAgainstSeededDB(t *testing.T) {
 		if e.Project != "loom" {
 			t.Errorf("%s: project = %q", e.Issue.ID, e.Project)
 		}
-		if e.Issue.Status != queries.StatusInProgress {
-			t.Errorf("%s: status = %q, want in_progress", e.Issue.ID, e.Issue.Status)
+		if !isWorking[e.Issue.Status] {
+			t.Errorf("%s: status = %q, want one of %v", e.Issue.ID, e.Issue.Status, working)
 		}
-		// in_progress is not an open status, so nothing here can be ready.
+		// A working status is not open, so nothing here can be ready.
 		if e.Issue.Ready {
-			t.Errorf("%s: in_progress issues must not be ready", e.Issue.ID)
+			t.Errorf("%s: working issues must not be ready", e.Issue.ID)
 		}
-		// inStatusSince falls back through started_at → last status_changed →
+		// inStatusSince falls back through last status_changed → started_at →
 		// updated_at, so it is never null for a real row.
 		if e.InStatusSince == nil {
 			t.Errorf("%s: inStatusSince is null; the fallback chain should always resolve", e.Issue.ID)
@@ -137,6 +147,11 @@ func TestNowAgainstSeededDB(t *testing.T) {
 			t.Errorf("entries out of order at %d: %v then %v", i, a, b)
 		}
 	}
+	for i := 1; i < len(result.NeedsYou); i++ {
+		if a, b := result.NeedsYou[i-1].Since, result.NeedsYou[i].Since; a.After(b) {
+			t.Errorf("needsYou out of order at %d: %v then %v", i, a, b)
+		}
+	}
 }
 
 // TestNowStaleFlag checks the 24h rule against the seeded rows by evaluating
@@ -145,10 +160,11 @@ func TestNowStaleFlag(t *testing.T) {
 	db := openSeeded(t)
 	ctx := context.Background()
 
-	fresh, err := queries.NowFor(ctx, db, "loom", time.Now().UTC())
+	freshResult, err := queries.NowFor(ctx, db, "loom", time.Now().UTC())
 	if err != nil {
 		t.Fatal(err)
 	}
+	fresh := freshResult.Entries
 	if len(fresh) == 0 {
 		t.Skip("no in-progress issues in the fixture")
 	}
@@ -158,7 +174,7 @@ func TestNowStaleFlag(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, e := range future {
+	for _, e := range future.Entries {
 		if !e.Stale {
 			t.Errorf("%s: should be stale when evaluated a year later", e.Issue.ID)
 		}
@@ -169,7 +185,7 @@ func TestNowStaleFlag(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, e := range past {
+	for _, e := range past.Entries {
 		if e.Stale {
 			t.Errorf("%s: should not be stale when evaluated before it was updated", e.Issue.ID)
 		}

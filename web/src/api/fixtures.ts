@@ -23,6 +23,11 @@ import type {
   IssueFilter,
   IssueList,
   IssuePatch,
+  NeedsYouEntry,
+  NeedsYouReason,
+  NowEntry,
+  NowIssue,
+  NowResponse,
   Priority,
   Project,
   ProjectSchema,
@@ -247,7 +252,8 @@ const LOOM_ISSUES: Issue[] = [
     // Manually parked by a human — distinct from dependency-blocked above.
     status: 'blocked',
     priority: 2,
-    labels: ['phase-2', 'layer-ui'],
+    // Also asks for a person, so the Now view shows a bead with two reasons.
+    labels: ['phase-2', 'layer-ui', 'human'],
     updated: ago(60 * 8),
     ready: false,
     parent: BOARD,
@@ -409,7 +415,8 @@ const DJINN_ISSUES: Issue[] = [
     type: 'bug',
     status: 'open',
     priority: 0,
-    labels: ['review-follow-up'],
+    // `bd human` flagged it: an agent wants a decision before touching it.
+    labels: ['review-follow-up', 'human'],
     updated: ago(60 * 2),
     ready: true,
   }),
@@ -458,7 +465,8 @@ const FORGE_ISSUES: Issue[] = [
     status: 'implementing',
     priority: 2,
     assignee: 'builder-2',
-    updated: ago(25),
+    // Nothing has written to it for over a day: the Now view calls it stale.
+    updated: ago(60 * 30),
     ready: false,
   }),
   issue({
@@ -750,6 +758,93 @@ function detail(project: string, id: string): IssueDetail | undefined {
   }
 }
 
+/**
+ * When a fixture bead last changed status, for beads that sat in their status
+ * longer than their last edit. Absent means its updated time until the first
+ * mock write touches the bead; that write keeps the bead's prior updated time
+ * here, so an edit that leaves the status alone does not move it. A write that
+ * changes the status records the moment, as bd's status_changed event would.
+ */
+const STATUS_CHANGED: Record<string, string> = {
+  'loom-323': ago(60 * 11),
+  'djinn-a1x': ago(60 * 2),
+  'forge-m8d': ago(60 * 3),
+  'forge-q4w': ago(60 * 34),
+  'loom-yqh.5': ago(60 * 26),
+}
+
+/** When a bead entered work; kept as it moves between working steps. */
+const STARTED_AT: Record<string, string> = {}
+
+/** A project's working statuses: wip in its schema, other than blocked. */
+function workingStatuses(project: string): Set<string> {
+  const schema = SCHEMA_BY_PROJECT[project] ?? DEFAULT_SCHEMA
+  return new Set(schema.statuses.filter((s) => s.category === 'wip' && s.name !== 'blocked').map((s) => s.name))
+}
+
+/** Keep when a bead entered its status, and record a status change as bd's events table would. */
+function noteWrite(project: string, before: Issue, after: Issue): void {
+  const enteredStatus = (STATUS_CHANGED[after.id] ??= before.updated)
+  if (before.status === after.status) return
+  const working = workingStatuses(project)
+  if (working.has(before.status) && working.has(after.status)) {
+    STARTED_AT[after.id] ??= enteredStatus
+  } else {
+    delete STARTED_AT[after.id]
+  }
+  STATUS_CHANGED[after.id] = new Date().toISOString()
+}
+
+/**
+ * GET /api/now over the fixture projects, by the rules internal/queries/now.go
+ * applies: working = a wip status other than blocked; needsYou reasons in the
+ * order human, blocked, stale. Staleness is judged at the time of the request.
+ */
+function mockNow(): NowResponse {
+  const at = Date.now()
+  const entries: NowEntry[] = []
+  const needsYou: NeedsYouEntry[] = []
+  for (const project of PROJECTS) {
+    if (!project.reachable) continue
+    const working = workingStatuses(project.name)
+    for (const issue of BY_PROJECT[project.name] ?? []) {
+      const changed = STATUS_CHANGED[issue.id] ?? issue.updated
+      const isWorking = working.has(issue.status)
+      const stale = isWorking && at - Date.parse(issue.updated) >= 24 * 60 * 60_000
+      const row: NowIssue = {
+        id: issue.id,
+        title: issue.title,
+        status: issue.status,
+        priority: issue.priority,
+        ready: issue.ready,
+        assignee: issue.assignee,
+        startedAt: isWorking ? (STARTED_AT[issue.id] ?? changed) : null,
+      }
+      if (isWorking) entries.push({ project: project.name, issue: row, inStatusSince: changed, stale })
+
+      const reasons: [NeedsYouReason, string][] = []
+      if (issue.status !== 'closed' && issue.labels.includes('human')) reasons.push(['human', issue.updated])
+      if (issue.status === 'blocked') reasons.push(['blocked', changed])
+      if (stale) reasons.push(['stale', changed])
+      if (reasons.length > 0) {
+        needsYou.push({
+          project: project.name,
+          issue: row,
+          reasons: reasons.map(([reason]) => reason),
+          since: reasons.map(([, t]) => t).reduce((a, b) => (Date.parse(b) < Date.parse(a) ? b : a)),
+        })
+      }
+    }
+  }
+  const byProjectId = (a: { project: string; issue: { id: string } }, b: typeof a) =>
+    a.project.localeCompare(b.project) || a.issue.id.localeCompare(b.issue.id)
+  entries.sort(
+    (a, b) => Date.parse(a.inStatusSince ?? '') - Date.parse(b.inStatusSince ?? '') || byProjectId(a, b),
+  )
+  needsYou.sort((a, b) => Date.parse(a.since) - Date.parse(b.since) || byProjectId(a, b))
+  return { entries, needsYou, skipped: PROJECTS.filter((p) => !p.reachable).map((p) => p.name) }
+}
+
 const delay = <T,>(value: T): Promise<T> =>
   new Promise((resolve) => setTimeout(() => resolve(value), LATENCY_MS))
 
@@ -1028,7 +1123,10 @@ export const mockClient: LoomClient = {
     if (ids.length === 0) return Promise.reject(new Error('ids must contain at least one issue id'))
     for (const id of ids) {
       const issue = find(project, id)
-      if (issue) Object.assign(issue, applyMockPatch(issue, body.patch))
+      if (!issue) continue
+      const before = { ...issue }
+      Object.assign(issue, applyMockPatch(issue, body.patch))
+      noteWrite(project, before, issue)
     }
     return delay({ updated: ids.length, ids })
   },
@@ -1038,7 +1136,10 @@ export const mockClient: LoomClient = {
     const ids = body.ids.filter(Boolean)
     for (const id of ids) {
       const issue = find(project, id)
-      if (issue) Object.assign(issue, { status: 'closed', ready: false, closed: new Date().toISOString() })
+      if (!issue) continue
+      const before = { ...issue }
+      Object.assign(issue, { status: 'closed', ready: false, closed: new Date().toISOString() })
+      noteWrite(project, before, issue)
     }
     return delay({ updated: ids.length, ids })
   },
@@ -1135,24 +1236,7 @@ export const mockClient: LoomClient = {
    * no Loom-side console capture), null cost caps, and a CRASHED verdict.
    * --------------------------------------------------------------------- */
 
-  now: () =>
-    delay({
-      entries: LOOM_ISSUES.filter((i) => i.status === 'in_progress').map((issue, n) => ({
-        project: 'loom',
-        issue: {
-          id: issue.id,
-          title: issue.title,
-          status: issue.status,
-          priority: issue.priority,
-          ready: issue.ready,
-          assignee: issue.assignee,
-          startedAt: ago(60 * (2 + n * 9)),
-        },
-        inStatusSince: ago(60 * (2 + n * 9)),
-        stale: n === 1,
-      })),
-      skipped: ['game'],
-    }),
+  now: () => delay(mockNow()),
 
   runs: (project) =>
     delay({ runs: project === 'loom' ? [] : [MOCK_RUN, MOCK_EXTERNAL_RUN] }),
@@ -1426,7 +1510,9 @@ function mutate(
   if (!list) return Promise.reject(new Error(`unknown project ${project}`))
   const index = list.findIndex((i) => i.id === id)
   if (index < 0) return Promise.reject(new Error(`issue ${id} not found`))
-  list[index] = fn(list[index]!)
+  const before = list[index]!
+  list[index] = fn(before)
+  noteWrite(project, before, list[index]!)
   const found = detail(project, id)
   if (!found) return Promise.reject(new Error(`issue ${id} not found`))
   return delay({

@@ -39,8 +39,10 @@ func (sweepHTTPConn) Begin() (driver.Tx, error) { return nil, errors.New("transa
 
 func (sweepHTTPConn) QueryContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Rows, error) {
 	switch {
-	case strings.Contains(query, "AS in_status_since"):
-		return &sweepHTTPRows{columns: []string{"id", "title", "status", "priority", "assignee", "started_at", "in_status_since", "updated_at", "ready"}}, nil
+	case strings.Contains(query, "FROM config"):
+		return &sweepHTTPRows{columns: []string{"key", "value"}}, nil
+	case strings.Contains(query, "AS status_changed_at"):
+		return &sweepHTTPRows{columns: []string{"id", "title", "status", "priority", "assignee", "started_at", "status_changed_at", "updated_at", "ready", "asks_human"}}, nil
 	case strings.Contains(query, "SELECT COUNT(*)"):
 		return &sweepHTTPRows{columns: []string{"count"}, values: [][]driver.Value{{int64(0)}}}, nil
 	case strings.Contains(query, "SELECT\n  i.id"):

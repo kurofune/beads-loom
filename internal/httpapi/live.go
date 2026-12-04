@@ -99,18 +99,22 @@ func (s *Server) doltSync(w http.ResponseWriter, r *http.Request, verb string) {
 	writeJSON(w, http.StatusOK, doltSyncResponse{OK: true, Output: output})
 }
 
-// nowResponse wraps the cross-project list plus any projects that could not be
+// nowResponse wraps the cross-project lists plus any projects that could not be
 // consulted, so the UI can say "3 of 4 projects" rather than silently underreport.
 type nowResponse struct {
 	Entries []queries.NowEntry `json:"entries"`
+	// NeedsYou lists the beads waiting on a person, each once with its reasons.
+	NeedsYou []queries.NeedsYouEntry `json:"needsYou"`
 	// Skipped names the unreachable projects this answer excludes.
 	Skipped []string `json:"skipped"`
 }
 
-// handleNow lists in-progress work across every reachable project.
+// handleNow lists working beads and the beads that need a person across every
+// reachable project.
 //
 // Projects are queried concurrently and an unreachable one is skipped rather
 // than failing the request — the same degradation rule the rest of the API uses.
+// A project contributes to both lists or to neither.
 func (s *Server) handleNow(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), nowTimeout)
 	defer cancel()
@@ -119,22 +123,25 @@ func (s *Server) handleNow(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().UTC()
 
 	var (
-		mu      sync.Mutex
-		entries []queries.NowEntry
-		skipped []string
-		wg      sync.WaitGroup
+		mu       sync.Mutex
+		entries  = []queries.NowEntry{}
+		needsYou = []queries.NeedsYouEntry{}
+		skipped  = []string{}
+		wg       sync.WaitGroup
 	)
 
 	for _, p := range snap {
 		if !p.Reachable {
+			mu.Lock()
 			skipped = append(skipped, p.Name)
+			mu.Unlock()
 			continue
 		}
 		wg.Add(1)
 		go func(name string) {
 			defer wg.Done()
 
-			var got []queries.NowEntry
+			var got queries.NowResult
 			err := s.reg.Do(ctx, name, func(ctx context.Context, db *sql.DB) error {
 				var err error
 				got, err = queries.NowFor(ctx, db, name, now)
@@ -148,36 +155,15 @@ func (s *Server) handleNow(w http.ResponseWriter, r *http.Request) {
 				skipped = append(skipped, name)
 				return
 			}
-			entries = append(entries, got...)
+			entries = append(entries, got.Entries...)
+			needsYou = append(needsYou, got.NeedsYou...)
 		}(p.Name)
 	}
 	wg.Wait()
 
-	// Oldest work first: the thing that has been in progress longest is the
-	// thing most likely to need attention.
-	sort.Slice(entries, func(i, j int) bool {
-		a, b := entries[i], entries[j]
-		switch {
-		case a.InStatusSince == nil && b.InStatusSince == nil:
-		case a.InStatusSince == nil:
-			return false
-		case b.InStatusSince == nil:
-			return true
-		case !a.InStatusSince.Equal(*b.InStatusSince):
-			return a.InStatusSince.Before(*b.InStatusSince)
-		}
-		if a.Project != b.Project {
-			return a.Project < b.Project
-		}
-		return a.Issue.ID < b.Issue.ID
-	})
+	queries.SortNowEntries(entries)
+	queries.SortNeedsYou(needsYou)
 	sort.Strings(skipped)
 
-	if entries == nil {
-		entries = []queries.NowEntry{}
-	}
-	if skipped == nil {
-		skipped = []string{}
-	}
-	writeJSON(w, http.StatusOK, nowResponse{Entries: entries, Skipped: skipped})
+	writeJSON(w, http.StatusOK, nowResponse{Entries: entries, NeedsYou: needsYou, Skipped: skipped})
 }

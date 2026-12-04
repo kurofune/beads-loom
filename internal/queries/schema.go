@@ -100,6 +100,18 @@ func BuildSchema(statusCustom, typesCustom string) Schema {
 	return s
 }
 
+// WorkingStatuses names the statuses that mean work is under way: every
+// status of category wip except blocked, which is waiting rather than working.
+func (s Schema) WorkingStatuses() []string {
+	var out []string
+	for _, st := range s.Statuses {
+		if st.Category == "wip" && st.Name != StatusBlocked {
+			out = append(out, st.Name)
+		}
+	}
+	return out
+}
+
 // SchemaFor reads the project's custom statuses and types from its Dolt
 // `config` table in one query. A project with neither row gets the built-ins.
 func SchemaFor(ctx context.Context, db *sql.DB) (*Schema, error) {

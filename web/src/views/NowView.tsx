@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { api, ApiError } from '@/api/client'
 import { qk } from '@/api/hooks'
-import type { NowEntry, NowResponse, Project } from '@/api/types'
+import type { NeedsYouEntry, NeedsYouReason, NowEntry, NowIssue, NowResponse, Project } from '@/api/types'
 import { BacklogSkeleton, EmptyState, ErrorState } from '@/components/states'
 import { Assignee, PriorityBadge, StatusDot } from '@/components/primitives'
 import { ProjectBadges } from '@/components/ProjectBadges'
@@ -11,13 +11,16 @@ import { formatDuration } from '@/lib/time'
 import { absoluteTime } from '@/lib/time'
 
 /**
- * Now — what the agents are doing, across every project.
+ * Now — what the agents are doing, and what needs you, across every project.
  *
  * The one screen that is not about a project. A manager running four agent
  * projects wants a single answer to "is anything stuck?", and the answer has to
  * be honest about its own coverage: an unreachable project is *named*, not
  * quietly omitted, because "nothing is running" and "I could not ask" look
  * identical otherwise and mean opposite things.
+ *
+ * "Needs you" leads and never disappears: an empty list is itself the answer
+ * to "is anything waiting on me?".
  *
  * Time-in-status ticks live. It is the number that turns a list into a
  * question — a worker eleven hours into one bead is the thing worth noticing.
@@ -46,6 +49,9 @@ export function NowView({ projects }: { projects: Project[] }) {
 
   const data = query.data
   const entries = data?.entries ?? []
+  const needsYou = data?.needsYou ?? []
+  const openIssue = (project: string, id: string) =>
+    navigate(`/${encodeURIComponent(project)}/issue/${encodeURIComponent(id)}`)
   const byProject = new Map<string, NowEntry[]>()
   for (const entry of entries) {
     const list = byProject.get(entry.project) ?? []
@@ -55,32 +61,32 @@ export function NowView({ projects }: { projects: Project[] }) {
 
   return (
     <Frame skipped={data?.skipped ?? []}>
-      {entries.length === 0 ? (
-        <EmptyState
-          title="No agents working right now"
-          detail={
-            <>
-              Nothing is <span className="mono">in_progress</span> in any reachable project. Work
-              shows up here as soon as someone claims a ready issue.
-            </>
-          }
-        />
-      ) : (
-        <div className="h-full overflow-y-auto px-4 py-3">
-          {[...byProject.entries()].map(([project, rows]) => (
+      <div className="h-full overflow-y-auto px-4 py-3">
+        <NeedsYou list={needsYou} now={now} onOpenIssue={openIssue} />
+        {entries.length === 0 ? (
+          <EmptyState
+            title="No agents working right now"
+            detail={
+              <>
+                Nothing is <span className="mono">in_progress</span>, <span className="mono">hooked</span> or in
+                a project’s own working step in any reachable project. Work shows up here as soon as someone
+                claims a ready issue.
+              </>
+            }
+          />
+        ) : (
+          [...byProject.entries()].map(([project, rows]) => (
             <ProjectGroup
               key={project}
               project={project}
               rows={rows}
               now={now}
               info={projects.find((p) => p.name === project)}
-              onOpenIssue={(id) =>
-                navigate(`/${encodeURIComponent(project)}/issue/${encodeURIComponent(id)}`)
-              }
+              onOpenIssue={(id) => openIssue(project, id)}
             />
-          ))}
-        </div>
-      )}
+          ))
+        )}
+      </div>
     </Frame>
   )
 }
@@ -93,7 +99,7 @@ function Frame({ children, skipped = [] }: { children: React.ReactNode; skipped?
         style={{ height: 'var(--header-h)' }}
       >
         <h1 className="text-[13.5px] font-semibold text-ink">Now</h1>
-        <span className="text-[11.5px] text-faint">in-progress work across every project</span>
+        <span className="text-[11.5px] text-faint">what agents are working on, and what needs you</span>
 
         {skipped.length > 0 && (
           // Coverage, stated. "Nothing is running" and "I could not ask" are
@@ -109,6 +115,124 @@ function Frame({ children, skipped = [] }: { children: React.ReactNode; skipped?
       </header>
       <div className="min-h-0 flex-1">{children}</div>
     </div>
+  )
+}
+
+/** How each reason reads as a chip, in the order the backend lists them. */
+const REASON_CHIP: Record<NeedsYouReason, { label: string; tone: string; title: string }> = {
+  human: { label: 'asked for you', tone: 'accent', title: 'Labelled human: someone asked for a person' },
+  blocked: { label: 'blocked', tone: 'danger', title: 'Status is blocked' },
+  stale: { label: 'stale', tone: 'warn', title: 'Working, and nothing has touched it in over 24 hours' },
+}
+
+function NeedsYou({
+  list,
+  now,
+  onOpenIssue,
+}: {
+  list: NeedsYouEntry[]
+  now: number
+  onOpenIssue: (project: string, id: string) => void
+}) {
+  return (
+    <section className="mb-5" aria-labelledby="now-needs-you">
+      <header className="mb-1.5 flex items-center gap-2">
+        <h2 id="now-needs-you" className="text-[11.5px] font-semibold text-ink">
+          Needs you
+        </h2>
+        {list.length > 0 && <span className="mono text-[10.5px] text-faint">{list.length}</span>}
+        <span className="hairline ml-1 flex-1 opacity-60" aria-hidden="true" />
+      </header>
+
+      {list.length === 0 ? (
+        <p className="px-2 py-1 text-[12px] text-faint">Nothing needs you</p>
+      ) : (
+        <ul className="space-y-0.5">
+          {list.map((entry) => (
+            <NeedsYouRow
+              key={`${entry.project}/${entry.issue.id}`}
+              entry={entry}
+              now={now}
+              onOpen={() => onOpenIssue(entry.project, entry.issue.id)}
+            />
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}
+
+function NeedsYouRow({ entry, now, onOpen }: { entry: NeedsYouEntry; now: number; onOpen: () => void }) {
+  const { issue } = entry
+  return (
+    <li>
+      <button
+        type="button"
+        onClick={onOpen}
+        className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors duration-[--dur-fast] hover:bg-hover"
+        style={{ height: 'var(--row-h)' }}
+      >
+        <IssueLead issue={issue} />
+        {entry.reasons.map((reason) => (
+          <span
+            key={reason}
+            className="chip shrink-0"
+            data-tone={REASON_CHIP[reason].tone}
+            data-reason={reason}
+            title={REASON_CHIP[reason].title}
+          >
+            {REASON_CHIP[reason].label}
+          </span>
+        ))}
+        <span className="w-[88px] shrink-0 truncate text-right text-[11px] text-muted" title={entry.project}>
+          {entry.project}
+        </span>
+        <Elapsed since={entry.since} now={now} title={(at) => `Waiting since ${at}`} />
+      </button>
+    </li>
+  )
+}
+
+/** Priority, status, id and title: the start of every row on this screen. A
+ *  status other than in_progress is named, so a step reads without colour. */
+function IssueLead({ issue }: { issue: NowIssue }) {
+  return (
+    <>
+      <PriorityBadge priority={issue.priority} />
+      <StatusDot status={issue.status} />
+      {issue.status !== 'in_progress' && (
+<span className="mono shrink-0 text-[10.5px] text-muted">{issue.status}</span>
+      )}
+      <span className="mono w-[104px] shrink-0 truncate text-[11px] text-faint">{issue.id}</span>
+      <span className="min-w-0 flex-1 truncate text-[12.5px] text-ink" title={issue.title}>
+        {issue.title}
+      </span>
+    </>
+  )
+}
+
+/** Time since `since`, counting up with the view's ticker. */
+function Elapsed({
+  since,
+  now,
+  warn = false,
+  title,
+}: {
+  since: string | null
+  now: number
+  warn?: boolean
+  title: (at: string) => string
+}) {
+  const at = since ? Date.parse(since) : NaN
+  const elapsed = Number.isNaN(at) ? null : Math.max(0, now - at)
+  return (
+    <span
+      className="mono w-[68px] shrink-0 text-right text-[10.5px]"
+      style={{ color: warn ? 'var(--warn)' : 'var(--text-faint)' }}
+      title={since ? title(absoluteTime(since)) : undefined}
+    >
+      {elapsed === null ? '—' : formatDuration(elapsed)}
+    </span>
   )
 }
 
@@ -147,8 +271,6 @@ function ProjectGroup({
 
 function NowRow({ entry, now, onOpen }: { entry: NowEntry; now: number; onOpen: () => void }) {
   const { issue } = entry
-  const since = entry.inStatusSince ? Date.parse(entry.inStatusSince) : NaN
-  const elapsed = Number.isNaN(since) ? null : Math.max(0, now - since)
 
   return (
     <li>
@@ -158,12 +280,7 @@ function NowRow({ entry, now, onOpen }: { entry: NowEntry; now: number; onOpen: 
         className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors duration-[--dur-fast] hover:bg-hover"
         style={{ height: 'var(--row-h)' }}
       >
-        <PriorityBadge priority={issue.priority} />
-        <StatusDot status={issue.status} />
-        <span className="mono w-[104px] shrink-0 truncate text-[11px] text-faint">{issue.id}</span>
-        <span className="min-w-0 flex-1 truncate text-[12.5px] text-ink" title={issue.title}>
-          {issue.title}
-        </span>
+        <IssueLead issue={issue} />
 
         {entry.stale && (
           <span
@@ -176,13 +293,12 @@ function NowRow({ entry, now, onOpen }: { entry: NowEntry; now: number; onOpen: 
           </span>
         )}
 
-        <span
-          className="mono w-[68px] shrink-0 text-right text-[10.5px]"
-          style={{ color: entry.stale ? 'var(--warn)' : 'var(--text-faint)' }}
-          title={entry.inStatusSince ? `In progress since ${absoluteTime(entry.inStatusSince)}` : undefined}
-        >
-          {elapsed === null ? '—' : formatDuration(elapsed)}
-        </span>
+        <Elapsed
+          since={entry.inStatusSince}
+          now={now}
+          warn={entry.stale}
+          title={(at) => `In ${issue.status} since ${at}`}
+        />
 
         <Assignee name={issue.assignee} />
       </button>

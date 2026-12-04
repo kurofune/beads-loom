@@ -198,7 +198,7 @@ describe('EditMenu', () => {
 })
 
 describe('NowView', () => {
-  const empty: NowResponse = { entries: [], skipped: [] }
+  const empty: NowResponse = { entries: [], needsYou: [], skipped: [] }
 
   it('says neither "summon" nor "djinn" in its empty state', async () => {
     view = await renderWithProjects(<NowView projects={[plain]} />, {
@@ -229,11 +229,11 @@ describe('NowView', () => {
     })
     view = await renderWithProjects(<NowView projects={[plain, loom]} />, {
       projects: [plain, loom],
-      routes: { '/api/now': () => ({ status: 200, body: { entries: [entry('plain'), entry('loom')], skipped: [] } }) },
+      routes: { '/api/now': () => ({ status: 200, body: { entries: [entry('plain'), entry('loom')], needsYou: [], skipped: [] } }) },
     })
-    await until(() => view!.container.querySelectorAll('section').length === 2)
-    const [first, second] = [...view.container.querySelectorAll('section')]
-    const group = (name: string) => [first, second].find((s) => s?.querySelector('h2')?.textContent === name)!
+    const group = (name: string) =>
+      [...view!.container.querySelectorAll('section')].find((s) => s.querySelector('h2')?.textContent === name)!
+    await until(() => Boolean(group('plain') && group('loom')))
     expect(group('plain').textContent).not.toMatch(/runs/)
     expect(group('loom').textContent).toMatch(/runs →/)
   })

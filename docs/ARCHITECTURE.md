@@ -309,7 +309,7 @@ GET  /api/projects/{p}/graph?epic=          → {nodes[], edges[{from,to,type}]}
 GET  /api/projects/{p}/stats                → open/closed trend (events table), ready count, blocked count
 GET  /api/projects/{p}/query?q=<raw>        → bd query passthrough (`bd query <q> --json`)
 GET  /api/projects/{p}/initiatives?includeClosed= → {initiatives:[Initiative]} with full-subtree rollups
-GET  /api/now                               → cross-project in_progress [{project, issue, assignee, inStatusSince, stale:boolean, runRef?}]
+GET  /api/now                               → cross-project {entries: working beads (in_progress, hooked, custom wip) [{project, issue, inStatusSince, stale}], needsYou: [{project, issue, reasons: human|blocked|stale, since}], skipped}
 GET  /api/events                            → SSE stream (db-invalidated | project-health | projects-changed | run-* | bead-state)
 
 # discovery (POSTs 404 when discovery is disabled; GET always answers)

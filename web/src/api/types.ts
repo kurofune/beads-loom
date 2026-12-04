@@ -769,16 +769,37 @@ export interface NowIssue {
   startedAt: string | null
 }
 
+/** A bead in a working status: in_progress, hooked, or a custom wip step. */
 export interface NowEntry {
   project: string
   issue: NowIssue
+  /** Most recent status_changed event, else started_at, else updated_at. */
   inStatusSince: string | null
   /** updated_at older than 24h. */
   stale: boolean
 }
 
+/**
+ * Why a bead waits on a person, listed in this order:
+ * human — not closed and labelled `human` (`bd human list`);
+ * blocked — status blocked;
+ * stale — working and not updated for 24h.
+ */
+export type NeedsYouReason = 'human' | 'blocked' | 'stale'
+
+export interface NeedsYouEntry {
+  project: string
+  issue: NowIssue
+  reasons: NeedsYouReason[]
+  /** Earliest of the reasons' times: updated_at for human, the last
+   *  status_changed (else updated_at) for blocked and stale. */
+  since: string
+}
+
 export interface NowResponse {
   entries: NowEntry[]
+  /** Oldest `since` first, then project and id. Always an array. */
+  needsYou: NeedsYouEntry[]
   /** Projects this answer excludes because they were unreachable. */
   skipped: string[]
 }
