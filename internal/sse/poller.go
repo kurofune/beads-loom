@@ -76,8 +76,9 @@ type poller struct {
 func (p *poller) Tick(ctx context.Context) bool {
 	writeChanged := p.observeWritable()
 	hash, err := p.prober.Hash(ctx, p.project)
-	if errors.Is(err, registry.ErrQueryTimeout) {
-		// The server answered its liveness check; only this read was slow.
+	if readNotReady(err) {
+		// The server answered its liveness check; only this read was slow, or
+		// bd holds the embedded store while it writes.
 		// Reachability does not wait for counts: a project that was down, or
 		// never checked, is announced up with its counts pending. lastHash is
 		// left empty so the first hash read that lands invalidates and
@@ -127,6 +128,10 @@ func (p *poller) Tick(ctx context.Context) bool {
 		p.publishHealth(ctx, writeChanged)
 	}
 	return true
+}
+
+func readNotReady(err error) bool {
+	return errors.Is(err, registry.ErrQueryTimeout) || errors.Is(err, registry.ErrStoreBusy)
 }
 
 // markReachable records the server as up.
@@ -213,9 +218,10 @@ func (p *poller) onUnreachable(err error, writeChanged bool) {
 // it whether or not the counts arrive.
 func (p *poller) publishHealth(ctx context.Context, announce bool) {
 	health, err := p.prober.Health(ctx, p.project)
-	if errors.Is(err, registry.ErrQueryTimeout) {
-		// Slow counts on a live server: keep whatever counts are cached and
-		// try again next tick, without telling clients the project is down.
+	if readNotReady(err) {
+		// Slow or busy counts on a live server: keep whatever counts are
+		// cached and try again next tick, without telling clients the project
+		// is down.
 		p.setHealthDue()
 		if announce {
 			p.publishUp()

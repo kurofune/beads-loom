@@ -281,10 +281,11 @@ func (s *Server) handleProjects(w http.ResponseWriter, r *http.Request) {
 
 			// Cache miss (no poller, or it has not completed a cycle yet).
 			stats, err := s.stats(r.Context(), p.Name)
-			if errors.Is(err, registry.ErrQueryTimeout) {
-				// The server answered but the counts are slow: the project is
-				// up, its health is just not known yet.
-				s.log.Warn("project health query timed out", "project", p.Name, "err", err)
+			if errors.Is(err, registry.ErrQueryTimeout) || errors.Is(err, registry.ErrStoreBusy) {
+				// The server answered but the counts are slow, or bd holds the
+				// embedded store while it writes: the project is up, its health
+				// is just not known yet.
+				s.log.Warn("project health query not ready", "project", p.Name, "err", err)
 			} else if err != nil {
 				// Degrade this one project; the rest of the list still renders.
 				s.log.Warn("project health query failed", "project", p.Name, "err", err)
