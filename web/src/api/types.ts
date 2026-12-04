@@ -341,6 +341,29 @@ export interface IssueDetail extends Issue {
   events: IssueEvent[]
 }
 
+/** One non-merge commit whose message names an issue's id. */
+export interface IssueCommit {
+  /** Full object id as the repository stores it: 40 hex characters in a
+   *  SHA-1 repository, 64 in a SHA-256 one. */
+  sha: string
+  /** RFC 3339. */
+  authoredAt: string
+  author: string
+  /** First line of the commit message. */
+  subject: string
+}
+
+/**
+ * GET /api/projects/{p}/issues/{id}/commits — commits on any ref that name the
+ * id as a whole id, newest first, at most 50. `available` is false when the
+ * project's workdir is not a git repository or git is not installed; `commits`
+ * is then empty, never null.
+ */
+export interface IssueCommits {
+  available: boolean
+  commits: IssueCommit[]
+}
+
 export interface Stats {
   byStatus: Record<string, number>
   ready: number

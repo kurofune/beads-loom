@@ -116,6 +116,43 @@ describe('issues', () => {
   })
 })
 
+describe('issueCommits', () => {
+  it('reads the commits that name an issue from its commits route', async () => {
+    const body = {
+      available: true,
+      commits: [
+        {
+          sha: 'a'.repeat(40),
+          authoredAt: '2026-08-04T11:30:00Z',
+          author: 'Ada',
+          subject: 'feat(web): saved views (loom-3ft.5)',
+        },
+      ],
+    }
+    respond(body)
+    const fetchMock = vi.mocked(fetch)
+
+    await expect(httpClient.issueCommits('loom', 'loom-3ft.5')).resolves.toEqual(body)
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/projects/loom/issues/loom-3ft.5/commits')
+  })
+
+  it('answers in mock mode with commits for started work and none for open work', async () => {
+    const { mockClient } = await import('./fixtures')
+    const started = await mockClient.issueCommits('loom', 'loom-323')
+    expect(started.available).toBe(true)
+    expect(started.commits.length).toBeGreaterThan(0)
+    for (const commit of started.commits) {
+      expect(commit.sha).toMatch(/^[0-9a-f]{40}$/)
+      expect(commit.subject).toContain('(loom-323)')
+    }
+    await expect(mockClient.issueCommits('loom', 'no-such-issue')).resolves.toEqual({
+      available: true,
+      commits: [],
+    })
+    await expect(mockClient.issueCommits('ghost', 'loom-323')).rejects.toThrow()
+  })
+})
+
 describe('sweep transport', () => {
   it('uses the backend finding routes with exact strict-decoder bodies', async () => {
     const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>

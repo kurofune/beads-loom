@@ -39,6 +39,13 @@ type Runner interface {
 	Run(ctx context.Context, workdir string, args ...string) (stdout, stderr string, err error)
 }
 
+// WorkdirRunner is a Runner that can also run git with the workdir as the only
+// thing that selects the repository, whatever the caller's environment says.
+type WorkdirRunner interface {
+	Runner
+	RunInWorkdirRepository(ctx context.Context, workdir string, args ...string) (stdout, stderr string, err error)
+}
+
 // Commit is one non-merge commit from git log.
 type Commit struct {
 	SHA        string
@@ -84,18 +91,29 @@ func (c *Client) Log(ctx context.Context, workdir, branch string, limit int) ([]
 		if len(fields) != 4 {
 			return nil, fmt.Errorf("parse git log record: got %d fields", len(fields))
 		}
-		authoredAt, err := time.Parse(time.RFC3339, fields[1])
+		commit, err := parseCommit(fields)
 		if err != nil {
-			return nil, fmt.Errorf("parse git authored date %q: %w", fields[1], err)
+			return nil, err
 		}
-		commits = append(commits, Commit{
-			SHA: fields[0], AuthoredAt: authoredAt.UTC(), Author: fields[2], Subject: fields[3],
-		})
+		commits = append(commits, commit)
 	}
 	return commits, nil
 }
 
-// Client exposes only the git reads used by reconciliation sweeps.
+// parseCommit reads the sha, author date, author and subject fields of one
+// git log record.
+func parseCommit(fields []string) (Commit, error) {
+	authoredAt, err := time.Parse(time.RFC3339, fields[1])
+	if err != nil {
+		return Commit{}, fmt.Errorf("parse git authored date %q: %w", fields[1], err)
+	}
+	return Commit{
+		SHA: fields[0], AuthoredAt: authoredAt.UTC(), Author: fields[2], Subject: fields[3],
+	}, nil
+}
+
+// Client exposes only Loom's bounded git reads: the reconciliation sweep's
+// history and the commits that name a bead.
 type Client struct {
 	runner Runner
 }
@@ -104,10 +122,23 @@ type Client struct {
 func New(runner Runner) *Client { return &Client{runner: runner} }
 
 func (c *Client) run(ctx context.Context, workdir string, args ...string) (string, string, error) {
+	return c.runWith(ctx, c.runner.Run, workdir, args)
+}
+
+// runInWorkdirRepository is run with the workdir as the only thing that
+// selects the repository, when the runner supports that.
+func (c *Client) runInWorkdirRepository(ctx context.Context, workdir string, args ...string) (string, string, error) {
+	if r, ok := c.runner.(WorkdirRunner); ok {
+		return c.runWith(ctx, r.RunInWorkdirRepository, workdir, args)
+	}
+	return c.runWith(ctx, c.runner.Run, workdir, args)
+}
+
+func (c *Client) runWith(ctx context.Context, run func(context.Context, string, ...string) (string, string, error), workdir string, args []string) (string, string, error) {
 	if len(args) == 0 || (args[0] != "log" && args[0] != "rev-parse" && args[0] != "symbolic-ref") {
 		return "", "", ErrForbiddenSubcommand
 	}
-	stdout, stderr, err := c.runner.Run(ctx, workdir, args...)
+	stdout, stderr, err := run(ctx, workdir, args...)
 	if err != nil {
 		return stdout, stderr, &CommandError{Args: append([]string(nil), args...), Stderr: stderr, err: err}
 	}

@@ -18,6 +18,7 @@ import type {
   InitiativeUpdate,
   InitiativeUpdateSummary,
   Issue,
+  IssueCommits,
   IssueDetail,
   IssueFilter,
   IssueList,
@@ -848,6 +849,44 @@ function historyFor(epic: string): InitiativeUpdate[] {
   return mockUpdates[epic]
 }
 
+/** A stable 40-hex sha for a mock commit, so the mock reads like real git. */
+function mockSha(seed: string): string {
+  let h = 2166136261
+  let out = ''
+  while (out.length < 40) {
+    for (const ch of seed + out.length) h = Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0
+    out += h.toString(16).padStart(8, '0')
+  }
+  return out.slice(0, 40)
+}
+
+/**
+ * Commits naming an issue. Open work has none yet; started and finished work
+ * has the commits an agent would have left, the newest first.
+ */
+function mockIssueCommits(project: string, id: string): IssueCommits | undefined {
+  if (!PROJECTS.some((candidate) => candidate.name === project)) return undefined
+  const found = (BY_PROJECT[project] ?? []).find((candidate) => candidate.id === id)
+  if (!found || found.status === 'open') return { available: true, commits: [] }
+  return {
+    available: true,
+    commits: [
+      {
+        sha: mockSha(`${id}:2`),
+        authoredAt: ago(90),
+        author: 'djinn-bench1',
+        subject: `test: cover ${found.title.toLowerCase()} (${id})`,
+      },
+      {
+        sha: mockSha(`${id}:1`),
+        authoredAt: ago(240),
+        author: 'djinn-bench1',
+        subject: `feat: ${found.title.toLowerCase()} (${id})`,
+      },
+    ],
+  }
+}
+
 export const mockClient: LoomClient = {
   health: () => delay<Health>({ status: 'ok', bdVersion: '1.1.2 (mock)' }),
 
@@ -893,6 +932,11 @@ export const mockClient: LoomClient = {
   issue: (project: string, id: string) => {
     const found = detail(project, id)
     return found ? delay(found) : Promise.reject(new Error(`issue ${id} not found`))
+  },
+
+  issueCommits: (project: string, id: string) => {
+    const found = mockIssueCommits(project, id)
+    return found ? delay(found) : Promise.reject(new Error(`unknown project ${project}`))
   },
 
   stats: (project: string) => delay(statsFor(BY_PROJECT[project] ?? [])),
