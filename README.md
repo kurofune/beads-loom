@@ -22,6 +22,42 @@ data.
 
 ## Quick start
 
+Loom needs `bd` **1.3.2** on `PATH` ([install beads](https://github.com/gastownhall/beads)).
+Install Loom from a release archive, or build it from source.
+
+### From a release archive
+
+Each release on
+[github.com/kurofune/beads-loom/releases](https://github.com/kurofune/beads-loom/releases)
+has one archive per platform, holding the `loom` binary with the web UI inside,
+`LICENSE` and `README.md`:
+
+| Platform | Archive |
+|---|---|
+| macOS, Apple silicon | `loom-<version>-darwin-arm64.tar.gz` |
+| macOS, Intel | `loom-<version>-darwin-amd64.tar.gz` |
+| Linux, x86-64 | `loom-<version>-linux-amd64.tar.gz` |
+| Linux, ARM64 | `loom-<version>-linux-arm64.tar.gz` |
+
+There is no Windows build. Each archive has a `.sha256` file beside it
+(`shasum -a 256 -c loom-<version>-<os>-<arch>.tar.gz.sha256` checks it).
+After downloading, extract the archive and run the binary:
+
+```bash
+tar -xzf loom-<version>-<os>-<arch>.tar.gz   # → ./loom, LICENSE, README.md
+./loom                                       # → open http://127.0.0.1:7333
+```
+
+**macOS:** the binary is not signed, so if a browser downloaded the archive,
+macOS quarantines `loom` and refuses to open it. Clear the quarantine flag once,
+before the first `./loom`:
+
+```bash
+xattr -d com.apple.quarantine ./loom
+```
+
+### From source
+
 **Requirements:**
 
 - Go **1.26.4 or newer** (the version `go.mod` declares)
@@ -41,11 +77,6 @@ make build              # build the UI, embed it, build ./loom
 The startup log says `serving embedded frontend` when the UI is inside the
 binary. If it says `no frontend embedded; serving the API only`, the web build
 did not run: run `npm ci --prefix web`, then `make build` again.
-
-A release archive from
-[github.com/kurofune/beads-loom/releases](https://github.com/kurofune/beads-loom/releases)
-holds the same binary with the UI inside. Extract it and run `./loom`; you need
-only `bd` on `PATH`.
 
 Do not install with `go install`: it does not run the web build, so the binary
 it makes serves the API only.
@@ -384,6 +415,7 @@ make test           # go test ./... + vitest
 make check          # everything CI runs: go vet, go test, tsc, token and contrast gates, vitest
 make build          # single binary with the UI inside
 make release        # the same, version-stamped and stripped
+make dist           # the release binary packed as dist/loom-<version>-<os>-<arch>.tar.gz
 make seed           # load a realistic test backlog into this repo's Dolt database
 make clean
 ```
@@ -399,18 +431,29 @@ live-database tests skip.
 
 ### Releases
 
-Published releases are at
+Pushing a version tag (`v*`) runs `.github/workflows/release.yml`. It builds
+each platform's archive on a runner of that platform (darwin/arm64,
+darwin/amd64, linux/amd64, linux/arm64) with `make dist VERSION=<tag>`, then
+publishes one GitHub release for the tag with every archive, every checksum and
+generated release notes. Published releases are at
 [github.com/kurofune/beads-loom/releases](https://github.com/kurofune/beads-loom/releases).
 
-`.goreleaser.yaml` builds `loom` for darwin and linux on amd64 and arm64, with
-the UI embedded, and publishes to the `kurofune/beads-loom` GitHub repository: its `before` hooks run `npm ci --prefix web` and
-`make build-web`, so a release machine needs Node as well as Go.
+The embedded-Dolt driver includes C code (zstd), so loom builds with cgo and
+`CGO_ENABLED=0` does not compile; that is why each archive is built natively.
+To build the archive for your own machine:
 
-The embedded-Dolt driver includes C code (zstd), so the release builds with
-cgo. The darwin binaries use the host's clang, so run a release on macOS; the
-linux binaries cross-compile with [zig](https://ziglang.org) (`zig` on `PATH`)
-into static musl binaries with no libc dependency. To build every target
-locally without publishing:
+```bash
+npm ci --prefix web
+make dist     # → dist/loom-<version>-<os>-<arch>.tar.gz and its .sha256
+```
+
+`make dist` fails, and writes no archive, when the web UI did not get built into the binary.
+
+`.goreleaser.yaml` is an alternative local build of all four targets from one
+Mac: darwin with the host's clang, linux cross-compiled with
+[zig](https://ziglang.org) (`zig` on `PATH`) into static musl binaries. Its
+`before` hooks run `npm ci --prefix web` and `make build-web`. Releases are
+published by the tag workflow, not by goreleaser.
 
 ```bash
 goreleaser release --snapshot --clean   # binaries and archives under dist/

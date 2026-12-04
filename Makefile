@@ -3,6 +3,7 @@
 # make dev      API on :7333 + vite on :5173 (proxying /api), both hot-reloading
 # make build    vite build -> embed -> single ./loom binary
 # make release  the same, version-stamped and stripped
+# make dist     release, packed as dist/loom-<version>-<os>-<arch>.tar.gz + .sha256
 # make test     go test ./... + the web suite
 # make check    everything CI would run
 # make seed     seed the local dolt db with realistic test data
@@ -12,8 +13,10 @@ NPM     ?= npm
 BINARY  ?= loom
 WEB_DIR ?= web
 # webembed cannot go:embed across package boundaries, so the vite output is
-# copied here before the Go build.
-EMBED_DIR ?= internal/webembed/dist
+# copied here before the Go build. It is fixed by the go:embed directive in
+# internal/webembed, so it cannot be overridden: staging the UI anywhere else
+# would build a binary with no frontend inside.
+override EMBED_DIR := internal/webembed/dist
 
 # VERSION defaults to the nearest git tag, falling back to a short SHA. Override
 # it for a real release: make release VERSION=v0.2.0
@@ -32,7 +35,15 @@ LDFLAGS   := -X '$(BUILDINFO).Version=$(VERSION)' \
 # debugged from a shipped binary.
 RELEASE_LDFLAGS := $(LDFLAGS) -s -w
 
-.PHONY: dev dev-api dev-web build build-web build-go release test test-go test-web \
+# dist packs the release binary for the host platform only: the embedded-Dolt
+# driver is cgo, so each platform's archive is built on that platform.
+DIST_DIR     ?= dist
+DIST_OS       = $(shell $(GO) env GOOS)
+DIST_ARCH     = $(shell $(GO) env GOARCH)
+DIST_NAME     = $(BINARY)-$(VERSION)-$(DIST_OS)-$(DIST_ARCH)
+DIST_ARCHIVE  = $(DIST_DIR)/$(DIST_NAME).tar.gz
+
+.PHONY: dev dev-api dev-web build build-web build-go release dist test test-go test-web \
         check check-public check-secrets vet fmt seed clean version help
 
 help:
@@ -40,6 +51,7 @@ help:
 	@echo "  dev      API + vite dev server, hot reload"
 	@echo "  build    single binary with the frontend embedded"
 	@echo "  release  build, version-stamped and stripped"
+	@echo "  dist     release, packed as a .tar.gz + .sha256 under dist/"
 	@echo "  test     go test ./... + the web suite"
 	@echo "  check    typecheck, lint gates, vet and every test"
 	@echo "  seed     load the test backlog into this repo's dolt db"
@@ -97,6 +109,24 @@ release: build-web
 	@./$(BINARY) --version
 	@ls -lh $(BINARY) | awk '{print "  size      " $$5}'
 
+## dist — the release binary, LICENSE and README.md in one archive for this
+## platform, with its checksum beside it. It refuses a binary with no UI inside,
+## because build-web builds the API alone when web/package.json is missing.
+dist: release
+	@set -e; \
+	if [ ! -f $(EMBED_DIR)/index.html ]; then \
+		echo "error: $(EMBED_DIR)/index.html missing, so ./$(BINARY) has no frontend embedded" >&2; \
+		exit 1; \
+	fi; \
+	mkdir -p $(DIST_DIR); \
+	rm -f $(DIST_ARCHIVE) $(DIST_ARCHIVE).sha256; \
+	COPYFILE_DISABLE=1 tar -czf $(DIST_ARCHIVE) $(BINARY) LICENSE README.md; \
+	if command -v sha256sum >/dev/null 2>&1; then sum=sha256sum; else sum="shasum -a 256"; fi; \
+	( cd $(DIST_DIR) && $$sum $(DIST_NAME).tar.gz > $(DIST_NAME).tar.gz.sha256 ); \
+	echo; \
+	echo "  archive   $(DIST_ARCHIVE)"; \
+	echo "  sha256    $$(cut -d' ' -f1 $(DIST_ARCHIVE).sha256)"
+
 version:
 	@echo $(VERSION)
 
@@ -136,5 +166,6 @@ seed:
 
 clean:
 	rm -f $(BINARY)
+	rm -rf $(DIST_DIR)
 	rm -rf $(WEB_DIR)/dist
 	find $(EMBED_DIR) -mindepth 1 ! -name .gitkeep -delete 2>/dev/null || true

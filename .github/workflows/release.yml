@@ -1,0 +1,92 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  # The embedded-Dolt driver links C (github.com/dolthub/gozstd), so loom
+  # cannot be cross-compiled with CGO_ENABLED=0: each archive is built on a
+  # runner of its own platform.
+  dist:
+    name: dist (${{ matrix.goos }}/${{ matrix.goarch }})
+    strategy:
+      matrix:
+        include:
+          - { goos: darwin, goarch: arm64, runner: macos-15 }
+          - { goos: darwin, goarch: amd64, runner: macos-15-intel }
+          - { goos: linux, goarch: amd64, runner: ubuntu-24.04 }
+          - { goos: linux, goarch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - run: npm ci --prefix web
+
+      # A runner label that moved to another architecture would otherwise
+      # publish a mislabelled archive.
+      - name: Check the runner platform
+        env:
+          WANT: ${{ matrix.goos }}/${{ matrix.goarch }}
+        run: |
+          got="$(go env GOOS)/$(go env GOARCH)"
+          if [ "$got" != "$WANT" ]; then
+            echo "runner is $got, this job builds $WANT" >&2
+            exit 1
+          fi
+
+      - name: make dist
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: make dist VERSION="$VERSION"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: |
+            dist/*.tar.gz
+            dist/*.tar.gz.sha256
+          if-no-files-found: error
+
+  release:
+    needs: dist
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          ls -l dist
+          count="$(ls dist | wc -l | tr -d ' ')"
+          if [ "$count" != 8 ]; then
+            echo "expected 4 archives and 4 checksums, found $count files" >&2
+            exit 1
+          fi
+          gh release create "$TAG" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --title "$TAG" \
+            --generate-notes
