@@ -3,9 +3,12 @@ package queries_test
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -80,7 +83,7 @@ func TestNowAgainstSeededDB(t *testing.T) {
 		t.Fatal(err)
 	}
 	working := schema.WorkingStatuses()
-	list, err := queries.ListIssues(ctx, db, queries.Filter{
+	listed, err := listEveryPage(ctx, db, queries.Filter{
 		Statuses: working,
 		Limit:    queries.MaxLimit,
 	})
@@ -93,7 +96,7 @@ func TestNowAgainstSeededDB(t *testing.T) {
 	}
 
 	inList := map[string]bool{}
-	for _, iss := range list.Issues {
+	for _, iss := range listed {
 		if loomtest.IsScratch(iss.Title) {
 			continue
 		}
@@ -154,6 +157,89 @@ func TestNowAgainstSeededDB(t *testing.T) {
 	}
 }
 
+// listEveryPage reads ListIssues for f page by page until a page comes back
+// short, so a backlog larger than one page is compared in full.
+func listEveryPage(ctx context.Context, db *sql.DB, f queries.Filter) ([]queries.Issue, error) {
+	pageSize, _ := f.Page()
+	return readEveryPage(pageSize, func(offset int) ([]queries.Issue, error) {
+		f.Offset = offset
+		list, err := queries.ListIssues(ctx, db, f)
+		if err != nil {
+			return nil, err
+		}
+		return list.Issues, nil
+	})
+}
+
+// readEveryPage calls fetch at offset 0, then advances the offset by the rows
+// each page returned, stopping after the first page shorter than pageSize.
+func readEveryPage(pageSize int, fetch func(offset int) ([]queries.Issue, error)) ([]queries.Issue, error) {
+	var all []queries.Issue
+	offset := 0
+	for {
+		page, err := fetch(offset)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, page...)
+		offset += len(page)
+		if len(page) < pageSize {
+			return all, nil
+		}
+	}
+}
+
+// TestReadEveryPageAdvancesByRowsFetched pins the paging loop the seeded Now
+// test relies on, without needing a database.
+func TestReadEveryPageAdvancesByRowsFetched(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		rows        int
+		wantOffsets []int
+	}{
+		{"empty", 0, []int{0}},
+		{"one short page", 3, []int{0}},
+		{"several pages ending short", 2500, []int{0, 1000, 2000}},
+		{"exact multiple of the page size", 2000, []int{0, 1000, 2000}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			backlog := make([]queries.Issue, tc.rows)
+			for i := range backlog {
+				backlog[i].ID = fmt.Sprintf("lm-%d", i)
+			}
+			var offsets []int
+			got, err := readEveryPage(queries.MaxLimit, func(offset int) ([]queries.Issue, error) {
+				offsets = append(offsets, offset)
+				end := min(offset+queries.MaxLimit, len(backlog))
+				return backlog[min(offset, end):end], nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(offsets, tc.wantOffsets) {
+				t.Errorf("fetched offsets %v, want %v", offsets, tc.wantOffsets)
+			}
+			if len(got) != tc.rows {
+				t.Fatalf("read %d rows, want %d", len(got), tc.rows)
+			}
+			for i, iss := range got {
+				if iss.ID != backlog[i].ID {
+					t.Fatalf("row %d = %s, want %s", i, iss.ID, backlog[i].ID)
+				}
+			}
+		})
+	}
+
+	t.Run("fetch error", func(t *testing.T) {
+		want := errors.New("boom")
+		if _, err := readEveryPage(queries.MaxLimit, func(int) ([]queries.Issue, error) {
+			return nil, want
+		}); !errors.Is(err, want) {
+			t.Errorf("err = %v, want %v", err, want)
+		}
+	})
+}
+
 // TestNowStaleFlag checks the 24h rule against the seeded rows by evaluating
 // the same query at two different "now" values.
 func TestNowStaleFlag(t *testing.T) {
@@ -166,7 +252,7 @@ func TestNowStaleFlag(t *testing.T) {
 	}
 	fresh := freshResult.Entries
 	if len(fresh) == 0 {
-		t.Skip("no in-progress issues in the fixture")
+		t.Fatal("missing fixture: the seeded loom database has no working bead (no issue in a working status), so the 24h stale rule has nothing to check")
 	}
 
 	// Far in the future, everything is stale.
