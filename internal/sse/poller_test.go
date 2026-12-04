@@ -521,6 +521,235 @@ func TestPollerFailureOfAReplacedProjectIsNotRecordedOnTheReplacement(t *testing
 	}
 }
 
+// countsReplacingProber is the registry-backed prober whose hash read lands
+// and whose counts read, while armed, ends after SetDiscovered replaced the
+// project under the same name, or removed it when replacement is empty.
+type countsReplacingProber struct {
+	*RegistryProber
+	reg *registry.Registry
+
+	mu          sync.Mutex
+	hash        string
+	armed       bool
+	replacement string
+}
+
+func (r *countsReplacingProber) Hash(context.Context, string) (string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.hash, nil
+}
+
+func (r *countsReplacingProber) Health(context.Context, string) (queries.Health, error) {
+	r.mu.Lock()
+	armed, replacement := r.armed, r.replacement
+	r.armed = false
+	r.mu.Unlock()
+	if !armed {
+		return queries.Health{Ready: 1, Open: 2, Total: 3}, nil
+	}
+	var discovered []config.Project
+	if replacement != "" {
+		discovered = []config.Project{{Name: "loom", Workdir: replacement}}
+	}
+	r.reg.SetDiscovered(discovered)
+	return queries.Health{Ready: 99, Open: 99, Total: 99}, nil
+}
+
+func (r *countsReplacingProber) arm(hash, replacement string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.hash, r.armed, r.replacement = hash, true, replacement
+}
+
+func newCountsReplacingPoller(t *testing.T) (*poller, *countsReplacingProber, <-chan Event) {
+	t.Helper()
+	reg := registry.New(&config.Config{})
+	t.Cleanup(func() { reg.Close() })
+	reg.SetDiscovered([]config.Project{{Name: "loom", Workdir: t.TempDir()}})
+	p, _, ch, _ := newTestPoller(t)
+	pr := &countsReplacingProber{RegistryProber: NewRegistryProber(reg), reg: reg, hash: "h1"}
+	p.prober = pr
+	return p, pr, ch
+}
+
+// TestPollerCountsReadOfAReplacedProjectIsDroppedWhole: a counts read that
+// ends after the project was replaced under the same name publishes no frame
+// of any type and saves nothing, so the next tick reads the replacement from
+// scratch.
+func TestPollerCountsReadOfAReplacedProjectIsDroppedWhole(t *testing.T) {
+	p, pr, ch := newCountsReplacingPoller(t)
+	pr.arm("h1", t.TempDir())
+	p.Tick(context.Background())
+
+	if events := drain(ch); len(events) != 0 {
+		t.Errorf("published %v for the replaced project's counts read, want nothing", types(events))
+	}
+	if s := p.current(); s.probe != nil || s.counts != nil || s.countsDue {
+		t.Errorf("saved %+v from the replaced project's counts read, want nothing", s)
+	}
+	if p.seen != nil {
+		t.Errorf("seen = %+v from the replaced project's hash, want nil", *p.seen)
+	}
+	if f := p.snapshot(); !f.Reachable || !f.Pending || f.Reason != "" || f.Health != nil {
+		t.Errorf("snapshot = %+v, want the replacement reachable and pending", f)
+	}
+
+	p.Tick(context.Background())
+	if v := onlyHealthThenInvalidate(t, drain(ch)); !v.Reachable || v.Pending || v.Health != (queries.Health{Ready: 1, Open: 2, Total: 3}) {
+		t.Errorf("next tick: %+v, want the replacement's own counts", v)
+	}
+}
+
+// TestPollerCountsReadAfterAHashChangeOfAReplacedProjectIsDroppedWhole: on a
+// project already answered, a hash change whose counts read ends after the
+// project was replaced publishes neither the invalidation nor a frame, and
+// leaves the poller's state as it was before the tick.
+func TestPollerCountsReadAfterAHashChangeOfAReplacedProjectIsDroppedWhole(t *testing.T) {
+	p, pr, ch := newCountsReplacingPoller(t)
+	p.Tick(context.Background())
+	drain(ch)
+	before, seen := p.current(), *p.seen
+
+	pr.arm("h2", t.TempDir())
+	p.Tick(context.Background())
+	if events := drain(ch); len(events) != 0 {
+		t.Errorf("published %v for the replaced project's counts read, want nothing", types(events))
+	}
+	if after := p.current(); after.probe != before.probe || after.counts != before.counts || after.countsDue != before.countsDue {
+		t.Errorf("state = %+v, want it left at %+v", after, before)
+	}
+	if p.seen == nil || *p.seen != seen {
+		t.Errorf("seen = %v, want it left at %+v", p.seen, seen)
+	}
+}
+
+// TestPollerCountsReadOfARemovedProjectIsDroppedWhole: the same holds for a
+// project removed while its counts read was in flight.
+func TestPollerCountsReadOfARemovedProjectIsDroppedWhole(t *testing.T) {
+	p, pr, ch := newCountsReplacingPoller(t)
+	pr.arm("h1", "")
+	p.Tick(context.Background())
+	if events := drain(ch); len(events) != 0 {
+		t.Errorf("published %v for the removed project's counts read, want nothing", types(events))
+	}
+	if s := p.current(); s.probe != nil || s.counts != nil || s.countsDue || p.seen != nil {
+		t.Errorf("saved %+v (seen %v) from the removed project's counts read, want nothing", s, p.seen)
+	}
+}
+
+// recoveryReplacingProber is the registry-backed prober whose hash read
+// fails while down is set, and whose counts read, while armed, replaces the
+// project under the same name and then waits for release, so the read is
+// still in flight after the replacement.
+type recoveryReplacingProber struct {
+	*RegistryProber
+	reg         *registry.Registry
+	replacement string
+	entered     chan struct{}
+	release     chan struct{}
+
+	mu    sync.Mutex
+	down  bool
+	armed bool
+}
+
+func (r *recoveryReplacingProber) Hash(context.Context, string) (string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.down {
+		return "", fmt.Errorf("%w: loom: connection refused", registry.ErrUnreachable)
+	}
+	return "h1", nil
+}
+
+func (r *recoveryReplacingProber) Health(context.Context, string) (queries.Health, error) {
+	r.mu.Lock()
+	armed := r.armed
+	r.armed = false
+	r.mu.Unlock()
+	if !armed {
+		return queries.Health{Ready: 1, Open: 2, Total: 3}, nil
+	}
+	r.reg.SetDiscovered([]config.Project{{Name: "loom", Workdir: r.replacement}})
+	close(r.entered)
+	<-r.release
+	return queries.Health{Ready: 99, Open: 99, Total: 99}, nil
+}
+
+// TestPollerRecoveryCountsReadOfAReplacedProjectShowsNothingWhileInFlight:
+// a project recovering from an outage whose counts read replaced it and is
+// still in flight is not reported up and pending by View or Snapshot, before
+// or after the read returns, and its tick publishes nothing.
+func TestPollerRecoveryCountsReadOfAReplacedProjectShowsNothingWhileInFlight(t *testing.T) {
+	reg := registry.New(&config.Config{})
+	t.Cleanup(func() { reg.Close() })
+	reg.SetDiscovered([]config.Project{{Name: "loom", Workdir: t.TempDir()}})
+	hub := NewHub()
+	t.Cleanup(hub.Close)
+	ch, cancel := hub.Subscribe()
+	t.Cleanup(cancel)
+	pr := &recoveryReplacingProber{
+		RegistryProber: NewRegistryProber(reg),
+		reg:            reg,
+		replacement:    t.TempDir(),
+		entered:        make(chan struct{}),
+		release:        make(chan struct{}),
+		down:           true,
+	}
+	release := sync.OnceFunc(func() { close(pr.release) })
+	defer release()
+	m := NewMonitor(hub, []string{"loom"}, MonitorOptions{Prober: pr, Clock: SystemClock})
+	p := m.pollers["loom"]
+
+	if p.Tick(context.Background()) {
+		t.Fatal("a refused connection left the project reachable")
+	}
+	m.Snapshot()
+	drain(ch)
+	before := p.current()
+
+	pr.mu.Lock()
+	pr.down, pr.armed = false, true
+	pr.mu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		p.Tick(context.Background())
+	}()
+	select {
+	case <-pr.entered:
+	case <-done:
+		t.Fatal("the recovery tick finished without reading counts")
+	case <-time.After(5 * time.Second):
+		t.Fatal("the recovery tick did not read counts")
+	}
+	view, _ := m.View("loom")
+	snap := m.Snapshot()
+	release()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the recovery tick did not finish after its counts read returned")
+	}
+
+	if view.Reachable || view.Pending {
+		t.Errorf("view mid-read = %+v, want nothing of the replaced project's read", view)
+	}
+	if len(snap) != 1 || snap[0].Reachable || snap[0].Pending {
+		t.Errorf("snapshot mid-read = %+v, want nothing of the replaced project's read", snap)
+	}
+	if events := drain(ch); len(events) != 0 {
+		t.Errorf("published %v for the replaced project's counts read, want nothing", types(events))
+	}
+	if after := p.current(); after != before || p.seen != nil {
+		t.Errorf("state = %+v (seen %v), want it left at %+v", after, p.seen, before)
+	}
+	if view, _ := m.View("loom"); view.Reachable || view.Pending {
+		t.Errorf("view after the read = %+v, want nothing of the replaced project's read", view)
+	}
+}
+
 // goneProber is a registry reader whose project is replaced after the probe
 // returned but before its failure is recorded.
 type goneProber struct{ *recordProber }
@@ -540,6 +769,23 @@ func TestPollerFailureDroppedWhenTheRegistryNoLongerHoldsTheProject(t *testing.T
 	}
 	if v := p.view(); !v.Reachable || v.Reason != "" {
 		t.Errorf("view = %+v, want no outage saved", v)
+	}
+}
+
+// TestPollerCountsFailureDroppedWhenTheRegistryNoLongerHoldsTheProject: a
+// counts read that finds the project unreachable, whose failure the registry
+// refuses to record because the name stopped holding the probed project, is
+// dropped whole like any read of a replaced project.
+func TestPollerCountsFailureDroppedWhenTheRegistryNoLongerHoldsTheProject(t *testing.T) {
+	p, fake, ch, _ := newTestPoller(t)
+	p.prober = goneProber{&recordProber{fakeProber: fake, rec: registry.Project{Name: "loom", Reachability: registry.Up, Writable: true}}}
+	fake.set(func(f *fakeProber) { f.healthE = fmt.Errorf("%w: loom: gone", registry.ErrUnreachable) })
+	p.Tick(context.Background())
+	if events := drain(ch); len(events) != 0 {
+		t.Errorf("published %v, want nothing", types(events))
+	}
+	if s := p.current(); s.probe != nil || s.countsDue || p.seen != nil {
+		t.Errorf("saved %+v (seen %v), want nothing", s, p.seen)
 	}
 }
 

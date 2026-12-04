@@ -73,11 +73,25 @@ type poller struct {
 
 	mu    sync.Mutex
 	state pollState // guarded by mu: Snapshot reads it
+	// recovering is the counts read in flight on a project with no answered
+	// probe before its tick. While the name still holds the project it
+	// reads, the project is reported up with its counts pending; nothing of
+	// the read is saved in state until it returns and passes that check. Nil
+	// when no such read is in flight. Guarded by mu.
+	recovering *countsInFlight
 	// sent is the frame every subscriber holds: the last one published, so a
 	// frame goes out only when that changes. Nil when not known: before the
 	// first frame, and after a snapshot handed a new subscriber the view of
 	// that moment instead. Guarded by mu.
 	sent *ProjectHealth
+}
+
+// countsInFlight is a counts read in flight.
+type countsInFlight struct {
+	// subject is the record of the project the read is of. Nil for a Prober
+	// that does not read the registry, or a project the registry does not
+	// know.
+	subject *registry.Project
 }
 
 // dataMark identifies the data a hash read saw.
@@ -158,33 +172,68 @@ func (p *poller) Tick(ctx context.Context) bool {
 	return p.view().Reachable
 }
 
-// observe handles a hash read that landed.
+// observe handles a hash read that landed. When the tick reads counts,
+// nothing of it is saved or published until the read is known to be of the
+// project the name still holds: a read of one replaced or removed while it
+// was in flight is dropped whole.
 func (p *poller) observe(ctx context.Context, subject *registry.Project, before pollState, mark dataMark) {
 	changed := p.seen == nil || *p.seen != mark
-	p.seen = &mark
+	if before.answered() && !changed && !before.countsDue {
+		// The registry re-derives write state and reachability on its own,
+		// without the data moving, so nothing else would tell clients.
+		p.announce(false)
+		return
+	}
 
+	if !before.answered() {
+		// Reachability does not wait for counts: while they are read, the
+		// project is up with its counts pending.
+		p.setRecovering(&countsInFlight{subject: subject})
+	}
+	// Counts are only read on reachability transitions, when the data
+	// moved, and after a failed read, which is what keeps this from being a
+	// second polling loop over the database.
+	read := p.readCounts(ctx, subject)
+	if read.outcome == countsReplaced {
+		p.setRecovering(nil)
+		return
+	}
+	p.record(before, mark, read)
+
+	fresh := read.outcome == countsFresh
 	switch {
 	case !before.answered():
 		// First successful probe, or the server came back. Announce it with
 		// the counts, or pending when they are slow, before telling clients
 		// to refetch everything for this project.
-		p.set(pollState{probe: probeAnswered})
-		p.announce(p.readCounts(ctx, subject))
+		p.announce(fresh)
 		p.hub.Publish(TypeDBInvalidated, DBInvalidated{Project: p.project})
 	case changed:
-		// The data moved: invalidate, then recompute counts. Counts are only
-		// recomputed here, on reachability transitions and after a failed
-		// read, which is what keeps this from being a second polling loop
-		// over the database.
 		p.hub.Publish(TypeDBInvalidated, DBInvalidated{Project: p.project})
-		p.announce(p.readCounts(ctx, subject))
-	case before.countsDue:
-		p.announce(p.readCounts(ctx, subject))
+		p.announce(fresh)
 	default:
-		// The registry re-derives write state and reachability on its own,
-		// without the data moving, so nothing else would tell clients.
-		p.announce(false)
+		p.announce(fresh)
 	}
+}
+
+// record saves what a tick that started from before learned from a hash read
+// that landed, mark, and the counts read that followed it.
+func (p *poller) record(before pollState, mark dataMark, read countsRead) {
+	if read.outcome == countsUnreachable {
+		p.markDown(read.outage)
+		return
+	}
+	p.seen = &mark
+	next := before
+	if !next.answered() {
+		next = pollState{probe: probeAnswered}
+	}
+	if read.outcome == countsFresh {
+		next.counts, next.countsDue = &read.health, false
+	} else {
+		next.countsDue = true
+	}
+	p.set(next)
 }
 
 func readNotReady(err error) bool {
@@ -197,9 +246,16 @@ func (p *poller) current() pollState {
 	return p.state
 }
 
+// set saves s as the poller's state, which ends any counts read in flight.
 func (p *poller) set(s pollState) {
 	p.mu.Lock()
-	p.state = s
+	p.state, p.recovering = s, nil
+	p.mu.Unlock()
+}
+
+func (p *poller) setRecovering(r *countsInFlight) {
+	p.mu.Lock()
+	p.recovering = r
 	p.mu.Unlock()
 }
 
@@ -235,9 +291,14 @@ func (p *poller) fail(subject *registry.Project, err error) bool {
 	if !ok {
 		return false
 	}
+	p.markDown(outage)
+	return true
+}
+
+// markDown saves a failed probe that is reported for outage.
+func (p *poller) markDown(outage string) {
 	p.seen = nil
 	p.set(pollState{probe: &probeOutcome{outage: outage}})
-	return true
 }
 
 // outageReason records a failed probe of subject in the registry, when the
@@ -262,28 +323,55 @@ func (p *poller) outageReason(subject *registry.Project, err error) (reason stri
 	return failureText(err), true
 }
 
-// readCounts reads the project's counts and reports whether it got them. A
-// read that finds the project unreachable is a failed probe. Any other
-// failure — slow, busy, or a query error on a live server — keeps the counts
-// known and reads them again next tick, without reporting the project down.
-// A read that ends after the project was replaced or removed is dropped.
-func (p *poller) readCounts(ctx context.Context, subject *registry.Project) bool {
+// countsOutcome is how a counts read went.
+type countsOutcome int
+
+const (
+	// countsFresh: the read got the counts.
+	countsFresh countsOutcome = iota
+	// countsNotAvailable: the read was slow, found the store busy, or failed
+	// with a query error on a live server. The project stays up, and the
+	// counts are read again next tick.
+	countsNotAvailable
+	// countsUnreachable: the read found the project unreachable, which is a
+	// failed probe.
+	countsUnreachable
+	// countsReplaced: the project was replaced under the same name, or
+	// removed, while the read was in flight. The read says nothing about the
+	// project the name holds now.
+	countsReplaced
+)
+
+// countsRead is the result of one counts read.
+type countsRead struct {
+	outcome countsOutcome
+	// health is the counts read. Set only for countsFresh.
+	health queries.Health
+	// outage is why the project is reported down. Set only for
+	// countsUnreachable.
+	outage string
+}
+
+// readCounts reads the project's counts. It saves nothing in the poller; a
+// read that finds the project unreachable is recorded in the registry, unless
+// the name no longer holds subject. Whether the read is of the project the
+// name still holds is decided when it returns.
+func (p *poller) readCounts(ctx context.Context, subject *registry.Project) countsRead {
 	health, err := p.prober.Health(ctx, p.project)
 	if p.replaced(subject) {
-		return false
+		return countsRead{outcome: countsReplaced}
 	}
-	if errors.Is(err, registry.ErrUnreachable) {
-		p.fail(subject, err)
-		return false
+	switch {
+	case errors.Is(err, registry.ErrUnreachable):
+		outage, held := p.outageReason(subject, err)
+		if !held {
+			return countsRead{outcome: countsReplaced}
+		}
+		return countsRead{outcome: countsUnreachable, outage: outage}
+	case err != nil:
+		return countsRead{outcome: countsNotAvailable}
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if err != nil {
-		p.state.countsDue = true
-		return false
-	}
-	p.state.counts, p.state.countsDue = &health, false
-	return true
+	return countsRead{outcome: countsFresh, health: health}
 }
 
 // announce publishes the project's health view to every subscriber when it
@@ -315,8 +403,14 @@ func (p *poller) snapshot() ProjectHealth {
 
 // view is the project's health as every surface reports it.
 func (p *poller) view() HealthView {
-	s := p.current()
-	return ComposeHealth(p.registryRecord(), s.outage(), s.counts)
+	rec := p.registryRecord()
+	p.mu.Lock()
+	s, recovering := p.state, p.recovering
+	p.mu.Unlock()
+	if recovering != nil && !p.replaced(recovering.subject) {
+		s = pollState{probe: probeAnswered}
+	}
+	return ComposeHealth(rec, s.outage(), s.counts)
 }
 
 // registryRecord is the registry's record of the project. For a Prober that

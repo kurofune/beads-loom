@@ -467,3 +467,176 @@ func TestProbeOfAReplacedProjectReachesNoSurface(t *testing.T) {
 		t.Fatalf("after a probe of the replacement: %s, want reachable and pending", describe(got))
 	}
 }
+
+// countsReplacingProber is the registry-backed prober whose hash read lands
+// and whose first counts read ends after SetDiscovered replaced the project
+// under the same name.
+type countsReplacingProber struct {
+	*sse.RegistryProber
+	reg         *registry.Registry
+	replacement string
+	once        sync.Once
+}
+
+func (p *countsReplacingProber) Hash(context.Context, string) (string, error) {
+	return "h1", nil
+}
+
+func (p *countsReplacingProber) Health(context.Context, string) (queries.Health, error) {
+	replaced := false
+	p.once.Do(func() {
+		p.reg.SetDiscovered([]config.Project{{Name: "loom", Workdir: p.replacement}})
+		replaced = true
+	})
+	if replaced {
+		return queries.Health{Ready: 99, Open: 99, Total: 99}, nil
+	}
+	return queries.Health{Ready: 1, Open: 2, Total: 3}, nil
+}
+
+// A counts read of a project that SetDiscovered replaced under the same name
+// while the read was in flight reaches no surface: no frame of any type is
+// published for its tick, neither GET /api/projects nor the SSE snapshot
+// shows anything of it, and the next tick reads the replacement afresh.
+func TestCountsReadOfAReplacedProjectReachesNoSurface(t *testing.T) {
+	reg := registry.New(&config.Config{Listen: config.DefaultListen})
+	t.Cleanup(func() { reg.Close() })
+	reg.SetDiscovered([]config.Project{{Name: "loom", Workdir: t.TempDir()}})
+
+	hub := sse.NewHub()
+	t.Cleanup(hub.Close)
+	frames, unsubscribe := hub.Subscribe()
+	t.Cleanup(unsubscribe)
+
+	replacement := t.TempDir()
+	prober := &countsReplacingProber{RegistryProber: sse.NewRegistryProber(reg), reg: reg, replacement: replacement}
+	clock := sse.NewFakeClock(time.Unix(0, 0))
+	mon := sse.NewMonitor(hub, reg.Names(), sse.MonitorOptions{Prober: prober, Clock: clock})
+	rig := &agreementRig{t: t, clock: clock, server: New(Options{Registry: reg, Monitor: mon, Hub: hub})}
+	rig.run()
+
+	if p, err := reg.Get("loom"); err != nil || p.Workdir != replacement {
+		t.Fatalf("registry: %+v (%v), want the replacement", p, err)
+	}
+	if got := drainFrames(frames); len(got) != 0 {
+		t.Errorf("published %v for the replaced project's counts read, want nothing", got)
+	}
+	if got := rig.agreed(); !got.Reachable || !got.Pending || got.Health != nil || got.Reason != "" {
+		t.Fatalf("after the old counts read: %s, want the replacement reachable and pending", describe(got))
+	}
+
+	rig.tick()
+	want := queries.Health{Ready: 1, Open: 2, Total: 3}
+	if got := drainFrames(frames); len(got) != 2 || got[0].Type != sse.TypeProjectHealth || got[1].Type != sse.TypeDBInvalidated {
+		t.Errorf("next tick published %v, want the replacement's project-health then db-invalidated", got)
+	}
+	if got := rig.agreed(); !got.Reachable || got.Pending || got.Health == nil || *got.Health != want {
+		t.Fatalf("after a counts read of the replacement: %s, want its own counts", describe(got))
+	}
+}
+
+// recoveryReplacingProber is the registry-backed prober whose hash read
+// fails while down is set, and whose first counts read after that replaces the
+// project under the same name and then waits for release.
+type recoveryReplacingProber struct {
+	*sse.RegistryProber
+	reg         *registry.Registry
+	replacement string
+	entered     chan struct{}
+	release     chan struct{}
+
+	mu   sync.Mutex
+	down bool
+	once sync.Once
+}
+
+func (p *recoveryReplacingProber) Hash(context.Context, string) (string, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.down {
+		return "", fmt.Errorf("%w: loom: connection refused", registry.ErrUnreachable)
+	}
+	return "h1", nil
+}
+
+func (p *recoveryReplacingProber) Health(context.Context, string) (queries.Health, error) {
+	replaced := false
+	p.once.Do(func() {
+		p.reg.SetDiscovered([]config.Project{{Name: "loom", Workdir: p.replacement}})
+		close(p.entered)
+		<-p.release
+		replaced = true
+	})
+	if replaced {
+		return queries.Health{Ready: 99, Open: 99, Total: 99}, nil
+	}
+	return queries.Health{Ready: 1, Open: 2, Total: 3}, nil
+}
+
+// A project recovering from an outage whose counts read replaced it under the
+// same name, and is still in flight, is not reported up and pending by GET
+// /api/projects or the SSE snapshot while the read runs, nor after it returns,
+// and its tick publishes no frame.
+func TestRecoveryCountsReadOfAReplacedProjectReachesNoSurfaceWhileInFlight(t *testing.T) {
+	reg := registry.New(&config.Config{Listen: config.DefaultListen})
+	t.Cleanup(func() { reg.Close() })
+	reg.SetDiscovered([]config.Project{{Name: "loom", Workdir: t.TempDir()}})
+
+	hub := sse.NewHub()
+	t.Cleanup(hub.Close)
+	prober := &recoveryReplacingProber{
+		RegistryProber: sse.NewRegistryProber(reg),
+		reg:            reg,
+		replacement:    t.TempDir(),
+		entered:        make(chan struct{}),
+		release:        make(chan struct{}),
+		down:           true,
+	}
+	release := sync.OnceFunc(func() { close(prober.release) })
+	defer release()
+	clock := sse.NewFakeClock(time.Unix(0, 0))
+	mon := sse.NewMonitor(hub, reg.Names(), sse.MonitorOptions{Prober: prober, Clock: clock})
+	rig := &agreementRig{t: t, clock: clock, server: New(Options{Registry: reg, Monitor: mon, Hub: hub})}
+	rig.run()
+	if got := rig.agreed(); got.Reachable {
+		t.Fatalf("during the outage: %s, want unreachable", describe(got))
+	}
+
+	frames, unsubscribe := hub.Subscribe()
+	t.Cleanup(unsubscribe)
+	prober.mu.Lock()
+	prober.down = false
+	prober.mu.Unlock()
+	clock.Advance(sse.DownInterval)
+	select {
+	case <-prober.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the recovery tick did not read counts")
+	}
+	mid := rig.agreed()
+	release()
+	rig.waitProbe()
+
+	if mid.Reachable || mid.Pending || mid.Health != nil {
+		t.Errorf("mid-read: %s, want nothing of the replaced project's read", describe(mid))
+	}
+	if got := drainFrames(frames); len(got) != 0 {
+		t.Errorf("published %v for the replaced project's counts read, want nothing", got)
+	}
+	if got := rig.agreed(); got.Reachable || got.Pending || got.Health != nil {
+		t.Errorf("after the read: %s, want nothing of the replaced project's read", describe(got))
+	}
+}
+
+// drainFrames returns every frame waiting on a subscription.
+func drainFrames(frames <-chan sse.Event) []sse.Event {
+	var out []sse.Event
+	for {
+		select {
+		case e := <-frames:
+			out = append(out, e)
+		default:
+			return out
+		}
+	}
+}
