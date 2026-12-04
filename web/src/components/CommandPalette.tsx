@@ -134,7 +134,7 @@ export function CommandPalette({
             ref={inputRef}
             className="h-11 flex-1 bg-transparent text-[13.5px] text-ink outline-none placeholder:text-faint"
             value={query}
-            placeholder="Jump to a project or an issue…"
+            placeholder={project ? 'Jump to a project or an issue…' : 'Jump to a project or a command…'}
             onChange={(e) => setQuery(e.target.value)}
             aria-label="Search"
             role="combobox"

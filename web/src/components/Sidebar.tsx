@@ -245,6 +245,33 @@ export function Sidebar({
       </div>
 
       <div className="flex-1 overflow-y-auto px-2 pb-2">
+        <nav className="mb-3" aria-label="Across projects">
+          <NavLink
+            to="/now"
+            end
+            title="Agent activity across every project (g n)"
+            className={({ isActive }) =>
+              clsx(
+                'group flex items-center gap-2 rounded-md px-2 py-1.5 text-[12.5px] transition-colors duration-[--dur-fast]',
+                isActive
+                  ? 'bg-selected font-medium text-ink shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--accent)_45%,transparent)]'
+                  : 'text-muted hover:bg-hover hover:text-ink',
+              )
+            }
+          >
+            <span
+              className="h-1.5 w-1.5 shrink-0 rounded-full"
+              style={{ background: 'var(--status-in-progress)' }}
+              aria-hidden="true"
+            />
+            <span className="flex-1">Now</span>
+            <span className="flex items-center gap-0.5" aria-hidden="true">
+              <kbd className="kbd">g</kbd>
+              <kbd className="kbd">n</kbd>
+            </span>
+          </NavLink>
+        </nav>
+
         <p className="legend mb-1.5 px-2">Projects</p>
 
         {loading && (

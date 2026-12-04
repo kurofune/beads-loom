@@ -7,7 +7,7 @@ import { useHideProject, useRescanDiscovery, useUnhideProject } from '@/api/muta
 import { MOCK_MODE } from '@/api/client'
 import { GROUP_ORDER, SHORTCUTS, SURFACE_LABEL, type Surface } from '@/keyboard/registry'
 import { THEMES, type ThemeId } from '@/lib/theme'
-import { CONFIG_PATH, defaultProject, setDefaultProject } from '@/lib/settings'
+import { CONFIG_PATH } from '@/lib/settings'
 import { useLive } from '@/components/Live'
 import { absoluteTime } from '@/lib/time'
 
@@ -34,7 +34,6 @@ export function SettingsView({
   const navigate = useNavigate()
   const health = useHealth()
   const { status } = useLive()
-  const start = defaultProject()
 
   return (
     <div className="flex h-full min-w-0 flex-1 flex-col">
@@ -86,37 +85,6 @@ export function SettingsView({
               <span className="mono">THEMES</span>. See{' '}
               <span className="mono">web/src/themes/README.md</span>.
             </p>
-          </Section>
-
-          <Section
-            legend="Starting project"
-            note={`Which project Loom opens on. Projects themselves are configured in ${CONFIG_PATH}.`}
-          >
-            <div className="flex flex-wrap gap-1.5">
-              <ProjectChoice
-                label="First in config"
-                active={!start}
-                onClick={() => setDefaultProject(null)}
-                hint="Follow the order in config.yaml"
-              />
-              {projects.map((p) => (
-                <ProjectChoice
-                  key={p.name}
-                  label={p.name}
-                  active={start === p.name}
-                  onClick={() => setDefaultProject(p.name)}
-                  {...(p.reachable ? {} : { hint: 'currently unreachable' })}
-                />
-              ))}
-            </div>
-            {start && !projects.some((p) => p.name === start) && (
-              // A project can vanish from config.yaml between sessions; saying so
-              // beats silently ignoring the preference.
-              <p className="mt-2 text-[11.5px]" style={{ color: 'var(--warn)' }}>
-                <span className="mono">{start}</span> is no longer in your config, so Loom will
-                fall back to the first project.
-              </p>
-            )}
           </Section>
 
           <ProjectDiscoverySection projects={projects} />
@@ -390,37 +358,6 @@ function Section({
       {note && <p className="mt-0.5 mb-3 text-[11.5px] leading-relaxed text-faint">{note}</p>}
       {children}
     </section>
-  )
-}
-
-function ProjectChoice({
-  label,
-  active,
-  hint,
-  onClick,
-}: {
-  label: string
-  active: boolean
-  hint?: string
-  onClick: () => void
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-pressed={active}
-      className={clsx(
-        'rounded-md px-2.5 py-1.5 text-[12px] transition-colors duration-[--dur-fast]',
-        active ? 'bg-selected text-ink' : 'bg-raised text-muted hover:bg-hover hover:text-ink',
-      )}
-      style={{
-        boxShadow: active ? 'inset 0 0 0 1.5px var(--accent)' : 'inset 0 0 0 1px var(--border)',
-      }}
-      title={hint}
-    >
-      {label}
-      {hint && <span className="ml-1.5 text-[10.5px] text-faint">{hint}</span>}
-    </button>
   )
 }
 

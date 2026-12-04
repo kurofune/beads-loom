@@ -1,10 +1,11 @@
 import { act, Children, isValidElement, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DiscoveryStatus } from '@/api/types'
 import { PROJECT_SNIPPET } from '@/components/NoProjectsFound'
 import { IntegrationRoots, IntegrationRoutes } from '@/integrations'
+import { testProject } from '@/test/projects'
 import App from './App'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
@@ -45,10 +46,58 @@ describe('App wiring (loom-p95)', () => {
 })
 
 /**
- * `/` with no project to open. These mount the whole App against a stubbed
- * fetch, so they exercise the real route, the real hooks and the real
- * loading/error branches in front of the empty state.
+ * Whole-App mounts against a stubbed fetch, so these exercise the real routes,
+ * the real hooks and the real loading/error branches.
  */
+type Reply = { status: number; body: unknown } | Promise<never>
+
+let mounted: Root | undefined
+let container: HTMLDivElement
+
+afterEach(() => {
+  if (mounted) act(() => mounted?.unmount())
+  mounted = undefined
+  container?.remove()
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
+
+/** Mount a fresh App (its QueryClient is module state) at `path` with fetch answering `routes`. */
+async function mountApp(routes: Record<string, () => Reply>, path = '/') {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const { pathname } = new URL(String(input), 'http://loom.test')
+      const reply = routes[pathname]?.() ?? { status: 404, body: { error: `no stub for ${pathname}` } }
+      const { status, body } = await reply
+      return new Response(JSON.stringify(body), {
+        status,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    }),
+  )
+  window.history.replaceState(null, '', path)
+  vi.resetModules()
+  const { default: FreshApp } = await import('./App')
+  container = document.createElement('div')
+  document.body.append(container)
+  mounted = createRoot(container)
+  await act(async () => {
+    mounted?.render(<FreshApp />)
+  })
+}
+
+async function settle(ms = 0) {
+  await act(async () => {
+    await new Promise((resolve) => window.setTimeout(resolve, ms))
+  })
+}
+
+async function until(ready: () => boolean) {
+  for (let i = 0; i < 50 && !ready(); i++) await settle(10)
+}
+
+/** `/` with no project to open. */
 describe('first run with no projects (loom-9e2)', () => {
   const discovery: DiscoveryStatus = {
     enabled: true,
@@ -58,54 +107,6 @@ describe('first run with no projects (loom-9e2)', () => {
     intervalSeconds: 300,
     lastScanAt: null,
     hidden: [],
-  }
-
-  type Reply = { status: number; body: unknown } | Promise<never>
-
-  let mounted: Root | undefined
-  let container: HTMLDivElement
-
-  afterEach(() => {
-    if (mounted) act(() => mounted?.unmount())
-    mounted = undefined
-    container?.remove()
-    vi.useRealTimers()
-    vi.unstubAllGlobals()
-  })
-
-  /** Mount a fresh App (its QueryClient is module state) with fetch answering `routes`. */
-  async function mountApp(routes: Record<string, () => Reply>) {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: RequestInfo | URL) => {
-        const path = new URL(String(input), 'http://loom.test').pathname
-        const reply = routes[path]?.() ?? { status: 404, body: { error: `no stub for ${path}` } }
-        const { status, body } = await reply
-        return new Response(JSON.stringify(body), {
-          status,
-          headers: { 'Content-Type': 'application/json' },
-        })
-      }),
-    )
-    window.history.replaceState(null, '', '/')
-    vi.resetModules()
-    const { default: FreshApp } = await import('./App')
-    container = document.createElement('div')
-    document.body.append(container)
-    mounted = createRoot(container)
-    await act(async () => {
-      mounted?.render(<FreshApp />)
-    })
-  }
-
-  async function settle(ms = 0) {
-    await act(async () => {
-      await new Promise((resolve) => window.setTimeout(resolve, ms))
-    })
-  }
-
-  async function until(ready: () => boolean) {
-    for (let i = 0; i < 50 && !ready(); i++) await settle(10)
   }
 
   function copyButton(): HTMLButtonElement {
@@ -123,6 +124,7 @@ describe('first run with no projects (loom-9e2)', () => {
     await mountApp(empty())
     await until(() => container.querySelector('[aria-label="Discovery roots"]') !== null)
 
+    expect(window.location.pathname).toBe('/')
     const main = container.querySelector('main')
     expect(main?.textContent).toContain('No projects found')
     const roots = [...(main?.querySelectorAll('[aria-label="Discovery roots"] li') ?? [])].map((li) => li.textContent)
@@ -193,6 +195,8 @@ describe('first run with no projects (loom-9e2)', () => {
     await settle(50)
 
     expect(container.textContent).not.toContain('No projects found')
+    expect(container.querySelector('main')?.textContent).toBe('')
+    expect(window.location.pathname).toBe('/')
   })
 
   it('shows the error state with Retry, not the empty state, when the list fails', async () => {
@@ -211,4 +215,173 @@ describe('first run with no projects (loom-9e2)', () => {
     expect([...(main?.querySelectorAll('button') ?? [])].some((b) => b.textContent === 'Retry')).toBe(true)
     expect(container.textContent).not.toContain('No projects found')
   })
+})
+
+describe('opening on Now (lm-jrg)', () => {
+  const withProjects = () => ({
+    '/api/projects': () => ({ status: 200, body: [testProject('alpha'), testProject('beta')] }),
+    '/api/now': () => ({ status: 200, body: { entries: [], skipped: [] } }),
+  })
+
+  const heading = () => container.querySelector('main h1')?.textContent
+  const sidebar = () => {
+    const aside = container.querySelector('aside')
+    if (!aside) throw new Error('sidebar not found')
+    return aside
+  }
+  const nowLink = () => {
+    const link = [...sidebar().querySelectorAll('a')].find((a) => a.textContent?.trim().startsWith('Now'))
+    if (!link) throw new Error('Now link not found')
+    return link
+  }
+  const projectLink = (name: string) =>
+    [...sidebar().querySelectorAll('nav[title="Drag to reorder"] a')].find((a) =>
+      a.getAttribute('href')?.startsWith(`/${name}/`),
+    )
+  const current = () => [...sidebar().querySelectorAll('[aria-current="page"]')]
+
+  async function press(...keys: string[]) {
+    for (const key of keys) {
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
+      })
+    }
+  }
+
+  beforeEach(() => localStorage.clear())
+
+  it('redirects / to /now when a project exists', async () => {
+    await mountApp(withProjects())
+    await until(() => window.location.pathname === '/now' && heading() === 'Now')
+
+    expect(window.location.pathname).toBe('/now')
+    expect(heading()).toBe('Now')
+  })
+
+  it('ignores a stored start-project preference, and leaves it in storage untouched', async () => {
+    localStorage.setItem('loom.defaultProject', 'beta')
+    const setItem = vi.spyOn(Storage.prototype, 'setItem')
+    const removeItem = vi.spyOn(Storage.prototype, 'removeItem')
+
+    await mountApp(withProjects())
+    await until(() => window.location.pathname === '/now')
+
+    expect(window.location.pathname).toBe('/now')
+    expect(localStorage.getItem('loom.defaultProject')).toBe('beta')
+    expect(setItem.mock.calls.filter(([key]) => key === 'loom.defaultProject')).toEqual([])
+    expect(removeItem.mock.calls.filter(([key]) => key === 'loom.defaultProject')).toEqual([])
+    setItem.mockRestore()
+    removeItem.mockRestore()
+  })
+
+  it('puts a Now link first in the sidebar, above the Projects list', async () => {
+    await mountApp(withProjects(), '/alpha/backlog')
+    await until(() => projectLink('alpha') !== undefined)
+
+    const links = [...sidebar().querySelectorAll('a')]
+    expect(links[0]).toBe(nowLink())
+    expect(nowLink().getAttribute('href')).toBe('/now')
+    const legend = [...sidebar().querySelectorAll('p')].find((p) => p.textContent === 'Projects')
+    expect(legend).toBeDefined()
+    expect(nowLink().compareDocumentPosition(legend as Node) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(current()).toEqual([projectLink('alpha')])
+  })
+
+  it('navigates to /now from the sidebar link and marks only Now as current there', async () => {
+    await mountApp(withProjects(), '/alpha/board')
+    await until(() => projectLink('alpha') !== undefined)
+
+    await act(async () => {
+      nowLink().dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }))
+    })
+    await until(() => heading() === 'Now')
+
+    expect(window.location.pathname).toBe('/now')
+    expect(heading()).toBe('Now')
+    expect(current()).toEqual([nowLink()])
+    expect(projectLink('alpha')?.getAttribute('aria-current')).toBeNull()
+    expect(projectLink('beta')?.getAttribute('aria-current')).toBeNull()
+    expect(sidebar().textContent).not.toContain('Reconciliation sweep')
+  })
+
+  it('still reaches Now by the g n shortcut', async () => {
+    await mountApp(withProjects(), '/alpha/backlog')
+    await until(() => projectLink('alpha') !== undefined)
+
+    await press('g', 'n')
+    await until(() => heading() === 'Now')
+
+    expect(window.location.pathname).toBe('/now')
+  })
+
+  it('still reaches Now from the command palette', async () => {
+    // jsdom has no layout, so it has no scrollIntoView; the palette keeps its cursor row in view.
+    Element.prototype.scrollIntoView ??= () => undefined
+    await mountApp(withProjects(), '/alpha/backlog')
+    await until(() => projectLink('alpha') !== undefined)
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true }))
+    })
+    const entry = await (async () => {
+      const find = () => [...container.querySelectorAll('[role="option"]')].find((o) => o.textContent?.includes('Go to Now'))
+      await until(() => find() !== undefined)
+      return find()
+    })()
+    expect(entry).toBeDefined()
+    await act(async () => {
+      entry?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }))
+    })
+    await until(() => heading() === 'Now')
+
+    expect(window.location.pathname).toBe('/now')
+  })
+
+  it('offers no project-scoped palette entries on Now, and a project jump lands on its backlog', async () => {
+    Element.prototype.scrollIntoView ??= () => undefined
+    await mountApp(withProjects(), '/now')
+    await until(() => heading() === 'Now')
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true }))
+    })
+    const options = () => [...container.querySelectorAll('[role="option"]')]
+    await until(() => options().some((o) => o.textContent?.includes('beta')))
+
+    const labels = options().map((o) => o.textContent ?? '')
+    for (const scoped of [
+      'Go to initiatives',
+      'Go to backlog',
+      'Go to board',
+      'Go to the dependency graph',
+      'Go to reconciliation sweep',
+      'New issue',
+    ]) {
+      expect(labels.some((l) => l.includes(scoped))).toBe(false)
+    }
+    expect(labels.some((l) => l.includes('Switch theme'))).toBe(true)
+    expect(container.querySelector('[data-testid="palette-scope"]')?.textContent).toBe(
+      'Searching projects and commands — open a project to search its issues',
+    )
+
+    const beta = options().find((o) => o.textContent?.includes('beta'))
+    await act(async () => {
+      beta?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }))
+    })
+    await until(() => window.location.pathname === '/beta/backlog')
+
+    expect(window.location.pathname).toBe('/beta/backlog')
+  })
+
+  it.each(['/alpha/backlog', '/alpha/board', '/alpha/initiatives', '/alpha/graph'])(
+    'leaves the deep link %s where it is',
+    async (path) => {
+      await mountApp(withProjects(), path)
+      await until(() => projectLink('alpha') !== undefined)
+      await settle(20)
+
+      expect(window.location.pathname).toBe(path)
+      expect(current()).toEqual([projectLink('alpha')])
+    },
+  )
 })

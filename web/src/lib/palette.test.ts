@@ -168,6 +168,23 @@ describe('buildActions', () => {
     expect(actions.find((a) => a.label === 'ghost')?.hint).toBe('unreachable')
   })
 
+  it('offers no project-scoped entry on a global route, but every project and Now', () => {
+    const ids = buildActions(ctx({ currentProject: '', currentView: 'now' })).map((a) => a.id)
+    for (const scoped of ['view:initiatives', 'view:backlog', 'view:board', 'view:graph', 'view:sweep', 'action:create']) {
+      expect(ids).not.toContain(scoped)
+    }
+    expect(ids).toEqual(
+      expect.arrayContaining(['project:loom', 'project:djinn', 'project:game', 'view:now', 'action:theme', 'action:help']),
+    )
+  })
+
+  it('offers the project-scoped entries inside a project', () => {
+    const ids = buildActions(ctx()).map((a) => a.id)
+    expect(ids).toEqual(
+      expect.arrayContaining(['view:initiatives', 'view:backlog', 'view:board', 'view:graph', 'view:sweep', 'action:create']),
+    )
+  })
+
   it('carries no issues of its own — the corpus is the server, not this list', () => {
     // loom-nlm: the registry used to be handed a page of issues, which meant
     // the palette could only ever find whatever happened to be on page one.
@@ -461,10 +478,12 @@ describe('describeScope', () => {
     expect(describeScope(state({ searching: true }))).toBe('Searching every issue in scale…')
   })
 
-  it('falls back to "this project" when none is named', () => {
-    expect(describeScope(state({ project: '', query: '', active: false, total: 0 }))).toBe(
-      'Type to search every issue in this project',
-    )
+  it('offers no issue search when no project is current, at any query length', () => {
+    for (const query of ['', 'l', 'loom']) {
+      expect(describeScope(state({ project: '', query, active: false, total: 0, shownIssues: 0 }))).toBe(
+        'Searching projects and commands — open a project to search its issues',
+      )
+    }
   })
 })
 

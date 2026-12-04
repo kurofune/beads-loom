@@ -51,6 +51,15 @@ export interface PaletteContext {
   openSettings?: () => void
 }
 
+const NEEDS_A_PROJECT = new Set([
+  'view:initiatives',
+  'view:backlog',
+  'view:board',
+  'view:graph',
+  'view:sweep',
+  'action:create',
+])
+
 export function buildActions(ctx: PaletteContext): PaletteAction[] {
   const actions: PaletteAction[] = []
 
@@ -69,7 +78,7 @@ export function buildActions(ctx: PaletteContext): PaletteAction[] {
     })
   }
 
-  actions.push(
+  const shared: PaletteAction[] = [
     {
       id: 'view:initiatives',
       group: 'Views',
@@ -137,7 +146,7 @@ export function buildActions(ctx: PaletteContext): PaletteAction[] {
       id: 'action:settings',
       group: 'Actions',
       label: 'Settings',
-      keywords: 'theme preferences default project appearance',
+      keywords: 'theme preferences appearance',
       run: () => ctx.openSettings?.(),
     },
     {
@@ -148,8 +157,8 @@ export function buildActions(ctx: PaletteContext): PaletteAction[] {
       keywords: 'keys cheat sheet',
       run: ctx.openHelp,
     },
-  )
-
+  ]
+  actions.push(...(ctx.currentProject ? shared : shared.filter((a) => !NEEDS_A_PROJECT.has(a.id))))
 
   actions.push(...(ctx.commands ?? []))
 
@@ -308,7 +317,8 @@ export interface ScopeState {
  * letting the list imply it is complete.
  */
 export function describeScope(s: ScopeState): string {
-  const where = s.project || 'this project'
+  if (!s.project) return 'Searching projects and commands — open a project to search its issues'
+  const where = s.project
   if (s.failed) return 'Issue search failed — no issue results'
   if (!s.query.trim()) return `Type to search every issue in ${where}`
   if (!s.active) return `Type ${MIN_SEARCH_LENGTH} characters to search issues`

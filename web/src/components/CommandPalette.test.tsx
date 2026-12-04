@@ -188,6 +188,22 @@ describe('CommandPalette issue lookup', () => {
     expect(scope()).toBe('Type 2 characters to search issues')
   })
 
+  it('with no current project, says issue search needs one rather than prompting to type', async () => {
+    issues.mockResolvedValue({ issues: [], total: 0 })
+    render('')
+    const notice = 'Searching projects and commands — open a project to search its issues'
+    expect(scope()).toBe(notice)
+    expect(container.querySelector('input')?.placeholder).toBe('Jump to a project or a command…')
+    for (const text of ['s', 'scale-030']) {
+      type(text)
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 250))
+      })
+      expect(scope()).toBe(notice)
+    }
+    expect(issues).not.toHaveBeenCalled()
+  })
+
   it('reports a failed search instead of showing an empty list as an answer', async () => {
     // A 4xx, so the hook's retry policy answers immediately: this asserts what
     // the palette says about a failure, not how long it waits to say it.

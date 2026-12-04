@@ -31,11 +31,17 @@ import { buildActions } from '@/lib/palette'
 import { useSavedViews } from '@/components/SavedViews'
 import { describeView } from '@/lib/saved-views'
 import { applyTheme, currentTheme, nextTheme, type ThemeId } from '@/lib/theme'
-import { resolveStartProject } from '@/lib/settings'
 import { routerBasename } from '@/lib/basename'
 import { applyProjectOrder, moveProject, projectOrder, setProjectOrder } from '@/lib/project-order'
 import { portableView, type ViewKind } from '@/lib/views'
-import { commandActions, IntegrationRoots, IntegrationRoutes, useIntegrations, useViewPaths } from '@/integrations'
+import {
+  commandActions,
+  IntegrationRoots,
+  IntegrationRoutes,
+  routeProject,
+  useIntegrations,
+  useViewPaths,
+} from '@/integrations'
 import type { ShortcutHandlers } from '@/keyboard/registry'
 
 const queryClient = new QueryClient({
@@ -57,13 +63,12 @@ export type { ViewKind }
  */
 function useRoute(): { project: string; view: ViewKind } {
   const { pathname } = useLocation()
-  const [, project = '', segment = ''] = pathname.split('/')
+  const [, first = '', segment = ''] = pathname.split('/')
+  const project = routeProject(pathname)
+  if (!project) return { project, view: first === 'now' ? 'now' : 'backlog' }
   // `issue` is the backlog's detail route; any other segment is a view, core or
   // contributed. An unknown one renders the not-found view, not the backlog.
-  return {
-    project: decodeURIComponent(project),
-    view: segment === '' || segment === 'issue' ? 'backlog' : decodeURIComponent(segment),
-  }
+  return { project, view: segment === 'issue' ? 'backlog' : decodeURIComponent(segment) }
 }
 
 function Shell() {
@@ -83,7 +88,7 @@ function Shell() {
     })
   }, [])
 
-  // Every consumer (sidebar, start project, palette) reads this one ordered list.
+  // Every consumer (sidebar, palette) reads this one ordered list.
   const [order, setOrder] = useState<string[]>(() => projectOrder())
   const list = useMemo(() => applyProjectOrder(projects.data ?? [], order), [projects.data, order])
   const reorderProjects = useCallback(
@@ -203,7 +208,7 @@ function Shell() {
           <ErrorState error={projects.error as ApiError} onRetry={() => void projects.refetch()} />
         ) : (
           <Routes>
-            <Route path="/" element={<FirstProject projects={list} loading={projects.isLoading} />} />
+            <Route path="/" element={<Landing hasProjects={list.length > 0} loading={projects.isLoading} />} />
             <Route path="/:project/backlog" element={<BacklogView projects={list} />} />
             <Route path="/:project/issue/:id" element={<BacklogView projects={list} />} />
             <Route path="/:project/initiatives" element={<InitiativesView projects={list} />} />
@@ -259,24 +264,14 @@ function Shell() {
 }
 
 /**
- * Where `/` lands.
- *
- * A Settings preference wins; otherwise the first project in config.yaml, which
- * is the one the operator listed first on purpose. With no project at all it
- * says where Loom looked and how to add one.
+ * Where `/` lands: Now, because the first question on opening Loom is what the
+ * agents are doing across every project. With no project at all it says where
+ * Loom looked and how to add one.
  */
-function FirstProject({
-  projects,
-  loading,
-}: {
-  projects: { name: string }[]
-  loading: boolean
-}) {
+function Landing({ hasProjects, loading }: { hasProjects: boolean; loading: boolean }) {
   if (loading) return null
-  // The saved preference wins, but only while that project still exists.
-  const first = resolveStartProject(projects)
-  if (!first) return <NoProjectsFound />
-  return <Navigate to={`/${encodeURIComponent(first)}/backlog`} replace />
+  if (!hasProjects) return <NoProjectsFound />
+  return <Navigate to="/now" replace />
 }
 
 function UnknownRoute({ loading }: { loading: boolean }) {

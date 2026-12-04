@@ -219,6 +219,7 @@ export const SHORTCUTS: Shortcut[] = [
     keys: ['g', 'n'],
     label: 'Go to Now — agent activity across every project',
     group: 'View',
+    alsoBy: 'Click Now in the sidebar',
   },
   {
     id: 'view.backlog',
