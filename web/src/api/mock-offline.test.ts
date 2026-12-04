@@ -35,6 +35,7 @@ describe('mock mode', () => {
       issues: () => api.issues(project),
       issue: () => api.issue(project, id),
       issueCommits: () => api.issueCommits(project, id),
+      commitChanges: () => api.commitChanges(project, 'a'.repeat(40)),
       stats: () => api.stats(project),
       schema: () => api.schema(project),
       initiatives: () => api.initiatives(project, false),

@@ -153,6 +153,46 @@ describe('issueCommits', () => {
   })
 })
 
+describe('commitChanges', () => {
+  it("reads a commit's changes from the project's commits route", async () => {
+    const sha = 'b'.repeat(40)
+    const body = {
+      sha,
+      files: [{ path: 'a.txt', added: 1, removed: 0, binary: false }],
+      moreFiles: 0,
+      patch: 'diff --git a/a.txt b/a.txt\n',
+      patchTooLarge: false,
+    }
+    respond(body)
+    const fetchMock = vi.mocked(fetch)
+
+    await expect(httpClient.commitChanges('loom', sha)).resolves.toEqual(body)
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(`/api/projects/loom/commits/${sha}`)
+  })
+
+  it('answers in mock mode for every mock commit an issue lists', async () => {
+    const { mockClient } = await import('./fixtures')
+    const { commits } = await mockClient.issueCommits('loom', 'loom-323')
+    expect(commits.length).toBeGreaterThan(0)
+    for (const commit of commits) {
+      const changes = await mockClient.commitChanges('loom', commit.sha)
+      expect(changes.sha).toBe(commit.sha)
+      expect(changes.files.length).toBeGreaterThan(0)
+      expect(changes.moreFiles).toBe(0)
+      expect(changes.patchTooLarge).toBe(false)
+      for (const file of changes.files) {
+        expect(changes.patch).toContain(`diff --git a/${file.path} b/${file.path}\n`)
+        const section = changes.patch.split('diff --git ').find((part) => part.startsWith(`a/${file.path} `)) ?? ''
+        const lines = section.split('\n')
+        expect(lines.filter((line) => line.startsWith('+') && !line.startsWith('+++')).length).toBe(file.added)
+        expect(lines.filter((line) => line.startsWith('-') && !line.startsWith('---')).length).toBe(file.removed)
+      }
+    }
+    await expect(mockClient.commitChanges('loom', 'c'.repeat(40))).rejects.toThrow()
+    await expect(mockClient.commitChanges('ghost', commits[0]!.sha)).rejects.toThrow()
+  })
+})
+
 describe('sweep transport', () => {
   it('uses the backend finding routes with exact strict-decoder bodies', async () => {
     const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>

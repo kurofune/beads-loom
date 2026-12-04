@@ -70,6 +70,18 @@ func TestClientRejectsForbiddenSubcommandBeforeSpawning(t *testing.T) {
 			t.Errorf("run(%q) error = %v, want ErrForbiddenSubcommand", subcommand, err)
 		}
 	}
+	for _, args := range [][]string{
+		{"--shallow-file", "", "log"},
+		{"--shallow-file", "", "push"},
+		{"--shallow-file", "", "--shallow-file", "", "log"},
+		{"--shallow-file", "/tmp/shallow", "log"},
+		{"--shallow-file", ""},
+		{"-c", "core.pager=sh", "log"},
+	} {
+		if _, _, err := client.run(t.Context(), "/project", args...); !errors.Is(err, ErrForbiddenSubcommand) {
+			t.Errorf("run(%q) error = %v, want ErrForbiddenSubcommand", args, err)
+		}
+	}
 	if len(runner.calls) != 0 {
 		t.Fatalf("forbidden commands reached runner: %v", runner.calls)
 	}

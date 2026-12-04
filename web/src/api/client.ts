@@ -19,6 +19,7 @@ import type {
   InitiativeUpdateSummariesResponse,
   InitiativeUpdatesResponse,
   IssueCommits,
+  CommitChanges,
   IssueDetail,
   IssueFilter,
   IssueList,
@@ -188,6 +189,7 @@ export interface LoomClient {
   issues(project: string, filter?: IssueFilter): Promise<IssueList>
   issue(project: string, id: string): Promise<IssueDetail>
   issueCommits(project: string, id: string): Promise<IssueCommits>
+  commitChanges(project: string, sha: string): Promise<CommitChanges>
   stats(project: string): Promise<Stats>
   schema(project: string): Promise<ProjectSchema>
   initiatives(project: string, includeClosed: boolean): Promise<InitiativesResponse>
@@ -271,6 +273,8 @@ export const httpClient: LoomClient = {
   issue: (project, id) => request<IssueDetail>(`/api/projects/${p(project)}/issues/${p(id)}`),
   issueCommits: (project, id) =>
     request<IssueCommits>(`/api/projects/${p(project)}/issues/${p(id)}/commits`),
+  commitChanges: (project, sha) =>
+    request<CommitChanges>(`/api/projects/${p(project)}/commits/${p(sha)}`),
   stats: (project) => request<Stats>(`/api/projects/${p(project)}/stats`),
   schema: (project) => request<ProjectSchema>(`/api/projects/${p(project)}/schema`),
   initiatives: (project, includeClosed) =>
@@ -393,6 +397,7 @@ export const api: LoomClient = MOCK_MODE
       issues: (project, filter) => getMock().then((c) => c.issues(project, filter)),
       issue: (project, id) => getMock().then((c) => c.issue(project, id)),
       issueCommits: (project, id) => getMock().then((c) => c.issueCommits(project, id)),
+      commitChanges: (project, sha) => getMock().then((c) => c.commitChanges(project, sha)),
       stats: (project) => getMock().then((c) => c.stats(project)),
       schema: (project) => getMock().then((c) => c.schema(project)),
       initiatives: (project, includeClosed) =>

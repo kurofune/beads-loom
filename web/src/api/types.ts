@@ -364,6 +364,35 @@ export interface IssueCommits {
   commits: IssueCommit[]
 }
 
+/** One path a commit changed. A binary file has `binary` true and both counts 0. */
+export interface CommitFile {
+  path: string
+  /** Lines added. */
+  added: number
+  /** Lines removed. */
+  removed: number
+  binary: boolean
+}
+
+/**
+ * GET /api/projects/{p}/commits/{sha} — what one commit changed against its
+ * first parent (the empty tree for a root commit), rename detection off.
+ * `files` is in git's order, never null, at most 500; `moreFiles` counts the
+ * rest. `patch` is the unified diff (3 lines of context, a/ and b/ prefixes,
+ * no colour); it is "" with `patchTooLarge` true when over 200,000 bytes.
+ * Bytes that are not valid UTF-8 arrive as U+FFFD. {sha} must be the full
+ * 40- or 64-character lowercase id (else 400); an unknown project, a workdir
+ * without a git repository or an id that is not a commit there is 404.
+ */
+export interface CommitChanges {
+  /** Full object id, lowercase hex. */
+  sha: string
+  files: CommitFile[]
+  moreFiles: number
+  patch: string
+  patchTooLarge: boolean
+}
+
 export interface Stats {
   byStatus: Record<string, number>
   ready: number

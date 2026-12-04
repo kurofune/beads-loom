@@ -19,6 +19,7 @@ import type {
   InitiativeUpdateSummary,
   Issue,
   IssueCommits,
+  CommitChanges,
   IssueDetail,
   IssueFilter,
   IssueList,
@@ -982,6 +983,78 @@ function mockIssueCommits(project: string, id: string): IssueCommits | undefined
   }
 }
 
+/**
+ * What a mock commit changed. The commits mockIssueCommits lists for started
+ * and finished work are known: the feat commit edits a file and adds one, the
+ * test commit adds a test. Any other sha is unknown, as the server's 404.
+ */
+function mockCommitChanges(project: string, sha: string): CommitChanges | undefined {
+  for (const issue of BY_PROJECT[project] ?? []) {
+    if (issue.status === 'open') continue
+    const slug = issue.id.replace(/[^a-z0-9]+/g, '_')
+    const blob = (seed: string) => mockSha(`${issue.id}:${seed}`).slice(0, 7)
+    if (sha === mockSha(`${issue.id}:1`)) {
+      const edited = 'internal/work/work.go'
+      const added = `internal/work/${slug}.go`
+      return {
+        sha,
+        files: [
+          { path: added, added: 3, removed: 0, binary: false },
+          { path: edited, added: 2, removed: 1, binary: false },
+        ],
+        moreFiles: 0,
+        patch: [
+          `diff --git a/${added} b/${added}`,
+          'new file mode 100644',
+          `index 0000000..${blob('new')}`,
+          '--- /dev/null',
+          `+++ b/${added}`,
+          '@@ -0,0 +1,3 @@',
+          '+package work',
+          '+',
+          `+// ${issue.title} (${issue.id})`,
+          `diff --git a/${edited} b/${edited}`,
+          `index ${blob('old')}..${blob('edited')} 100644`,
+          `--- a/${edited}`,
+          `+++ b/${edited}`,
+          '@@ -1,4 +1,5 @@',
+          ' package work',
+          ' ',
+          '-func Run() error { return nil }',
+          '+func Run() error {',
+          `+	return run${slug}()`,
+          ' ',
+          '',
+        ].join('\n'),
+        patchTooLarge: false,
+      }
+    }
+    if (sha === mockSha(`${issue.id}:2`)) {
+      const path = `internal/work/${slug}_test.go`
+      return {
+        sha,
+        files: [{ path, added: 4, removed: 0, binary: false }],
+        moreFiles: 0,
+        patch: [
+          `diff --git a/${path} b/${path}`,
+          'new file mode 100644',
+          `index 0000000..${blob('test')}`,
+          '--- /dev/null',
+          `+++ b/${path}`,
+          '@@ -0,0 +1,4 @@',
+          '+package work',
+          '+',
+          '+import "testing"',
+          `+func Test${slug}(t *testing.T) {}`,
+          '',
+        ].join('\n'),
+        patchTooLarge: false,
+      }
+    }
+  }
+  return undefined
+}
+
 export const mockClient: LoomClient = {
   health: () => delay<Health>({ status: 'ok', bdVersion: '1.1.2 (mock)' }),
 
@@ -1032,6 +1105,14 @@ export const mockClient: LoomClient = {
   issueCommits: (project: string, id: string) => {
     const found = mockIssueCommits(project, id)
     return found ? delay(found) : Promise.reject(new Error(`unknown project ${project}`))
+  },
+
+  commitChanges: (project: string, sha: string) => {
+    if (!PROJECTS.some((candidate) => candidate.name === project)) {
+      return Promise.reject(new Error(`unknown project ${project}`))
+    }
+    const found = mockCommitChanges(project, sha)
+    return found ? delay(found) : Promise.reject(new Error(`no such commit: ${sha}`))
   },
 
   stats: (project: string) => delay(statsFor(BY_PROJECT[project] ?? [])),

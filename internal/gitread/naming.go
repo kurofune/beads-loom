@@ -40,10 +40,7 @@ func (c *Client) CommitsNaming(ctx context.Context, workdir, id string, limit in
 	if !ValidBeadID(id) {
 		return nil, fmt.Errorf("%w: %q", ErrInvalidID, id)
 	}
-	if _, stderr, err := c.runInWorkdirRepository(ctx, workdir, "rev-parse", "--git-dir"); err != nil {
-		if ctx.Err() == nil && noRepository(workdir, stderr, err) {
-			return nil, fmt.Errorf("%w: %w", ErrNoRepository, err)
-		}
+	if err := c.requireRepository(ctx, workdir); err != nil {
 		return nil, err
 	}
 	stdout, _, err := c.runInWorkdirRepository(ctx, workdir,
@@ -115,6 +112,19 @@ func hexObjectID(sha string) bool {
 		}
 	}
 	return true
+}
+
+// requireRepository fails with ErrNoRepository when the workdir alone selects
+// no git repository, and with the git failure when git cannot read it.
+func (c *Client) requireRepository(ctx context.Context, workdir string) error {
+	_, stderr, err := c.runInWorkdirRepository(ctx, workdir, "rev-parse", "--git-dir")
+	if err == nil {
+		return nil
+	}
+	if ctx.Err() == nil && noRepository(workdir, stderr, err) {
+		return fmt.Errorf("%w: %w", ErrNoRepository, err)
+	}
+	return err
 }
 
 // noRepository reports whether a failed git read means there is no repository

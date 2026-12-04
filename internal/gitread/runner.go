@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"slices"
@@ -29,6 +30,17 @@ var repositorySelectionEnv = []string{
 type ExecRunner struct {
 	Path    string
 	Timeout time.Duration
+
+	exactObjects bool
+}
+
+// WithoutReplacementsOrGrafts is this runner with GIT_NO_REPLACE_OBJECTS=1
+// and GIT_GRAFT_FILE set to the null device in git's environment, so git
+// applies no replacement refs and no legacy grafts to any read.
+func (r *ExecRunner) WithoutReplacementsOrGrafts() BoundedWorkdirRunner {
+	exact := *r
+	exact.exactObjects = true
+	return &exact
 }
 
 // Run executes git -C workdir with the supplied argv. Git's diagnostics are
@@ -41,33 +53,87 @@ func (r *ExecRunner) Run(ctx context.Context, workdir string, args ...string) (s
 // selects the repository: the repository-selection variables (GIT_DIR,
 // GIT_WORK_TREE and the like) are removed from git's environment.
 func (r *ExecRunner) RunInWorkdirRepository(ctx context.Context, workdir string, args ...string) (string, string, error) {
-	env := slices.DeleteFunc(os.Environ(), func(kv string) bool {
-		name, _, _ := strings.Cut(kv, "=")
-		return slices.Contains(repositorySelectionEnv, name)
-	})
-	return r.run(ctx, env, workdir, args)
+	return r.run(ctx, workdirRepositoryEnv(), workdir, args)
 }
 
-func (r *ExecRunner) run(ctx context.Context, env []string, workdir string, args []string) (string, string, error) {
-	timeout := r.Timeout
-	if timeout == 0 {
-		timeout = DefaultTimeout
-	}
+// RunInWorkdirRepositoryBounded is RunInWorkdirRepository holding at most
+// limit bytes of git's standard output. Once git writes more than limit bytes
+// the read stops and git is killed: stdout is then empty and truncated true.
+func (r *ExecRunner) RunInWorkdirRepositoryBounded(ctx context.Context, workdir string, limit int, args ...string) (stdout, stderr string, truncated bool, err error) {
+	timeout := r.timeout()
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
+	cmd := r.command(ctx, workdirRepositoryEnv(), workdir, args)
+	var errBuf bytes.Buffer
+	cmd.Stderr = &errBuf
+	pipe, err := cmd.StdoutPipe()
+	if err != nil {
+		return "", "", false, err
+	}
+	if err := cmd.Start(); err != nil {
+		return "", "", false, err
+	}
+	out, readErr := io.ReadAll(io.LimitReader(pipe, int64(limit)+1))
+	if len(out) > limit {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		return "", errBuf.String(), true, nil
+	}
+	err = cmd.Wait()
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		err = timedOut(args, timeout)
+	} else if err == nil {
+		err = readErr
+	}
+	return string(out), errBuf.String(), false, err
+}
+
+// workdirRepositoryEnv is the process environment without the variables that
+// select a repository.
+func workdirRepositoryEnv() []string {
+	return slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		name, _, _ := strings.Cut(kv, "=")
+		return slices.Contains(repositorySelectionEnv, name)
+	})
+}
+
+func (r *ExecRunner) run(ctx context.Context, env []string, workdir string, args []string) (string, string, error) {
+	timeout := r.timeout()
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	cmd := r.command(ctx, env, workdir, args)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		err = timedOut(args, timeout)
+	}
+	return stdout.String(), stderr.String(), err
+}
+
+func (r *ExecRunner) timeout() time.Duration {
+	if r.Timeout == 0 {
+		return DefaultTimeout
+	}
+	return r.Timeout
+}
+
+func (r *ExecRunner) command(ctx context.Context, env []string, workdir string, args []string) *exec.Cmd {
 	path := r.Path
 	if path == "" {
 		path = "git"
 	}
 	cmd := exec.CommandContext(ctx, path, append([]string{"-C", workdir}, args...)...)
 	cmd.Env = append(env, "LC_ALL=C")
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	err := cmd.Run()
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		err = fmt.Errorf("git %s timed out after %s", strings.Join(args, " "), timeout)
+	if r.exactObjects {
+		cmd.Env = append(cmd.Env, "GIT_NO_REPLACE_OBJECTS=1", "GIT_GRAFT_FILE="+os.DevNull)
 	}
-	return stdout.String(), stderr.String(), err
+	return cmd
+}
+
+func timedOut(args []string, timeout time.Duration) error {
+	return fmt.Errorf("git %s timed out after %s", strings.Join(args, " "), timeout)
 }

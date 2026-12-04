@@ -301,6 +301,11 @@ GET  /api/projects/{p}/issues/{id}          → full Issue + deps{blocks[],block
 GET  /api/projects/{p}/issues/{id}/commits  → {available, commits:[{sha, authoredAt, author, subject}]} — non-merge commits on
                                               any ref whose message names the id as a whole id, newest first, ≤50; reads
                                               git in the workdir only (no database); available:false outside a git repo
+GET  /api/projects/{p}/commits/{sha}        → {sha, files:[{path, added, removed, binary}], moreFiles, patch, patchTooLarge} —
+                                              one commit against its first parent (empty tree for a root), renames off,
+                                              ≤500 files; patch "" + patchTooLarge past 200,000 bytes (read stops at the
+                                              cap); sha must be 40/64 lowercase hex (400); not a commit of the repo → 404;
+                                              a shallow clone's boundary reads as git log shows it (against the empty tree)
 POST /api/projects/{p}/issues               → create (bd create + bd tag)
 PATCH /api/projects/{p}/issues/{id}         → {status?|priority?|assignee?|title?|labelsAdd?|labelsRemove?|…} via bd update
 POST /api/projects/{p}/issues/{id}/close    → {reason} ; /reopen ; /comments {text}

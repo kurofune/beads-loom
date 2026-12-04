@@ -91,6 +91,7 @@ type Server struct {
 	deps     integration.Deps
 	git      sweep.GitReader
 	commits  CommitSearcher
+	changes  CommitChangesReader
 	sweepRun func(context.Context, string, string, string, int, bool) (sweep.Report, error)
 	// queryDB is the registry's per-project SQL accessor, held as a field so a
 	// transport test can substitute a scripted database.
@@ -145,6 +146,11 @@ func New(opts Options) *Server {
 	} else {
 		s.commits = gitread.New(&gitread.ExecRunner{})
 	}
+	if reader, ok := s.git.(CommitChangesReader); ok {
+		s.changes = reader
+	} else {
+		s.changes = gitread.New(&gitread.ExecRunner{})
+	}
 	if s.sweepRun == nil {
 		s.sweepRun = s.assembleSweepReport
 	}
@@ -190,6 +196,7 @@ func (s *Server) routes() chi.Router {
 			r.Get("/issues", s.handleIssues)
 			r.Get("/issues/{id}", s.handleIssue)
 			r.Get("/issues/{id}/commits", s.handleIssueCommits)
+			r.Get("/commits/{sha}", s.handleCommitChanges)
 			r.Get("/stats", s.handleStats)
 			r.Get("/schema", s.handleSchema)
 			r.Get("/dolt", s.handleDoltStatus)
