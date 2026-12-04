@@ -135,6 +135,7 @@ func TestProjectsPendingIsReachableWithoutHealth(t *testing.T) {
 		wantReachable string
 		wantHealth    bool
 		wantPending   bool
+		wantReason    string
 	}{
 		{name: "counts cached", monitor: stubMonitor{health: map[string]queries.Health{"fx": {Total: 3}}},
 			wantReachable: "true", wantHealth: true},
@@ -144,6 +145,8 @@ func TestProjectsPendingIsReachableWithoutHealth(t *testing.T) {
 			wantReachable: "true", wantPending: true},
 		{name: "counts query finds it down", queryErr: fmt.Errorf("%w: fx: gone", registry.ErrUnreachable),
 			wantReachable: "false"},
+		{name: "counts query fails", queryErr: errors.New("Error 1146 (HY000): table not found: issues"),
+			wantReachable: "false", wantReason: "Error 1146 (HY000): table not found: issues"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -167,6 +170,9 @@ func TestProjectsPendingIsReachableWithoutHealth(t *testing.T) {
 			}
 			if tc.wantReachable == "false" && string(p["reason"]) == `""` {
 				t.Error("a project found down must carry a reason")
+			}
+			if want, _ := json.Marshal(tc.wantReason); tc.wantReason != "" && string(p["reason"]) != string(want) {
+				t.Errorf("reason %s, want %s", p["reason"], want)
 			}
 		})
 	}

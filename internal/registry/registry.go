@@ -31,6 +31,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-sql-driver/mysql"
@@ -117,7 +118,14 @@ type Project struct {
 	// SSE subscribers and ETags later) can compare generations instead of
 	// re-querying to find out whether anything changed.
 	Generation uint64
+
+	// instance identifies the project the record was read from. A project
+	// replaced under the same name gets a new one.
+	instance uint64
 }
+
+// instances numbers every project the registry creates.
+var instances atomic.Uint64
 
 // Reachability is one of NotChecked, Up and Down.
 type Reachability int
@@ -248,6 +256,7 @@ func (r *Registry) newProject(pc config.Project, source string) *project {
 			Source:   source,
 			Server:   pc.Server,
 			Writable: true,
+			instance: instances.Add(1),
 		},
 		cfg:    pc,
 		active: true,
@@ -448,6 +457,44 @@ func (r *Registry) Generation(name string) (uint64, bool) {
 		return 0, false
 	}
 	return p.Generation, true
+}
+
+// MarkDown records that a probe of rec, the record read before the probe,
+// failed with reason, and returns the reason the registry holds the project
+// down for. A failure the registry recorded itself keeps its own reason; one
+// it did not, such as a query error from a server that still answers its
+// ping, is recorded with reason until a later check finds the project up.
+// held is false, and nothing is recorded, when the name no longer holds the
+// project rec was read from: it was removed, or replaced under the same name,
+// while the probe was in flight.
+func (r *Registry) MarkDown(rec Project, reason string) (down string, held bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	p, ok := r.holderLocked(rec)
+	if !ok {
+		return "", false
+	}
+	if p.Reachability != Down {
+		r.setReachability(p, Down, reason)
+	}
+	return p.Reason, true
+}
+
+// Holds reports whether the name still holds the project rec was read from:
+// it was neither removed nor replaced under the same name since.
+func (r *Registry) Holds(rec Project) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	_, ok := r.holderLocked(rec)
+	return ok
+}
+
+func (r *Registry) holderLocked(rec Project) (*project, bool) {
+	p, ok := r.byName[rec.Name]
+	if !ok || p.instance != rec.instance || !p.active || r.closed {
+		return nil, false
+	}
+	return p, true
 }
 
 // RefreshProject re-resolves a single project.

@@ -53,7 +53,7 @@ type Options struct {
 	Integrations integration.Set
 	// Hub is the live-update channel. Nil disables /api/events.
 	Hub *sse.Hub
-	// Monitor supplies cached per-project health and the snapshot a new SSE
+	// Monitor supplies each project's health view and the snapshot a new SSE
 	// subscriber receives. Nil falls back to computing health per request.
 	Monitor HealthSource
 	// ReadCache keeps heavy read results keyed by each project's
@@ -70,12 +70,13 @@ type Options struct {
 	Logger *slog.Logger
 }
 
-// HealthSource is the cached-health view httpapi needs from the SSE monitor.
+// HealthSource is the project health view httpapi needs from the SSE monitor.
 // Keeping it an interface means the API does not depend on the poller's
 // internals, and a nil Monitor simply falls back to a live query.
 type HealthSource interface {
-	// Health returns cached counts, or false if none are known yet.
-	Health(project string) (queries.Health, bool)
+	// View returns a project's health as the SSE snapshot reports it, or
+	// false if the project is not watched.
+	View(project string) (sse.HealthView, bool)
 	// Snapshot returns the current health of every project, for replay to a
 	// newly connected SSE client.
 	Snapshot() []sse.ProjectHealth
@@ -248,9 +249,8 @@ type projectResponse struct {
 
 // handleProjects reports every configured project. An unreachable project is a
 // normal, per-project degraded state: it comes back with reachable=false, a
-// reason, and a null health block, never a failed request. A project the
-// registry has not checked yet is reported as the SSE snapshot reports it: up
-// and pending, without a counts query.
+// reason, and a null health block, never a failed request. Each project's
+// health is the sse.ComposeHealth view the SSE snapshot reports too.
 func (s *Server) handleProjects(w http.ResponseWriter, r *http.Request) {
 	snap := s.reg.Snapshot()
 	out := make([]projectResponse, 0, len(snap))
@@ -260,60 +260,59 @@ func (s *Server) handleProjects(w http.ResponseWriter, r *http.Request) {
 		if source == "" {
 			source = registry.SourceConfig
 		}
-		item := projectResponse{
+		h := s.projectHealth(r.Context(), p)
+		out = append(out, projectResponse{
 			Name:    p.Name,
 			DB:      p.Database,
 			Workdir: p.Workdir,
 			Source:  source,
 
-			Writable:    p.Writable,
-			WriteReason: p.WriteReason,
-		}
-		item.Integrations = integrationsResponse(p.Integrations)
-		switch p.Reachability {
-		case registry.NotChecked:
-			item.Reachable = true
-		case registry.Up:
-			item.Health, item.Reason = s.projectHealth(r.Context(), p.Name)
-			item.Reachable = item.Reason == ""
-		case registry.Down:
-			item.Reason = p.Reason
-		}
-		item.Pending = item.Reachable && item.Health == nil
-		out = append(out, item)
+			Reachable:    h.Reachable,
+			Reason:       h.Reason,
+			Writable:     h.Writable,
+			WriteReason:  h.WriteReason,
+			Integrations: integrationsResponse(p.Integrations),
+			Health:       h.Counts,
+			Pending:      h.Pending,
+		})
 	}
 	writeJSON(w, http.StatusOK, out)
 }
 
-// projectHealth returns the counts of a project the registry found up, or nil
-// when they are not known yet. A non-empty reason means the counts query found
-// the project down after all.
-func (s *Server) projectHealth(ctx context.Context, project string) (*queries.Health, string) {
-	// Prefer the poller's cache: it is recomputed on every hash change and
-	// reachability transition, so it is fresh without this handler running a
-	// stats query per project per request.
-	if s.monitor != nil {
-		if h, ok := s.monitor.Health(project); ok {
-			return &h, ""
-		}
+// projectHealth is a project's health view: the monitor's when there is one,
+// otherwise composed from the registry and a counts read made for this
+// request.
+func (s *Server) projectHealth(ctx context.Context, p registry.Project) sse.HealthView {
+	if s.monitor == nil {
+		return s.readHealth(ctx, p)
 	}
+	if h, ok := s.monitor.View(p.Name); ok {
+		return h
+	}
+	return sse.ComposeHealth(p, "", nil)
+}
 
-	// Cache miss (no poller, or it has not completed a cycle yet).
-	stats, err := s.stats(ctx, project)
-	if errors.Is(err, registry.ErrQueryTimeout) || errors.Is(err, registry.ErrStoreBusy) {
-		// The server answered but the counts are slow, or bd holds the
-		// embedded store while it writes: the project is up, its health is
-		// just not known yet.
-		s.log.Warn("project health query not ready", "project", project, "err", err)
-		return nil, ""
+// readHealth composes a project's health from the registry and a counts read
+// of its own. A project not checked yet is not read, and one found down needs
+// no counts. A read that is slow, or finds the store busy, leaves the project
+// up with its counts pending; any other failure reports it down with the
+// error.
+func (s *Server) readHealth(ctx context.Context, p registry.Project) sse.HealthView {
+	if p.Reachability != registry.Up {
+		return sse.ComposeHealth(p, "", nil)
 	}
-	if err != nil {
+	stats, err := s.stats(ctx, p.Name)
+	switch {
+	case errors.Is(err, registry.ErrQueryTimeout) || errors.Is(err, registry.ErrStoreBusy):
+		s.log.Warn("project health query not ready", "project", p.Name, "err", err)
+		return sse.ComposeHealth(p, "", nil)
+	case err != nil:
 		// Degrade this one project; the rest of the list still renders.
-		s.log.Warn("project health query failed", "project", project, "err", err)
-		return nil, err.Error()
+		s.log.Warn("project health query failed", "project", p.Name, "err", err)
+		return sse.ComposeHealth(p, err.Error(), nil)
 	}
 	h := stats.Health()
-	return &h, ""
+	return sse.ComposeHealth(p, "", &h)
 }
 
 func (s *Server) handleIssues(w http.ResponseWriter, r *http.Request) {

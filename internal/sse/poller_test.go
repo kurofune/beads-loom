@@ -3,11 +3,14 @@ package sse
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/kurofune/beads-loom/internal/config"
 	"github.com/kurofune/beads-loom/internal/queries"
+	"github.com/kurofune/beads-loom/internal/registry"
 )
 
 // fakeProber is a scriptable Prober.
@@ -245,9 +248,9 @@ func TestPollerUnreachableTransition(t *testing.T) {
 		t.Errorf("a continuing outage published %d more events", len(got))
 	}
 
-	// The cached health must be invalidated, not left stale.
-	if _, ok := p.cachedHealth(); ok {
-		t.Error("cached health should be dropped while the project is down")
+	// The counts must be dropped, not left stale.
+	if c := p.current().counts; c != nil {
+		t.Errorf("counts = %+v, want none while the project is down", c)
 	}
 }
 
@@ -278,48 +281,320 @@ func TestPollerRecovery(t *testing.T) {
 	if payload := got[0].Data.(ProjectHealth); !payload.Reachable {
 		t.Error("recovery payload should report reachable=true")
 	}
-	health, ok := p.cachedHealth()
-	if !ok || health.Ready != 7 {
-		t.Errorf("cached health = %+v (ok=%v), want the recomputed counts", health, ok)
+	if c := p.current().counts; c == nil || c.Ready != 7 {
+		t.Errorf("counts = %+v, want the recomputed counts", c)
 	}
 }
 
-// TestPollerHealthFailureMarksUnreachable: if the hash succeeds but the health
-// query fails, the project is treated as down rather than reported with stale
-// counts.
-func TestPollerHealthFailureMarksUnreachable(t *testing.T) {
+// TestPollerCountsFailureKeepsProjectUp: a counts query that fails on a server
+// that answered its probe does not report the project down. It stays reachable,
+// pending while no counts are known, and the counts are read again next tick.
+func TestPollerCountsFailureKeepsProjectUp(t *testing.T) {
 	p, pr, ch, _ := newTestPoller(t)
 	ctx := context.Background()
 
-	pr.set(func(f *fakeProber) {
-		f.healthE = errors.New("table missing")
-		f.reason = "health query failed"
-	})
-	p.Tick(ctx)
+	pr.set(func(f *fakeProber) { f.healthE = errors.New("table missing") })
+	if !p.Tick(ctx) {
+		t.Fatal("a failed counts query should not report the project unreachable")
+	}
+	if v := onlyHealthThenInvalidate(t, drain(ch)); !v.Reachable || !v.Pending || v.Reason != "" || v.Health != nil {
+		t.Errorf("frame = %+v, want reachable and pending", v)
+	}
 
-	got := drain(ch)
-	if len(got) == 0 {
-		t.Fatal("expected an event")
+	pr.set(func(f *fakeProber) { f.healthE = nil })
+	p.Tick(ctx)
+	if v := onlyHealth(t, drain(ch)); !v.Reachable || v.Pending || v.Health != pr.health {
+		t.Errorf("after the retry: %+v, want the counts", v)
 	}
-	payload := got[0].Data.(ProjectHealth)
-	if payload.Reachable {
-		t.Error("a failed health query should mark the project unreachable")
+	if _, calls := pr.counts(); calls != 2 {
+		t.Errorf("counts read %d times, want 2 (the failure, then the retry)", calls)
 	}
-	if _, ok := p.cachedHealth(); ok {
-		t.Error("no health should be cached")
+}
+
+// TestPollerCountsFindingProjectDown: a counts read the registry answers with
+// ErrUnreachable is a failed probe.
+func TestPollerCountsFindingProjectDown(t *testing.T) {
+	p, pr, _, _ := newTestPoller(t)
+	pr.set(func(f *fakeProber) {
+		f.healthE = fmt.Errorf("%w: loom: gone", registry.ErrUnreachable)
+		f.reason = "cannot connect"
+	})
+	if p.Tick(context.Background()) {
+		t.Fatal("tick should report unreachable")
+	}
+	if v := p.view(); v.Reachable || v.Pending || v.Reason != "cannot connect" {
+		t.Errorf("view = %+v, want unreachable with the reason", v)
+	}
+}
+
+// TestPollerAnnouncesANewOutageReason: a subscriber already connected hears a
+// changed reason as soon as one reconnecting would.
+func TestPollerAnnouncesANewOutageReason(t *testing.T) {
+	p, pr, ch, _ := newTestPoller(t)
+	ctx := context.Background()
+	pr.set(func(f *fakeProber) { f.hashErr = errors.New("refused"); f.reason = "first" })
+	p.Tick(ctx)
+	drain(ch)
+
+	pr.set(func(f *fakeProber) { f.reason = "second" })
+	p.Tick(ctx)
+	if v := onlyHealth(t, drain(ch)); v.Reachable || v.Reason != "second" {
+		t.Errorf("frame = %+v, want the new reason", v)
+	}
+}
+
+// TestPollerFailureWithoutText: a probe that fails with no text and no reason
+// from the Prober is still down, on the backoff interval, with a reason.
+func TestPollerFailureWithoutText(t *testing.T) {
+	p, pr, _, _ := newTestPoller(t)
+	pr.set(func(f *fakeProber) { f.hashErr = errors.New("") })
+	if p.Tick(context.Background()) {
+		t.Fatal("tick should report unreachable")
+	}
+	if v := p.view(); v.Reachable || v.Pending || v.Reason == "" {
+		t.Errorf("view = %+v, want unreachable with a reason", v)
+	}
+	if got := p.interval(); got != DownInterval {
+		t.Errorf("interval = %s, want %s", got, DownInterval)
 	}
 }
 
 func TestPollerInterval(t *testing.T) {
 	p, _, _, _ := newTestPoller(t)
 
-	p.reachable = true
+	p.set(pollState{probe: probeAnswered})
 	if got := p.interval(); got != LiveInterval {
 		t.Errorf("reachable interval = %s, want %s", got, LiveInterval)
 	}
-	p.reachable = false
+	p.set(pollState{probe: &probeOutcome{outage: "down"}})
 	if got := p.interval(); got != DownInterval {
 		t.Errorf("unreachable interval = %s, want %s", got, DownInterval)
+	}
+}
+
+// recordProber is a fakeProber that reads and records a scripted registry
+// record.
+type recordProber struct {
+	*fakeProber
+	rec registry.Project
+	// marked lists the reasons MarkDown recorded.
+	marked []string
+}
+
+func (r *recordProber) Project(string) (registry.Project, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.rec, nil
+}
+
+func (r *recordProber) MarkDown(_ registry.Project, reason string) (string, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.rec.Reachability != registry.Down {
+		r.rec.Reachability, r.rec.Reason = registry.Down, reason
+		r.marked = append(r.marked, reason)
+	}
+	return r.rec.Reason, true
+}
+
+func (r *recordProber) Holds(registry.Project) bool { return true }
+
+// TestPollerReachabilityIsTheRegistrys: with a Prober that reads the registry,
+// a failed last probe keeps the project down with the reason it failed for,
+// even when the registry finds it up in between, until a probe succeeds. After
+// a good probe, the registry's record decides without waiting for the next
+// one.
+func TestPollerReachabilityIsTheRegistrys(t *testing.T) {
+	p, fake, _, _ := newTestPoller(t)
+	pr := &recordProber{fakeProber: fake, rec: registry.Project{Name: "loom", Writable: true}}
+	p.prober = pr
+	ctx := context.Background()
+
+	pr.set(func(f *fakeProber) { f.hashErr = errors.New("refused"); f.reason = "refused" })
+	p.Tick(ctx)
+	if v := p.view(); v.Reachable || v.Reason != "refused" {
+		t.Fatalf("not checked, probe failed: %+v, want the probe's outage", v)
+	}
+
+	pr.set(func(f *fakeProber) { pr.rec.Reachability, pr.rec.Reason = registry.Up, ""; f.reason = "" })
+	if v := p.view(); v.Reachable || v.Pending || v.Reason != "refused" || v.Counts != nil {
+		t.Errorf("registry found it up after the failed probe: %+v, want still unreachable with the probe's reason", v)
+	}
+	if got := p.interval(); got != DownInterval {
+		t.Errorf("interval = %s, want the backoff until a probe succeeds", got)
+	}
+
+	pr.set(func(f *fakeProber) { f.hashErr = nil })
+	p.Tick(ctx)
+	if v := p.view(); !v.Reachable || v.Pending || v.Reason != "" || v.Counts == nil {
+		t.Errorf("after a good probe: %+v, want reachable with counts", v)
+	}
+	pr.set(func(*fakeProber) { pr.rec.Reachability, pr.rec.Reason = registry.Down, "server gone" })
+	if v := p.view(); v.Reachable || v.Pending || v.Reason != "server gone" || v.Counts != nil {
+		t.Errorf("registry found it down after a good probe: %+v, want unreachable with its reason", v)
+	}
+}
+
+// TestPollerRecordsAProbeFailureInTheRegistry: a hash read that fails with a
+// query error, which leaves the registry saying up, is a failed probe. The
+// poller records it in the registry, so every surface reads the project down
+// with the probe's error, not up and pending.
+func TestPollerRecordsAProbeFailureInTheRegistry(t *testing.T) {
+	p, fake, ch, _ := newTestPoller(t)
+	pr := &recordProber{fakeProber: fake, rec: registry.Project{Name: "loom", Reachability: registry.Up, Writable: true}}
+	p.prober = pr
+	ctx := context.Background()
+	p.Tick(ctx)
+	drain(ch)
+
+	pr.set(func(f *fakeProber) { f.hashErr = errors.New("Error 1105: function dolt_hashof_db not found") })
+	if p.Tick(ctx) {
+		t.Fatal("a failed hash read should report the project unreachable")
+	}
+	want := "Error 1105: function dolt_hashof_db not found"
+	if v := p.view(); v.Reachable || v.Pending || v.Counts != nil || v.Reason != want {
+		t.Errorf("view = %+v, want unreachable, not pending, with the probe's error", v)
+	}
+	if f := onlyHealth(t, drain(ch)); f.Reachable || f.Pending || f.Health != nil || f.Reason != want {
+		t.Errorf("frame = %+v, want unreachable with the probe's error", f)
+	}
+
+	// A failure the registry recorded itself keeps the registry's reason.
+	pr.set(func(f *fakeProber) {
+		pr.rec.Reachability, pr.rec.Reason = registry.Down, "cannot connect to dolt server"
+		f.hashErr = fmt.Errorf("%w: loom: cannot connect to dolt server", registry.ErrUnreachable)
+	})
+	p.Tick(ctx)
+	if v := p.view(); v.Reason != "cannot connect to dolt server" {
+		t.Errorf("reason = %q, want the registry's", v.Reason)
+	}
+	if len(pr.marked) != 1 {
+		t.Errorf("MarkDown called with %q, want only the failure the registry did not record", pr.marked)
+	}
+}
+
+// replacingProber is the registry-backed prober whose hash read fails after
+// SetDiscovered replaced the project under the same name mid-probe.
+type replacingProber struct {
+	*RegistryProber
+	reg         *registry.Registry
+	replacement string
+}
+
+func (r *replacingProber) Hash(context.Context, string) (string, error) {
+	r.reg.SetDiscovered([]config.Project{{Name: "loom", Workdir: r.replacement}})
+	return "", errors.New("Error 1105: function dolt_hashof_db not found")
+}
+
+// TestPollerFailureOfAReplacedProjectIsNotRecordedOnTheReplacement: a probe of
+// a project that was replaced under the same name while it was in flight is
+// dropped whole: the replacement is not marked down, no frame goes out, and
+// the poller's view of the replacement carries nothing of it.
+func TestPollerFailureOfAReplacedProjectIsNotRecordedOnTheReplacement(t *testing.T) {
+	reg := registry.New(&config.Config{})
+	t.Cleanup(func() { reg.Close() })
+	reg.SetDiscovered([]config.Project{{Name: "loom", Workdir: t.TempDir()}})
+
+	p, _, ch, _ := newTestPoller(t)
+	replacement := t.TempDir()
+	p.prober = &replacingProber{RegistryProber: NewRegistryProber(reg), reg: reg, replacement: replacement}
+	p.Tick(context.Background())
+
+	got, err := reg.Get("loom")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Workdir != replacement {
+		t.Fatalf("Workdir = %q, want the replacement %q", got.Workdir, replacement)
+	}
+	if got.Reachability != registry.NotChecked {
+		t.Errorf("replacement: Reachability = %v, reason %q; want it left not checked", got.Reachability, got.Reason)
+	}
+	if events := drain(ch); len(events) != 0 {
+		t.Errorf("published %v for the replaced project's probe, want nothing", events)
+	}
+	if s := p.current(); s.probe != nil {
+		t.Errorf("saved %+v from the replaced project's probe, want nothing", *s.probe)
+	}
+	if f := p.snapshot(); !f.Reachable || f.Reason != "" {
+		t.Errorf("snapshot = %+v, want the replacement reachable with no reason", f)
+	}
+}
+
+// goneProber is a registry reader whose project is replaced after the probe
+// returned but before its failure is recorded.
+type goneProber struct{ *recordProber }
+
+func (g goneProber) MarkDown(registry.Project, string) (string, bool) { return "", false }
+
+// TestPollerFailureDroppedWhenTheRegistryNoLongerHoldsTheProject: a failure
+// the registry refuses to record, because the name stopped holding the
+// probed project, saves no outage and publishes nothing.
+func TestPollerFailureDroppedWhenTheRegistryNoLongerHoldsTheProject(t *testing.T) {
+	p, fake, ch, _ := newTestPoller(t)
+	p.prober = goneProber{&recordProber{fakeProber: fake, rec: registry.Project{Name: "loom", Reachability: registry.Up, Writable: true}}}
+	fake.set(func(f *fakeProber) { f.hashErr = errors.New("old workdir gone") })
+	p.Tick(context.Background())
+	if events := drain(ch); len(events) != 0 {
+		t.Errorf("published %v, want nothing", events)
+	}
+	if v := p.view(); !v.Reachable || v.Reason != "" {
+		t.Errorf("view = %+v, want no outage saved", v)
+	}
+}
+
+// TestPollerProbeCutShortByShutdownIsNotAFailure: a probe the poller's own
+// context cancelled says nothing about the project.
+func TestPollerProbeCutShortByShutdownIsNotAFailure(t *testing.T) {
+	p, fake, _, _ := newTestPoller(t)
+	pr := &recordProber{fakeProber: fake, rec: registry.Project{Name: "loom", Reachability: registry.Up}}
+	p.prober = pr
+	p.Tick(context.Background())
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	pr.set(func(f *fakeProber) { f.hashErr = context.Canceled })
+	p.Tick(ctx)
+	if v := p.view(); !v.Reachable || len(pr.marked) != 0 {
+		t.Errorf("view = %+v, marked %q; want the project left up", v, pr.marked)
+	}
+}
+
+// TestPollerRepublishesAfterASnapshot: a subscriber that connects while the
+// registry has found the project down between two good probes starts from a
+// down snapshot. When the next probe finds it up, as the others were last
+// told, that subscriber must still hear it.
+func TestPollerRepublishesAfterASnapshot(t *testing.T) {
+	p, fake, ch, hub := newTestPoller(t)
+	pr := &recordProber{fakeProber: fake, rec: registry.Project{Name: "loom", Reachability: registry.Up, Writable: true}}
+	p.prober = pr
+	m := &Monitor{hub: hub, pollers: map[string]*poller{"loom": p}, order: []string{"loom"}}
+	ctx := context.Background()
+	p.Tick(ctx)
+	drain(ch)
+
+	// The registry loses the project between two ticks and a new client
+	// subscribes.
+	pr.set(func(*fakeProber) { pr.rec.Reachability, pr.rec.Reason = registry.Down, "cannot connect" })
+	late, cancel := hub.Subscribe()
+	defer cancel()
+	if snap := m.Snapshot(); len(snap) != 1 || snap[0].Reachable || snap[0].Reason != "cannot connect" {
+		t.Fatalf("snapshot = %+v, want the project down", snap)
+	}
+
+	pr.set(func(*fakeProber) { pr.rec.Reachability, pr.rec.Reason = registry.Up, "" })
+	p.Tick(ctx)
+	if f := onlyHealth(t, drain(late)); !f.Reachable || f.Health != fake.health {
+		t.Errorf("late subscriber heard %+v, want the project up with its counts", f)
+	}
+	if f := onlyHealth(t, drain(ch)); !f.Reachable {
+		t.Errorf("early subscriber heard %+v, want the project up again", f)
+	}
+
+	// Once everyone holds the same frame, a quiet tick publishes nothing.
+	p.Tick(ctx)
+	if got := drain(late); len(got) != 0 {
+		t.Errorf("a quiet tick published %d more events", len(got))
 	}
 }
 
@@ -417,14 +692,14 @@ func TestMonitorIsolatesProjects(t *testing.T) {
 		m.pollers[name].Tick(ctx)
 	}
 
-	if h, ok := m.Health("up"); !ok || h.Total != 10 {
-		t.Errorf("healthy project health = %+v (ok=%v)", h, ok)
+	if v, ok := m.View("up"); !ok || v.Counts == nil || *v.Counts != (queries.Health{Total: 10}) {
+		t.Errorf("healthy project view = %+v (ok=%v)", v, ok)
 	}
-	if _, ok := m.Health("down"); ok {
-		t.Error("dead project should have no cached health")
+	if v, ok := m.View("down"); !ok || v.Counts != nil {
+		t.Errorf("dead project view = %+v (ok=%v), want no counts", v, ok)
 	}
-	if _, ok := m.Health("nonexistent"); ok {
-		t.Error("unknown project should report no health")
+	if _, ok := m.View("nonexistent"); ok {
+		t.Error("unknown project should have no view")
 	}
 
 	events := drain(ch)
@@ -537,8 +812,8 @@ func TestMonitorDynamicMembership(t *testing.T) {
 
 	m.Remove("before")
 	waitProject(t, prober.exited, "before")
-	if _, ok := m.Health("before"); ok {
-		t.Fatal("removed project retained cached health")
+	if _, ok := m.View("before"); ok {
+		t.Fatal("removed project is still viewed")
 	}
 	if got := m.Snapshot(); len(got) != 1 || got[0].Project != "during" {
 		t.Fatalf("snapshot after removal = %+v", got)
@@ -687,19 +962,30 @@ func TestN1SnapshotDistinguishesPendingFromUnreachable(t *testing.T) {
 	}
 }
 
-// TestN1ProbedFlagSetEvenOnFailure: a failed probe still counts as probed, so a
-// genuinely down project reports unreachable rather than pending forever.
-func TestN1ProbedFlagSetOnFailure(t *testing.T) {
+// TestN1FailedProbeIsDownNotPending: a failed probe moves the poller out of
+// "not probed yet", so a genuinely down project reports unreachable rather than
+// pending forever.
+func TestN1FailedProbeIsDownNotPending(t *testing.T) {
 	p, pr, _, _ := newTestPoller(t)
 	pr.set(func(f *fakeProber) { f.hashErr = errors.New("down"); f.reason = "down" })
 
-	if p.probed() {
-		t.Fatal("poller reports probed before any tick")
+	if v := p.view(); !v.Pending {
+		t.Fatalf("view before any tick = %+v, want pending", v)
 	}
 	p.Tick(context.Background())
-	if !p.probed() {
-		t.Error("a failed probe should still mark the poller as probed")
+	if v := p.view(); v.Pending || v.Reachable || v.Reason != "down" {
+		t.Errorf("view after a failed probe = %+v, want unreachable with the reason", v)
 	}
+}
+
+// onlyHealthThenInvalidate asserts the batch is a project-health event then a
+// db-invalidated one, as a first probe publishes, and returns the health.
+func onlyHealthThenInvalidate(t *testing.T, events []Event) ProjectHealth {
+	t.Helper()
+	if got := types(events); !equalStrings(got, []string{TypeProjectHealth, TypeDBInvalidated}) {
+		t.Fatalf("events = %v, want [project-health db-invalidated]", got)
+	}
+	return events[0].Data.(ProjectHealth)
 }
 
 // onlyHealth asserts the batch is exactly one project-health event and returns

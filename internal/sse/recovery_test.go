@@ -82,7 +82,13 @@ func TestPollerRecoveryWithSlowHashAnnouncesReachable(t *testing.T) {
 		t.Errorf("snapshot = %+v, want reachable and pending", snap)
 	}
 
-	// A further slow hash read publishes nothing new.
+	// The tick after a snapshot publishes the view once more, so every
+	// subscriber holds the same frame; a further slow hash read publishes
+	// nothing new.
+	p.Tick(context.Background())
+	if h := onlyHealth(t, drain(ch)); !h.Reachable || !h.Pending {
+		t.Errorf("frame after the snapshot = %+v, want reachable and pending", h)
+	}
 	p.Tick(context.Background())
 	if got := drain(ch); len(got) != 0 {
 		t.Errorf("a second slow hash read published %v", types(got))
