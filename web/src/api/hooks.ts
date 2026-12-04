@@ -18,6 +18,7 @@ import type {
   InitiativeUpdatesResponse,
   QueryResult,
   StaleResponse,
+  CommitChanges,
   IssueCommits,
   IssueDetail,
   IssueFilter,
@@ -40,6 +41,7 @@ export const qk = {
   issueSearch: (project: string, q: string) => ['issue-search', project, q] as const,
   issue: (project: string, id: string) => ['issue', project, id] as const,
   issueCommits: (project: string, id: string) => ['issue', project, id, 'commits'] as const,
+  commitChanges: (project: string, sha: string) => ['commit', project, sha] as const,
   stats: (project: string) => ['stats', project] as const,
   schema: (project: string) => ['schema', project] as const,
   initiatives: (project: string, includeClosed: boolean) =>
@@ -353,6 +355,26 @@ export function useIssueCommits(
     retry: false,
     enabled: Boolean(project && id),
     staleTime: 5_000,
+  })
+}
+
+/**
+ * What one commit changed. A commit is immutable, so a read that answered is
+ * kept for the session and never refetched — not on SSE invalidation, not on
+ * remount. Not retried: a failure is shown, and closing and reopening the
+ * commit asks again.
+ */
+export function useCommitChanges(
+  project: string,
+  sha: string,
+): UseQueryResult<CommitChanges, ApiError> {
+  return useQuery<CommitChanges, ApiError>({
+    queryKey: qk.commitChanges(project, sha),
+    queryFn: () => api.commitChanges(project, sha),
+    retry: false,
+    enabled: Boolean(project && sha),
+    staleTime: 'static',
+    gcTime: Infinity,
   })
 }
 
