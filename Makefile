@@ -4,6 +4,7 @@
 # make build    vite build -> embed -> single ./loom binary
 # make release  the same, version-stamped and stripped
 # make dist     release, packed as dist/loom-<version>-<os>-<arch>.tar.gz + .sha256
+# make demo     the UI on sample data, a static site in web/dist-demo for Pages
 # make test     go test ./... + the web suite
 # make check    everything CI would run
 # make seed     seed the local dolt db with realistic test data
@@ -43,7 +44,13 @@ DIST_ARCH     = $(shell $(GO) env GOARCH)
 DIST_NAME     = $(BINARY)-$(VERSION)-$(DIST_OS)-$(DIST_ARCH)
 DIST_ARCHIVE  = $(DIST_DIR)/$(DIST_NAME).tar.gz
 
-.PHONY: dev dev-api dev-web build build-web build-go release dist test test-go test-web \
+# demo builds the UI in mock mode (no backend, fixtures only) for a static host.
+# DEMO_BASE is the sub-path it is served under: a GitHub project page lives at
+# /<repo>/. Override it to host the demo elsewhere: make demo DEMO_BASE=/
+DEMO_BASE ?= /beads-loom/
+DEMO_DIR  := $(WEB_DIR)/dist-demo
+
+.PHONY: dev dev-api dev-web build build-web build-go release dist demo test test-go test-web \
         check check-public check-secrets vet fmt seed clean version help
 
 help:
@@ -52,6 +59,7 @@ help:
 	@echo "  build    single binary with the frontend embedded"
 	@echo "  release  build, version-stamped and stripped"
 	@echo "  dist     release, packed as a .tar.gz + .sha256 under dist/"
+	@echo "  demo     static mock-data site in $(DEMO_DIR), served under DEMO_BASE"
 	@echo "  test     go test ./... + the web suite"
 	@echo "  check    typecheck, lint gates, vet and every test"
 	@echo "  seed     load the test backlog into this repo's dolt db"
@@ -127,6 +135,19 @@ dist: release
 	echo "  archive   $(DIST_ARCHIVE)"; \
 	echo "  sha256    $$(cut -d' ' -f1 $(DIST_ARCHIVE).sha256)"
 
+## demo — the UI on fixtures, as a static site under $(DEMO_BASE). A static host
+## answers a deep link it has no file for with 404.html, so that is a copy of
+## index.html: the app boots there and the router reads the path.
+demo:
+	@set -e; \
+	( cd $(WEB_DIR) && LOOM_BASE=$(DEMO_BASE) VITE_MOCK=1 $(NPM) run build -- --outDir dist-demo ); \
+	if [ ! -f $(DEMO_DIR)/index.html ]; then \
+		echo "error: $(DEMO_DIR)/index.html missing after the vite build" >&2; \
+		exit 1; \
+	fi; \
+	cp $(DEMO_DIR)/index.html $(DEMO_DIR)/404.html; \
+	echo "demo in $(DEMO_DIR), served under $(DEMO_BASE)"
+
 version:
 	@echo $(VERSION)
 
@@ -168,4 +189,5 @@ clean:
 	rm -f $(BINARY)
 	rm -rf $(DIST_DIR)
 	rm -rf $(WEB_DIR)/dist
+	rm -rf $(DEMO_DIR)
 	find $(EMBED_DIR) -mindepth 1 ! -name .gitkeep -delete 2>/dev/null || true

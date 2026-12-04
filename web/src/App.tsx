@@ -32,6 +32,7 @@ import { useSavedViews } from '@/components/SavedViews'
 import { describeView } from '@/lib/saved-views'
 import { applyTheme, currentTheme, nextTheme, type ThemeId } from '@/lib/theme'
 import { resolveStartProject } from '@/lib/settings'
+import { routerBasename } from '@/lib/basename'
 import { applyProjectOrder, moveProject, projectOrder, setProjectOrder } from '@/lib/project-order'
 import { portableView, type ViewKind } from '@/lib/views'
 import { commandActions, IntegrationRoots, IntegrationRoutes, useIntegrations, useViewPaths } from '@/integrations'
@@ -308,7 +309,7 @@ export default function App() {
           {/* Integration roots sit above the router so their state outlives
               navigation — a route swap unmounts the view, not djinn's queue. */}
           <IntegrationRoots>
-            <Router>
+            <Router basename={routerBasename(import.meta.env.BASE_URL)}>
               {/* Each root's route part, outside the routes, so it sees every
                   project switch whatever view is open. */}
               <IntegrationRoutes />

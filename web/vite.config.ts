@@ -5,7 +5,10 @@ import { fileURLToPath, URL } from 'node:url'
 
 // Dev: vite on 5173, /api proxied to the Go backend on 127.0.0.1:7333.
 // Prod: `vite build` → web/dist, embedded into the loom binary.
+// LOOM_BASE serves the build under a sub-path (the Pages demo, `make demo`);
+// unset, the embedded build stays at '/'.
 export default defineConfig({
+  base: process.env.LOOM_BASE || '/',
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },

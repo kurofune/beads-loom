@@ -6,6 +6,10 @@ command line; Loom is for the person who manages the backlog: see every
 workspace at once, filter and group issues, groom and prioritise them, drag
 them across a board and follow their dependencies.
 
+**Live demo:** [kurofune.github.io/beads-loom](https://kurofune.github.io/beads-loom/)
+runs in your browser on sample data, with no server and no beads workspace;
+edits to the sample issues stay in the page and are lost on reload.
+
 Loom is one local binary with the web UI inside it. Point it at any `bd init`
 workspace and it reads the issues straight from that workspace's Dolt database.
 Every write goes through `bd`, so bd stays the only thing that changes your
