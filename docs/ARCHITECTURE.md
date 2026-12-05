@@ -298,6 +298,9 @@ GET  /api/projects/{p}/issues?<filters>       accepted keys: internal/httpapi/ap
        epic scopes to transitive descendants and excludes the epic row
 GET  /api/projects/{p}/issues/{id}          → full Issue + deps{blocks[],blockedBy[],children[],discoveredFrom[],parent}
                                               + comments[] + events[]
+                                              + timing{statusSince, firstStartedAt, closedAt, attempts} —
+                                              summed from the bead's own row and events (queries/timing.go);
+                                              every read of the detail shares one read-only transaction
 GET  /api/projects/{p}/issues/{id}/commits  → {available, commits:[{sha, authoredAt, author, subject}]} — non-merge commits on
                                               any ref whose message names the id as a whole id, newest first, ≤50; reads
                                               git in the workdir only (no database); available:false outside a git repo

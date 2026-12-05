@@ -21,6 +21,7 @@ import type {
   IssueCommits,
   CommitChanges,
   IssueDetail,
+  IssueEvent,
   IssueFilter,
   IssueList,
   IssuePatch,
@@ -34,6 +35,7 @@ import type {
   ProjectSchema,
   Run,
   Stats,
+  IssueTiming,
 } from './types'
 import { BUILTIN_SCHEMA } from './types'
 // The started bucket uses the same status set as the rest of the UI.
@@ -685,6 +687,7 @@ function detail(project: string, id: string): IssueDetail | undefined {
   const blockedBy = others.slice(0, base.depCounts.blockedBy).map(ref)
   const blocks = others.slice(-base.depCounts.blocks || others.length).map(ref).slice(0, base.depCounts.blocks)
 
+  const events = mockEvents(base)
   return {
     ...base,
     health: base.type === 'epic'
@@ -721,42 +724,140 @@ function detail(project: string, id: string): IssueDetail | undefined {
             },
           ]
         : [],
-    events: [
-      { type: 'created', actor: 'nate', oldValue: '', newValue: '', comment: '', created: base.created },
-      ...(base.status === 'in_progress'
-        ? [
-            {
-              type: 'status_changed',
-              actor: 'djinn-worker-1',
-              oldValue: 'open',
-              newValue: 'in_progress',
-              comment: '',
-              created: ago(60 * 12),
-            },
-            {
-              type: 'assignee_changed',
-              actor: 'summoner',
-              oldValue: '',
-              newValue: base.assignee,
-              comment: '',
-              created: ago(60 * 12),
-            },
-          ]
-        : []),
-      ...(base.closed
-        ? [
-            {
-              type: 'closed',
-              actor: 'djinn-worker-2',
-              oldValue: 'in_progress',
-              newValue: 'closed',
-              comment: 'fixed',
-              created: base.closed,
-            },
-          ]
-        : []),
-    ],
+    events,
+    timing: mockTiming(project, base, events),
   }
+}
+
+/** A bead's mock History, built from its current state. */
+function mockEvents(base: Issue): IssueEvent[] {
+  return [
+    { type: 'created', actor: 'nate', oldValue: '', newValue: '', comment: '', created: base.created },
+    ...(base.status === 'in_progress'
+      ? [
+          {
+            type: 'status_changed',
+            actor: 'djinn-worker-1',
+            oldValue: 'open',
+            newValue: 'in_progress',
+            comment: '',
+            created: ago(60 * 12),
+          },
+          {
+            type: 'assignee_changed',
+            actor: 'summoner',
+            oldValue: '',
+            newValue: base.assignee,
+            comment: '',
+            created: ago(60 * 12),
+          },
+        ]
+      : []),
+    ...(base.closed
+      ? [
+          {
+            type: 'closed',
+            actor: 'djinn-worker-2',
+            oldValue: 'in_progress',
+            newValue: 'closed',
+            comment: 'fixed',
+            created: base.closed,
+          },
+        ]
+      : []),
+  ]
+}
+
+/**
+ * The detail's timing over the bead's mock History, by the rules
+ * internal/queries/timing.go applies to bd's events: statusSince is the last
+ * status_changed event; a bead whose first known status is a working one
+ * entered it at its creation.
+ */
+function mockTiming(project: string, base: Issue, events: IssueEvent[]): IssueTiming {
+  const working = workingStatuses(project)
+  let statusSince: string | null = null
+  let firstStartedAt: string | null = null
+  let attempts = 0
+  // null: not known. '': before creation, which is not a working status.
+  let cur: string | null = ''
+  let entered = false
+  let lastAt = base.created
+
+  const enter = (status: string, at: string) => {
+    if (!working.has(status) || (cur !== null && working.has(cur))) return
+    attempts++
+    entered = true
+    firstStartedAt ??= at
+  }
+  const enterUnseen = (status: string, at: string) => {
+    if (!entered) enter(status, at)
+  }
+  const setStatus = (status: string) => {
+    cur = status
+    if (!working.has(status)) entered = false
+  }
+
+  const ordered = [...events].sort((a, b) => Date.parse(a.created) - Date.parse(b.created))
+  for (const e of ordered) {
+    if (e.type === 'status_changed' && (statusSince === null || Date.parse(e.created) > Date.parse(statusSince))) {
+      statusSince = e.created
+    }
+    const from = mockStatusOf(e.oldValue, e.type)
+    const to = mockStatusOf(e.newValue, e.type) || impliedStatus(e.type, from)
+    if (e.type === 'created') {
+      lastAt = e.created
+      if (to) {
+        enter(to, e.created)
+        setStatus(to)
+      }
+      continue
+    }
+    if (e.type !== 'status_changed' && !from && !to) continue
+    if (from) {
+      if (cur === null) enterUnseen(from, e.created)
+      else if (cur !== from) enter(from, lastAt)
+      setStatus(from)
+    }
+    if (!to) cur = null
+    else {
+      if (cur !== to) enter(to, e.created)
+      setStatus(to)
+    }
+    lastAt = e.created
+  }
+  // The row speaks only where the History records no status; a row that
+  // disagrees with a status the History knows does not count an entry.
+  if (cur === '') enter(base.status, lastAt)
+  else if (cur === null) enterUnseen(base.status, lastAt)
+
+  return {
+    statusSince,
+    firstStartedAt,
+    closedAt: base.status === 'closed' ? base.closed : null,
+    attempts,
+  }
+}
+
+/** The status one side of a mock event records: a JSON status key, or the bare value of a status event. */
+function mockStatusOf(raw: string, type: string): string {
+  const text = raw.trim()
+  if (text.startsWith('{')) {
+    try {
+      const status: unknown = (JSON.parse(text) as Record<string, unknown>).status
+      return typeof status === 'string' ? status.trim() : ''
+    } catch {
+      return ''
+    }
+  }
+  return type === 'status_changed' || type === 'closed' || type === 'reopened' ? text : ''
+}
+
+function impliedStatus(type: string, from: string): string {
+  if (type === 'closed') return 'closed'
+  if (type === 'reopened') return 'open'
+  if (type === 'status_changed') return ''
+  return from
 }
 
 /**

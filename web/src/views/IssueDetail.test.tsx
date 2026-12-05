@@ -65,6 +65,7 @@ const epic: Detail = {
   deps: { blocks: [], blockedBy: [], children: [], discoveredFrom: [], parent: null },
   comments: [],
   events: [],
+  timing: { statusSince: null, firstStartedAt: null, closedAt: null, attempts: 0 },
 }
 
 let root: Root | undefined

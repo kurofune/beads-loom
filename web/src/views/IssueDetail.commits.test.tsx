@@ -40,6 +40,7 @@ const detail: Detail = {
   deps: { blocks: [], blockedBy: [], children: [], discoveredFrom: [], parent: null },
   comments: [],
   events: [{ type: 'created', actor: 'ada', created: '2026-10-01T00:00:00Z', oldValue: '', newValue: '', comment: '' }],
+  timing: { statusSince: null, firstStartedAt: null, closedAt: null, attempts: 0 },
 }
 
 let view: Rendered | undefined

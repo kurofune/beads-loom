@@ -325,6 +325,21 @@ export interface IssueEvent {
   created: string
 }
 
+/**
+ * What a bead's own row and events say about its work. Times are RFC 3339.
+ * A working status is in_progress, hooked or a custom status of category wip.
+ */
+export interface IssueTiming {
+  /** The bead's most recent status_changed event; null when it has none. */
+  statusSince: string | null
+  /** When the bead first entered a working status; null when it never did. */
+  firstStartedAt: string | null
+  /** closed_at while the status is closed, else null. */
+  closedAt: string | null
+  /** Entries into a working status from a status that is not one; 0 when never started. */
+  attempts: number
+}
+
 /** GET /api/projects/{p}/issues/{id} — the list shape plus the prose fields. */
 export interface IssueDetail extends Issue {
   /** Present only for epics; uses the same transitive rollup as Initiatives. */
@@ -339,6 +354,7 @@ export interface IssueDetail extends Issue {
   deps: IssueDeps
   comments: Comment[]
   events: IssueEvent[]
+  timing: IssueTiming
 }
 
 /** One non-merge commit whose message names an issue's id. */

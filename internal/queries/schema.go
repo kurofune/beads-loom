@@ -114,7 +114,7 @@ func (s Schema) WorkingStatuses() []string {
 
 // SchemaFor reads the project's custom statuses and types from its Dolt
 // `config` table in one query. A project with neither row gets the built-ins.
-func SchemaFor(ctx context.Context, db *sql.DB) (*Schema, error) {
+func SchemaFor(ctx context.Context, db queryer) (*Schema, error) {
 	rows, err := db.QueryContext(ctx,
 		"SELECT `key`, `value` FROM config WHERE `key` IN (?, ?)",
 		ConfigStatusCustom, ConfigTypesCustom)

@@ -122,6 +122,13 @@ func TestListIssuesEpicScopeRejectsNonEpicTarget(t *testing.T) {
 
 var _ driver.QueryerContext = epicScopeConn{}
 
+// readOnlyTx is the transaction a scripted driver hands GetIssue: every read
+// is scripted, so there is nothing to commit or roll back.
+type readOnlyTx struct{}
+
+func (readOnlyTx) Commit() error   { return nil }
+func (readOnlyTx) Rollback() error { return nil }
+
 type scriptedRows struct {
 	columns []string
 	values  [][]driver.Value

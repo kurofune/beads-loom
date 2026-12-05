@@ -37,7 +37,7 @@ import {
   splitCriteria,
   statusLabel,
 } from '@/lib/beads'
-import { absoluteTime, dateOnly, relativeTime } from '@/lib/time'
+import { absoluteTime, dateOnly, formatDuration, relativeTime } from '@/lib/time'
 import { isSubmitEnter } from '@/lib/enter'
 
 type ProseField = 'description' | 'acceptance' | 'design' | 'notes'
@@ -61,7 +61,7 @@ export function IssueDetail({
   onClose: () => void
   onNavigate: (id: string) => void
 }) {
-  const { data, isLoading, error, refetch } = useIssue(project, id)
+  const { data, dataUpdatedAt, isLoading, error, refetch } = useIssue(project, id)
   const panelRef = useRef<HTMLElement>(null)
 
   // Move focus into the sheet so screen readers and Tab both follow it.
@@ -113,6 +113,7 @@ export function IssueDetail({
             key={data.id}
             project={project}
             issue={data}
+            fetchedAt={dataUpdatedAt}
             onClose={onClose}
             onNavigate={onNavigate}
           />
@@ -156,11 +157,13 @@ function SheetHeader({
 function SheetBody({
   project,
   issue,
+  fetchedAt,
   onClose,
   onNavigate,
 }: {
   project: string
   issue: Detail
+  fetchedAt: number
   onClose: () => void
   onNavigate: (id: string) => void
 }) {
@@ -429,6 +432,7 @@ function SheetBody({
               <Fact term="closed" value={relativeTime(issue.closed)} title={absoluteTime(issue.closed)} />
             )}
             {estimate && <Fact term="estimate" value={estimate} title={`${issue.estimate} minutes`} />}
+            <TimingFacts issue={issue} fetchedAt={fetchedAt} />
           </dl>
         </Section>
 
@@ -869,6 +873,33 @@ function ProseEditButton({
   )
 }
 
+
+/**
+ * Time in status, time taken and attempts, from the server's timing summary.
+ * The time in status is taken when the panel renders, which every refetch of
+ * the detail does (`fetchedAt` changes); nothing ticks it in between.
+ */
+function TimingFacts({ issue, fetchedAt }: { issue: Detail; fetchedAt: number }) {
+  const { statusSince, firstStartedAt, closedAt, attempts } = issue.timing
+  const closed = issue.status === 'closed'
+  const since = (from: string, to: number) => formatDuration(Math.max(0, to - Date.parse(from)))
+  const now = Math.max(Date.now(), fetchedAt)
+  return (
+    <>
+      {!closed && statusSince && (
+        <Fact term="in status" value={since(statusSince, now)} title={absoluteTime(statusSince)} />
+      )}
+      {closed && firstStartedAt && closedAt && (
+        <Fact
+          term="took"
+          value={since(firstStartedAt, Date.parse(closedAt))}
+          title={`${absoluteTime(firstStartedAt)} → ${absoluteTime(closedAt)}`}
+        />
+      )}
+      {attempts >= 2 && <Fact term="attempts" value={String(attempts)} />}
+    </>
+  )
+}
 
 function Fact({ term, value, title }: { term: string; value: string; title?: string }) {
   return (

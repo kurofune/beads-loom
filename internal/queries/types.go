@@ -107,6 +107,8 @@ type IssueDetail struct {
 	Deps     Deps      `json:"deps"`
 	Comments []Comment `json:"comments"`
 	Events   []Event   `json:"events"`
+	// Timing sums up the bead's events: time in status, time taken, attempts.
+	Timing IssueTiming `json:"timing"`
 }
 
 // Deps groups an issue's dependencies by kind. The kinds render differently:

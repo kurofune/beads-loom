@@ -335,10 +335,28 @@ ORDER BY kind, t.priority ASC, t.id ASC`
 // ErrNotFound is returned by GetIssue when no such issue exists.
 var ErrNotFound = fmt.Errorf("issue not found")
 
-// GetIssue returns one issue with prose, typed dependency lists, comments and
-// history. Non-epics use five round trips; epics use a sixth for the shared
-// transitive initiative rollup and health classification.
+// queryer is what the detail reads run on: the database, or one transaction
+// that holds a single snapshot of it.
+type queryer interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// GetIssue returns one issue with prose, typed dependency lists, comments,
+// history and timing. Non-epics use six round trips; epics use a seventh for
+// the shared transitive initiative rollup and health classification. All of
+// them share one read-only transaction, so the row and its events describe
+// the same moment.
 func GetIssue(ctx context.Context, db *sql.DB, id string) (*IssueDetail, error) {
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, fmt.Errorf("get issue %s: %w", id, err)
+	}
+	defer tx.Rollback()
+	return getIssue(ctx, tx, id)
+}
+
+func getIssue(ctx context.Context, q queryer, id string) (*IssueDetail, error) {
 	var (
 		d                        IssueDetail
 		estimate                 sql.NullInt64
@@ -353,7 +371,7 @@ func GetIssue(ctx context.Context, db *sql.DB, id string) (*IssueDetail, error) 
 		desc, accept, design, nt sql.NullString
 	)
 
-	row := db.QueryRowContext(ctx, fmt.Sprintf(detailSelect,
+	row := q.QueryRowContext(ctx, fmt.Sprintf(detailSelect,
 		blockedTransitiveCTE, notReadyExpr("i", "r", "bt", "dfp"),
 		startedPredicate("c"), StatusPinned, VisiblePredicate("c")), id)
 	err := row.Scan(
@@ -366,7 +384,7 @@ func GetIssue(ctx context.Context, db *sql.DB, id string) (*IssueDetail, error) 
 		&d.CloseReason, &d.Owner,
 	)
 	if err == sql.ErrNoRows {
-		return getWisp(ctx, db, id)
+		return getWisp(ctx, q, id)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("get issue %s: %w", id, err)
@@ -401,7 +419,7 @@ func GetIssue(ctx context.Context, db *sql.DB, id string) (*IssueDetail, error) 
 		}
 	}
 	if d.Type == "epic" {
-		initiative, err := InitiativeFor(ctx, db, id)
+		initiative, err := InitiativeFor(ctx, q, id)
 		if errors.Is(err, ErrNotFound) {
 			// Health is an enrichment, so its absence is not the detail's absence;
 			// real query failures still fail the request below.
@@ -412,11 +430,11 @@ func GetIssue(ctx context.Context, db *sql.DB, id string) (*IssueDetail, error) 
 		}
 	}
 
-	if d.Deps, err = getDeps(ctx, db, "dependencies", "depends_on_issue_id", id); err != nil {
+	if d.Deps, err = getDeps(ctx, q, "dependencies", "depends_on_issue_id", id); err != nil {
 		return nil, err
 	}
 
-	labelRows, err := db.QueryContext(ctx, "SELECT label FROM labels WHERE issue_id = ? ORDER BY label", id)
+	labelRows, err := q.QueryContext(ctx, "SELECT label FROM labels WHERE issue_id = ? ORDER BY label", id)
 	if err != nil {
 		return nil, fmt.Errorf("get labels for %s: %w", id, err)
 	}
@@ -433,10 +451,13 @@ func GetIssue(ctx context.Context, db *sql.DB, id string) (*IssueDetail, error) 
 		return nil, fmt.Errorf("get labels for %s: %w", id, err)
 	}
 
-	if d.Comments, err = getComments(ctx, db, "comments", id); err != nil {
+	if d.Comments, err = getComments(ctx, q, "comments", id); err != nil {
 		return nil, err
 	}
-	if d.Events, err = getEvents(ctx, db, "events", id); err != nil {
+	if d.Events, err = getEvents(ctx, q, "events", id); err != nil {
+		return nil, err
+	}
+	if err := fillTiming(ctx, q, &d); err != nil {
 		return nil, err
 	}
 	return &d, nil
@@ -496,7 +517,7 @@ WHERE w.id = ?`
 
 // getWisp is GetIssue for an id that lives in `wisps`. A wisp is not in
 // ready_issues, so it reads back as not ready.
-func getWisp(ctx context.Context, db *sql.DB, id string) (*IssueDetail, error) {
+func getWisp(ctx context.Context, q queryer, id string) (*IssueDetail, error) {
 	var (
 		d                        IssueDetail
 		estimate                 sql.NullInt64
@@ -508,7 +529,7 @@ func getWisp(ctx context.Context, db *sql.DB, id string) (*IssueDetail, error) {
 		childStarted             sql.NullInt64
 		desc, accept, design, nt sql.NullString
 	)
-	err := db.QueryRowContext(ctx, fmt.Sprintf(wispSelect,
+	err := q.QueryRowContext(ctx, fmt.Sprintf(wispSelect,
 		startedPredicate("c"), StatusPinned, VisiblePredicate("c")), id).Scan(
 		&d.ID, &d.Title, &d.Type, &d.Status, &d.Priority,
 		&d.Assignee, &estimate,
@@ -546,11 +567,11 @@ func getWisp(ctx context.Context, db *sql.DB, id string) (*IssueDetail, error) {
 			Started: int(childStarted.Int64),
 		}
 	}
-	if d.Deps, err = getDeps(ctx, db, "wisp_dependencies", "depends_on_wisp_id", id); err != nil {
+	if d.Deps, err = getDeps(ctx, q, "wisp_dependencies", "depends_on_wisp_id", id); err != nil {
 		return nil, err
 	}
 
-	labelRows, err := db.QueryContext(ctx, "SELECT label FROM wisp_labels WHERE issue_id = ? ORDER BY label", id)
+	labelRows, err := q.QueryContext(ctx, "SELECT label FROM wisp_labels WHERE issue_id = ? ORDER BY label", id)
 	if err != nil {
 		return nil, fmt.Errorf("get labels for %s: %w", id, err)
 	}
@@ -567,25 +588,39 @@ func getWisp(ctx context.Context, db *sql.DB, id string) (*IssueDetail, error) {
 		return nil, fmt.Errorf("get labels for %s: %w", id, err)
 	}
 
-	if d.Comments, err = getComments(ctx, db, "wisp_comments", id); err != nil {
+	if d.Comments, err = getComments(ctx, q, "wisp_comments", id); err != nil {
 		return nil, err
 	}
-	if d.Events, err = getEvents(ctx, db, "wisp_events", id); err != nil {
+	if d.Events, err = getEvents(ctx, q, "wisp_events", id); err != nil {
+		return nil, err
+	}
+	if err := fillTiming(ctx, q, &d); err != nil {
 		return nil, err
 	}
 	return &d, nil
 }
 
+// fillTiming sums up d's own row and events, reading which statuses count as
+// working from the project's schema.
+func fillTiming(ctx context.Context, q queryer, d *IssueDetail) error {
+	schema, err := SchemaFor(ctx, q)
+	if err != nil {
+		return fmt.Errorf("get timing for %s: %w", d.ID, err)
+	}
+	d.Timing = ComputeTiming(d.Status, d.Created, d.Closed, d.Events, schema.WorkingStatuses())
+	return nil
+}
+
 // getDeps reads depsSelect for one issue or wisp; ownTable and inColumn are
 // depsSelect's %[1]s and %[2]s.
-func getDeps(ctx context.Context, db *sql.DB, ownTable, inColumn, id string) (Deps, error) {
+func getDeps(ctx context.Context, q queryer, ownTable, inColumn, id string) (Deps, error) {
 	deps := Deps{
 		Blocks:         []IssueRef{},
 		BlockedBy:      []IssueRef{},
 		Children:       []IssueRef{},
 		DiscoveredFrom: []IssueRef{},
 	}
-	rows, err := db.QueryContext(ctx, fmt.Sprintf(depsSelect, ownTable, inColumn, VisiblePredicate("t")), id, id, id, id, id)
+	rows, err := q.QueryContext(ctx, fmt.Sprintf(depsSelect, ownTable, inColumn, VisiblePredicate("t")), id, id, id, id, id)
 	if err != nil {
 		return deps, fmt.Errorf("get deps for %s: %w", id, err)
 	}
@@ -616,8 +651,8 @@ func getDeps(ctx context.Context, db *sql.DB, ownTable, inColumn, id string) (De
 	return deps, nil
 }
 
-func getComments(ctx context.Context, db *sql.DB, table, id string) ([]Comment, error) {
-	rows, err := db.QueryContext(ctx,
+func getComments(ctx context.Context, q queryer, table, id string) ([]Comment, error) {
+	rows, err := q.QueryContext(ctx,
 		"SELECT id, author, text, created_at FROM "+table+" WHERE issue_id = ? ORDER BY created_at ASC, id ASC", id)
 	if err != nil {
 		return nil, fmt.Errorf("get comments for %s: %w", id, err)
@@ -636,8 +671,8 @@ func getComments(ctx context.Context, db *sql.DB, table, id string) ([]Comment, 
 	return out, rows.Err()
 }
 
-func getEvents(ctx context.Context, db *sql.DB, table, id string) ([]Event, error) {
-	rows, err := db.QueryContext(ctx, `
+func getEvents(ctx context.Context, q queryer, table, id string) ([]Event, error) {
+	rows, err := q.QueryContext(ctx, `
 SELECT event_type, actor, COALESCE(old_value, ''), COALESCE(new_value, ''), COALESCE(comment, ''), created_at
 FROM `+table+` WHERE issue_id = ? ORDER BY created_at ASC, id ASC`, id)
 	if err != nil {
