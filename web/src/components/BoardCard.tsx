@@ -61,6 +61,7 @@ export function BoardCard({
   const reason = open && !issue.ready ? notReadyReason(issue) : null
   const blocked = reason === 'deps'
   const deferred = reason === 'deferred'
+  const inStatus = timeInStatus(issue, Date.now())
 
   return (
     <article
@@ -209,8 +210,16 @@ export function BoardCard({
               ready
             </span>
           )}
+          {inStatus && (
+            <span
+              className={clsx('mono text-[10px]', ready || staged ? '' : 'ml-auto')}
+              title={`In ${issue.status} since ${absoluteTime(issue.statusSince)}`}
+            >
+              {inStatus} in status
+            </span>
+          )}
           <span
-            className={clsx('mono text-[10px]', ready || staged ? '' : 'ml-auto')}
+            className={clsx('mono text-[10px]', ready || staged || inStatus ? '' : 'ml-auto')}
             title={`Updated ${absoluteTime(issue.updated)}`}
           >
             {relativeTime(issue.updated)}
@@ -219,4 +228,12 @@ export function BoardCard({
       </div>
     </article>
   )
+}
+
+function timeInStatus(issue: Issue, now: number): string | null {
+  if (issue.status === 'closed' || issue.statusSince === null) return null
+  const since = Date.parse(issue.statusSince)
+  if (Number.isNaN(since) || since > now) return null
+  const age = relativeTime(issue.statusSince, now)
+  return age === 'now' ? '<1m' : age
 }

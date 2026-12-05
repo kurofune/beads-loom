@@ -1,0 +1,124 @@
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Issue } from '@/api/types'
+import { absoluteTime } from '@/lib/time'
+import { BoardCard } from './BoardCard'
+
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+
+const NOW = Date.parse('2026-12-04T12:00:00Z')
+const ago = (ms: number) => new Date(NOW - ms).toISOString()
+const DAY = 24 * 60 * 60_000
+
+const issue = (values: Partial<Issue>): Issue => ({
+  id: 'lm-1',
+  title: 'Card',
+  type: 'task',
+  status: 'in_progress',
+  priority: 2,
+  assignee: '',
+  labels: [],
+  estimate: null,
+  created: ago(10 * DAY),
+  updated: ago(2 * 60 * 60_000),
+  closed: null,
+  due: null,
+  deferUntil: null,
+  statusSince: null,
+  ready: false,
+  missingAcceptance: false,
+  missingCloseReason: false,
+  pinned: false,
+  depCounts: { blockedBy: 0, blocks: 0 },
+  parent: null,
+  childStats: null,
+  ...values,
+})
+
+let root: Root | undefined
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(NOW)
+})
+
+afterEach(() => {
+  if (root) act(() => root?.unmount())
+  root = undefined
+  document.body.replaceChildren()
+  vi.useRealTimers()
+})
+
+function render(card: Issue): HTMLElement {
+  const container = document.createElement('div')
+  document.body.append(container)
+  root = createRoot(container)
+  act(() => root?.render(<BoardCard issue={card} />))
+  return container
+}
+
+function inStatus(container: HTMLElement): HTMLElement | null {
+  const spans = [...container.querySelectorAll('span')].filter((s) => s.textContent?.endsWith(' in status'))
+  expect(spans.length).toBeLessThanOrEqual(1)
+  return spans[0] ?? null
+}
+
+function updated(container: HTMLElement): HTMLElement {
+  const found = container.querySelector('[title^="Updated "]')
+  if (!(found instanceof HTMLElement)) throw new Error('updated time not rendered')
+  return found
+}
+
+describe('BoardCard time in status', () => {
+  it('shows the age of statusSince directly before the updated time, titled with the status and absolute time', () => {
+    const since = ago(3 * DAY)
+    const container = render(issue({ status: 'in_progress', statusSince: since }))
+
+    const label = inStatus(container)
+    expect(label?.textContent).toBe('3d in status')
+    expect(label?.title).toBe(`In in_progress since ${absoluteTime(since)}`)
+    expect(label?.className).toContain('mono')
+    expect(label?.className).toContain('text-[10px]')
+    expect(label?.nextElementSibling).toBe(updated(container))
+    expect(updated(container).textContent).toBe('2h')
+    expect(updated(container).nextElementSibling).toBeNull()
+  })
+
+  it('shows <1m in status when relativeTime would say now', () => {
+    const since = ago(20_000)
+    const container = render(issue({ status: 'open', ready: true, statusSince: since }))
+
+    const label = inStatus(container)
+    expect(label?.textContent).toBe('<1m in status')
+    expect(label?.title).toBe(`In open since ${absoluteTime(since)}`)
+    expect(label?.nextElementSibling).toBe(updated(container))
+  })
+
+  it('shows nothing new on a closed card', () => {
+    const container = render(issue({ status: 'closed', closed: ago(DAY), statusSince: ago(3 * DAY) }))
+
+    expect(inStatus(container)).toBeNull()
+    expect(updated(container).textContent).toBe('2h')
+  })
+
+  it('shows nothing new when statusSince is null', () => {
+    const container = render(issue({ statusSince: null }))
+
+    expect(inStatus(container)).toBeNull()
+    expect(updated(container).textContent).toBe('2h')
+  })
+
+  it('shows nothing new when statusSince is in the future', () => {
+    const container = render(issue({ statusSince: new Date(NOW + 5 * 60_000).toISOString() }))
+
+    expect(inStatus(container)).toBeNull()
+    expect(updated(container).textContent).toBe('2h')
+  })
+
+  it('shows nothing new when statusSince is only seconds in the future', () => {
+    const container = render(issue({ statusSince: new Date(NOW + 20_000).toISOString() }))
+
+    expect(inStatus(container)).toBeNull()
+  })
+})
