@@ -25,7 +25,7 @@ export interface Theme {
 export const THEMES = [
   { id: 'catppuccin-mocha', label: 'Catppuccin Mocha', mode: 'dark' },
   { id: 'nord', label: 'Nord', mode: 'dark' },
-  { id: 'dracula', label: 'Dracula', mode: 'dark' },
+  { id: 'solarized-dark', label: 'Solarized Dark', mode: 'dark' },
   { id: 'catppuccin-latte', label: 'Catppuccin Latte', mode: 'light' },
   { id: 'solarized-light', label: 'Solarized Light', mode: 'light' },
   { id: 'github-light', label: 'GitHub Light', mode: 'light' },

@@ -12,7 +12,7 @@ Shipped, each built from its published palette:
 |---|---|---|---|
 | **Catppuccin Mocha** (the default) | `catppuccin-mocha.css` | dark | https://catppuccin.com/palette |
 | **Nord** | `nord.css` | dark | https://www.nordtheme.com/docs/colors-and-palettes |
-| **Dracula** | `dracula.css` | dark | https://draculatheme.com/contribute#color-palette |
+| **Solarized Dark** | `solarized-dark.css` | dark | https://ethanschoonover.com/solarized/ |
 | **Catppuccin Latte** | `catppuccin-latte.css` | light | https://catppuccin.com/palette |
 | **Solarized Light** | `solarized-light.css` | light | https://ethanschoonover.com/solarized/ |
 | **GitHub Light** | `github-light.css` | light | https://primer.style/foundations/color |
@@ -184,6 +184,6 @@ Catppuccin Latte was fitted that way: its accents are tuned for syntax
 highlighting and most fall below AA for small text on crust, so each failing
 swatch keeps its palette chroma and hue and has its lightness lowered by the
 smallest 0.001 step that clears the gate. Mocha needed no moves. Nord,
-Dracula, Solarized Light and GitHub Light were fitted the same way (Nord and
-Dracula raise lightness, the light themes lower it); each file's header names
-the ground that bound its moves.
+Solarized Dark, Solarized Light and GitHub Light were fitted the same way (the
+dark themes raise lightness, the light themes lower it); each file's header
+names the ground that bound its moves.

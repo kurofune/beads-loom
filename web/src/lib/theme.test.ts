@@ -37,12 +37,15 @@ const latte = byLabel('Catppuccin Latte')
 /** Something stored that is no theme and no old id. */
 const UNKNOWN = 'no-such-theme'
 
+/** A theme Loom once shipped and has since removed, so a browser may still have it stored. */
+const REMOVED: string = 'dracula'
+
 describe('THEMES', () => {
   it('ships three dark and three light themes, in the order `t` walks them, and nothing unnamed', () => {
     expect(THEMES.map((t) => [t.label, t.mode])).toEqual([
       ['Catppuccin Mocha', 'dark'],
       ['Nord', 'dark'],
-      ['Dracula', 'dark'],
+      ['Solarized Dark', 'dark'],
       ['Catppuccin Latte', 'light'],
       ['Solarized Light', 'light'],
       ['GitHub Light', 'light'],
@@ -115,6 +118,13 @@ describe('resolveTheme', () => {
     // Not fooled by Object.prototype keys.
     expect(resolveTheme('constructor', false)).toBe(mocha.id)
   })
+
+  it('gives a browser that still has the removed Dracula stored the default, as for any unknown id', () => {
+    expect(isThemeId(REMOVED)).toBe(false)
+    expect(Object.hasOwn(LEGACY_THEME_IDS, REMOVED)).toBe(false)
+    expect(resolveTheme(REMOVED, false)).toBe(DEFAULT_THEME)
+    expect(resolveTheme(REMOVED, true)).toBe(DEFAULT_LIGHT_THEME)
+  })
 })
 
 describe('isThemeId', () => {
@@ -135,10 +145,10 @@ describe('themesByMode', () => {
     expect(groups.flatMap((g) => g.themes.map((t) => t.id)).sort()).toEqual(THEMES.map((t) => t.id).sort())
   })
 
-  it('lists Catppuccin Mocha, Nord and Dracula under Dark, and Catppuccin Latte, Solarized Light and GitHub Light under Light', () => {
+  it('lists Catppuccin Mocha, Nord and Solarized Dark under Dark, and Catppuccin Latte, Solarized Light and GitHub Light under Light', () => {
     const labels = Object.fromEntries(themesByMode().map((g) => [g.label, g.themes.map((t) => t.label)]))
     expect(labels).toEqual({
-      Dark: ['Catppuccin Mocha', 'Nord', 'Dracula'],
+      Dark: ['Catppuccin Mocha', 'Nord', 'Solarized Dark'],
       Light: ['Catppuccin Latte', 'Solarized Light', 'GitHub Light'],
     })
   })
@@ -187,6 +197,8 @@ describe('currentTheme', () => {
     }
     localStorage.setItem(STORAGE_KEY, UNKNOWN)
     expect(currentTheme()).toBe(DEFAULT_THEME)
+    localStorage.setItem(STORAGE_KEY, REMOVED)
+    expect(currentTheme()).toBe(DEFAULT_THEME)
     localStorage.clear()
     expect(currentTheme()).toBe(DEFAULT_THEME)
   })
@@ -218,7 +230,15 @@ describe('the pre-paint script in index.html', () => {
     return dataset.theme
   }
 
-  const everyStored = () => [null, '', UNKNOWN, 'constructor', ...THEMES.map((t) => t.id), ...Object.keys(LEGACY_THEME_IDS)]
+  const everyStored = () => [
+    null,
+    '',
+    UNKNOWN,
+    REMOVED,
+    'constructor',
+    ...THEMES.map((t) => t.id),
+    ...Object.keys(LEGACY_THEME_IDS),
+  ]
 
   it('is there to test, with a place for the theme ids', () => {
     expect(scriptOf(source)).toContain('loom.theme')
@@ -243,6 +263,12 @@ describe('the pre-paint script in index.html', () => {
     }
   })
 
+  it('as served, paints the default for a stored Dracula, which is no longer shipped', () => {
+    const served = injectThemeIds(source)
+    expect(prePaint(served, REMOVED, false)).toBe(DEFAULT_THEME)
+    expect(prePaint(served, REMOVED, true)).toBe(DEFAULT_LIGHT_THEME)
+  })
+
   it('lists a theme added to THEMES without index.html being edited', () => {
     withExtraTheme({ id: 'added-later', label: 'Added later', mode: 'dark' }, () => {
       expect(prePaint(injectThemeIds(source), 'added-later', true)).toBe('added-later')
@@ -252,7 +278,8 @@ describe('the pre-paint script in index.html', () => {
   it('unserved, still maps the old ids and falls back the same, taking any other stored id as is', () => {
     for (const value of everyStored()) {
       for (const prefersLight of [false, true]) {
-        const expected = value === UNKNOWN || value === 'constructor' ? value : resolveTheme(value, prefersLight)
+        const expected =
+          value === UNKNOWN || value === REMOVED || value === 'constructor' ? value : resolveTheme(value, prefersLight)
         expect(prePaint(source, value, prefersLight), `${String(value)} / light=${prefersLight}`).toBe(expected)
       }
     }
