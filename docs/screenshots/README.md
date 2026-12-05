@@ -7,7 +7,7 @@ real `bd`, real Dolt. Nothing here is a mock or a mockup.
 | File | Project | Viewport | Shows |
 |---|---|---|---|
 | `backlog-dark.png` | `loom` (seeded) | 1400 @2x | Backlog grouped by status, stats strip, blocked-by chips, `needs-operator` |
-| `backlog-light.png` | `loom` (seeded) | 1400 @2x | The same screen in `loom-light`, so the pair is a true theme comparison |
+| `backlog-light.png` | `loom` (seeded) | 1400 @2x | The same screen in the light theme, so the pair is a true theme comparison |
 | `board-dark.png` | `loom` (seeded) | 1940 @1.5x | All six status columns, WIP counts, ready count, blocked-distinct cards |
 | `detail-panel.png` | `djinn` (real) | 1400 @1.5x | AC checklist, design, notes, children rollup, discovered-from, evidence 4/4 |
 | `runs-dashboard.png` | `djinn` (real) | 1400 @1.5x | Spend, worker slots, per-bead timeline with the formula chain, log pane |

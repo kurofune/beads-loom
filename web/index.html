@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-theme="loom-dark">
+<html lang="en" data-theme="catppuccin-mocha">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -7,21 +7,32 @@
     <title>Loom</title>
     <script>
       // Pre-paint theme resolution — avoids a flash of the wrong surface.
-      // Mirrors resolveTheme() in src/lib/theme.ts; keep the two in sync.
+      // Mirrors resolveTheme() in src/lib/theme.ts; keep the two in sync:
+      // `legacy` is LEGACY_THEME_IDS, and the two fallbacks are
+      // DEFAULT_LIGHT_THEME and DEFAULT_THEME. `themes` is THEMES' ids, written
+      // in by injectThemeIds() when Vite serves or builds this page; left as
+      // null, any stored id is taken as is.
       ;(function () {
+        var themes = /*THEME_IDS*/ null
+        var legacy = { 'loom-dark': 'catppuccin-mocha', 'loom-light': 'catppuccin-latte' }
+        var stored = null
         try {
-          var stored = localStorage.getItem('loom.theme')
-          var valid = stored === 'loom-dark' || stored === 'loom-light'
-          var prefersLight =
-            window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches
-          document.documentElement.dataset.theme = valid
-            ? stored
-            : prefersLight
-              ? 'loom-light'
-              : 'loom-dark'
+          stored = localStorage.getItem('loom.theme')
         } catch (_) {
-          document.documentElement.dataset.theme = 'loom-dark'
+          // Safari in private mode throws on localStorage access.
         }
+        if (stored !== null && Object.prototype.hasOwnProperty.call(legacy, stored)) {
+          stored = legacy[stored]
+        }
+        var prefersLight =
+          typeof window.matchMedia === 'function' &&
+          window.matchMedia('(prefers-color-scheme: light)').matches
+        var known = stored !== null && stored !== '' && (themes === null || themes.indexOf(stored) >= 0)
+        document.documentElement.dataset.theme = known
+          ? stored
+          : prefersLight
+            ? 'catppuccin-latte'
+            : 'catppuccin-mocha'
       })()
     </script>
   </head>

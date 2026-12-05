@@ -5,6 +5,7 @@ import { CheatSheet } from '@/components/CheatSheet'
 import { EditMenu } from '@/components/EditMenu'
 import { QuickCreate } from '@/components/QuickCreate'
 import { Sidebar } from '@/components/Sidebar'
+import { DEFAULT_THEME } from '@/lib/theme'
 import { TopBar } from '@/components/TopBar'
 import { NowView } from '@/views/NowView'
 import { DJINN, testProject } from '@/test/projects'
@@ -83,8 +84,8 @@ describe('Sidebar', () => {
         onReorder={() => undefined}
         view="runs"
         currentProject=""
-        theme="loom-dark"
-        onToggleTheme={() => undefined}
+        theme={DEFAULT_THEME}
+        onSetTheme={() => undefined}
         onShowHelp={() => undefined}
         onOpenPalette={() => undefined}
         onOpenSettings={() => undefined}

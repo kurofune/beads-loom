@@ -30,7 +30,7 @@ import { useShortcuts } from '@/keyboard/useShortcuts'
 import { buildActions } from '@/lib/palette'
 import { useSavedViews } from '@/components/SavedViews'
 import { describeView } from '@/lib/saved-views'
-import { applyTheme, currentTheme, nextTheme, type ThemeId } from '@/lib/theme'
+import { applyTheme, currentTheme, nextTheme, paintTheme, type ThemeId } from '@/lib/theme'
 import { routerBasename } from '@/lib/basename'
 import { applyProjectOrder, moveProject, projectOrder, setProjectOrder } from '@/lib/project-order'
 import { portableView, type ViewKind } from '@/lib/views'
@@ -76,10 +76,18 @@ function Shell() {
   const navigate = useNavigate()
   const { project: currentProject, view } = useRoute()
 
-  const [theme, setTheme] = useState<ThemeId>(() => currentTheme())
+  const [theme, setTheme] = useState<ThemeId>(() => {
+    const start = currentTheme()
+    paintTheme(start)
+    return start
+  })
   const [help, setHelp] = useState(false)
   const [palette, setPalette] = useState(false)
 
+  const setThemeTo = useCallback((next: ThemeId) => {
+    applyTheme(next)
+    setTheme(next)
+  }, [])
   const toggleTheme = useCallback(() => {
     setTheme((current) => {
       const next = nextTheme(current)
@@ -196,7 +204,7 @@ function Shell() {
         view={view}
         currentProject={currentProject}
         theme={theme}
-        onToggleTheme={toggleTheme}
+        onSetTheme={setThemeTo}
         onShowHelp={() => setHelp(true)}
         onOpenPalette={() => setPalette(true)}
         onOpenSettings={() => navigate('/settings')}
@@ -235,10 +243,7 @@ function Shell() {
                 <SettingsView
                   projects={list}
                   theme={theme}
-                  onSetTheme={(t) => {
-                    applyTheme(t)
-                    setTheme(t)
-                  }}
+                  onSetTheme={setThemeTo}
                 />
               }
             />

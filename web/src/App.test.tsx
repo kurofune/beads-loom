@@ -6,6 +6,7 @@ import type { DiscoveryStatus } from '@/api/types'
 import { PROJECT_SNIPPET } from '@/components/NoProjectsFound'
 import { IntegrationRoots, IntegrationRoutes } from '@/integrations'
 import { testProject } from '@/test/projects'
+import { DEFAULT_THEME, nextTheme, STORAGE_KEY, THEMES, themeOf, type ThemeId } from '@/lib/theme'
 import App from './App'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
@@ -384,4 +385,64 @@ describe('opening on Now (lm-jrg)', () => {
       expect(current()).toEqual([projectLink('alpha')])
     },
   )
+})
+
+describe('theme in the shell (lm-rrn)', () => {
+  const withProjects = () => ({
+    '/api/projects': () => ({ status: 200, body: [testProject('alpha')] }),
+    '/api/now': () => ({ status: 200, body: { entries: [], skipped: [] } }),
+  })
+  const control = () => container.querySelector<HTMLButtonElement>('aside footer button[aria-haspopup]')
+
+  beforeEach(() => {
+    localStorage.clear()
+    document.documentElement.dataset.theme = DEFAULT_THEME
+  })
+  afterEach(() => document.documentElement.removeAttribute('data-theme'))
+
+  it('`t` moves to the next theme in THEMES order and wraps, and the sidebar control follows', async () => {
+    await mountApp(withProjects(), '/now')
+    await until(() => control() !== null)
+
+    let theme: ThemeId = DEFAULT_THEME
+    for (let i = 0; i < THEMES.length; i++) {
+      theme = nextTheme(theme)
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 't', bubbles: true }))
+      })
+      expect(document.documentElement.dataset.theme).toBe(theme)
+      expect(localStorage.getItem(STORAGE_KEY)).toBe(theme)
+      expect(control()?.textContent).toContain(themeOf(theme).label)
+    }
+    expect(theme).toBe(DEFAULT_THEME)
+  })
+
+  it('applies a theme picked from the sidebar menu', async () => {
+    // jsdom has no layout, so it has no scrollIntoView; Menu keeps its cursor row in view.
+    Element.prototype.scrollIntoView ??= () => undefined
+    await mountApp(withProjects(), '/now')
+    await until(() => control() !== null)
+    const other = THEMES.find((t) => t.id !== DEFAULT_THEME)!
+
+    await act(async () => control()?.click())
+    const option = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] [role="option"]')].find(
+      (o) => o.textContent?.includes(other.label),
+    )
+    await act(async () => option?.click())
+
+    expect(document.documentElement.dataset.theme).toBe(other.id)
+    expect(localStorage.getItem(STORAGE_KEY)).toBe(other.id)
+    expect(control()?.textContent).toContain(other.label)
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+  })
+
+  it('starts on the stored theme even when <html> was painted with another', async () => {
+    const stored = THEMES.find((t) => t.id !== DEFAULT_THEME)!
+    localStorage.setItem(STORAGE_KEY, stored.id)
+    await mountApp(withProjects(), '/now')
+    await until(() => control() !== null)
+
+    expect(document.documentElement.dataset.theme).toBe(stored.id)
+    expect(control()?.textContent).toContain(stored.label)
+  })
 })

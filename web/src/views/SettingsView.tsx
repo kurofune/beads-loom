@@ -6,9 +6,10 @@ import { useDiscovery, useHealth } from '@/api/hooks'
 import { useHideProject, useRescanDiscovery, useUnhideProject } from '@/api/mutations'
 import { MOCK_MODE } from '@/api/client'
 import { GROUP_ORDER, SHORTCUTS, SURFACE_LABEL, type Surface } from '@/keyboard/registry'
-import { THEMES, type ThemeId } from '@/lib/theme'
+import { themesByMode, type ThemeId } from '@/lib/theme'
 import { CONFIG_PATH } from '@/lib/settings'
 import { useLive } from '@/components/Live'
+import { ThemeSwatch } from '@/components/ThemeSwatch'
 import { absoluteTime } from '@/lib/time'
 
 /**
@@ -51,37 +52,11 @@ export function SettingsView({
             legend="Theme"
             note="Applied to <html data-theme> and remembered here. First run follows your OS setting."
           >
-            <div className="flex flex-wrap gap-2">
-              {THEMES.map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => onSetTheme(t.id)}
-                  aria-pressed={t.id === theme}
-                  className={clsx(
-                    'flex items-center gap-2.5 rounded-md px-3 py-2 text-left transition-colors duration-[--dur-fast]',
-                    t.id === theme ? 'bg-selected' : 'bg-raised hover:bg-hover',
-                  )}
-                  style={{
-                    boxShadow:
-                      t.id === theme
-                        ? 'inset 0 0 0 1.5px var(--accent)'
-                        : 'inset 0 0 0 1px var(--border)',
-                  }}
-                >
-                  <Swatch theme={t.id} />
-                  <span className="text-[12.5px] text-ink">{t.label}</span>
-                  {t.id === theme && (
-                    <span className="chip" data-tone="accent">
-                      active
-                    </span>
-                  )}
-                </button>
-              ))}
-            </div>
+            <ThemeChoice theme={theme} onSetTheme={onSetTheme} />
             <p className="mt-2 text-[11px] leading-relaxed text-faint">
-              A third theme is data-only — one CSS file assigning the same tokens under a new{' '}
-              <span className="mono">[data-theme]</span> selector, plus one line in{' '}
+              Adding a theme is data-only — one CSS file in{' '}
+              <span className="mono">web/src/themes</span> assigning the same tokens under a new{' '}
+              <span className="mono">[data-theme]</span> selector, plus one entry in{' '}
               <span className="mono">THEMES</span>. See{' '}
               <span className="mono">web/src/themes/README.md</span>.
             </p>
@@ -343,6 +318,53 @@ function formatInterval(seconds: number): string {
   return `${seconds}s`
 }
 
+/** Every theme, under its mode's heading — the same groups as the sidebar picker. */
+export function ThemeChoice({
+  theme,
+  onSetTheme,
+}: {
+  theme: ThemeId
+  onSetTheme: (theme: ThemeId) => void
+}) {
+  return (
+    <div className="space-y-3">
+      {themesByMode().map((group) => (
+        <div key={group.mode} role="group" aria-label={group.label}>
+          <p className="legend mb-1.5">{group.label}</p>
+          <div className="flex flex-wrap gap-2">
+            {group.themes.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => onSetTheme(t.id)}
+                aria-pressed={t.id === theme}
+                className={clsx(
+                  'flex items-center gap-2.5 rounded-md px-3 py-2 text-left transition-colors duration-[--dur-fast]',
+                  t.id === theme ? 'bg-selected' : 'bg-raised hover:bg-hover',
+                )}
+                style={{
+                  boxShadow:
+                    t.id === theme
+                      ? 'inset 0 0 0 1.5px var(--accent)'
+                      : 'inset 0 0 0 1px var(--border)',
+                }}
+              >
+                <ThemeSwatch theme={t.id} />
+                <span className="text-[12.5px] text-ink">{t.label}</span>
+                {t.id === theme && (
+                  <span className="chip" data-tone="accent">
+                    active
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
 function Section({
   legend,
   note,
@@ -358,28 +380,5 @@ function Section({
       {note && <p className="mt-0.5 mb-3 text-[11.5px] leading-relaxed text-faint">{note}</p>}
       {children}
     </section>
-  )
-}
-
-/**
- * A live preview of the theme, drawn with that theme's own tokens.
- *
- * `data-theme` on the swatch means the CSS variables resolve to the *other*
- * theme's values inside it — which is the whole argument for the token layer,
- * demonstrated in 20 pixels.
- */
-function Swatch({ theme }: { theme: ThemeId }) {
-  return (
-    <span
-      data-theme={theme}
-      className="flex h-6 w-9 shrink-0 items-center gap-0.5 overflow-hidden rounded-xs px-1"
-      style={{ background: 'var(--surface)', boxShadow: 'inset 0 0 0 1px var(--border)' }}
-      aria-hidden="true"
-    >
-      <span className="h-2.5 w-1 rounded-full" style={{ background: 'var(--accent)' }} />
-      <span className="h-2.5 w-1 rounded-full" style={{ background: 'var(--status-in-progress)' }} />
-      <span className="h-2.5 w-1 rounded-full" style={{ background: 'var(--priority-p0)' }} />
-      <span className="h-2.5 flex-1 rounded-full" style={{ background: 'var(--surface-raised)' }} />
-    </span>
   )
 }

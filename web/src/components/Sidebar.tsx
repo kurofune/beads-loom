@@ -10,9 +10,10 @@ import { ConnectionIndicator } from './Live'
 import { ProjectBadges } from './ProjectBadges'
 import { ReadOnlyBadge } from './ReadOnlyBadge'
 import { SavedViewList } from './SavedViews'
+import { ThemePicker } from './ThemePicker'
 import { useIntegrations } from '@/integrations'
 import { portableView, type ViewKind } from '@/lib/views'
-import { THEMES, type ThemeId } from '@/lib/theme'
+import type { ThemeId } from '@/lib/theme'
 import { CONFIG_PATH } from '@/lib/settings'
 
 /**
@@ -205,7 +206,7 @@ export function Sidebar({
   view,
   currentProject,
   theme,
-  onToggleTheme,
+  onSetTheme,
   onShowHelp,
   onOpenPalette,
   onOpenSettings,
@@ -220,14 +221,13 @@ export function Sidebar({
   /** Whose saved views to list. */
   currentProject: string
   theme: ThemeId
-  onToggleTheme: () => void
+  onSetTheme: (theme: ThemeId) => void
   onShowHelp: () => void
   onOpenPalette: () => void
   onOpenSettings: () => void
 }) {
   const health = useHealth()
   const navigate = useNavigate()
-  const themeLabel = THEMES.find((t) => t.id === theme)?.label ?? theme
   // A small move threshold keeps a plain click a navigation, not a drag.
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }))
   const onDragEnd = ({ active, over }: DragEndEvent) => {
@@ -344,15 +344,7 @@ export function Sidebar({
 
       <footer className="border-t border-line px-2 py-2">
         <div className="flex items-center justify-between gap-1">
-          <button
-            type="button"
-            className="btn btn-quiet h-6 px-2 text-[11.5px]"
-            onClick={onToggleTheme}
-            title="Switch theme (t)"
-          >
-            <ThemeGlyph theme={theme} />
-            {themeLabel}
-          </button>
+          <ThemePicker theme={theme} onSetTheme={onSetTheme} />
 
           <span className="flex items-center gap-0.5">
             <button
@@ -399,22 +391,5 @@ export function Sidebar({
         </div>
       </footer>
     </aside>
-  )
-}
-
-function ThemeGlyph({ theme }: { theme: ThemeId }) {
-  const dark = theme === 'loom-dark'
-  return (
-    <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
-      <circle
-        cx="6"
-        cy="6"
-        r="3.4"
-        fill={dark ? 'none' : 'currentColor'}
-        stroke="currentColor"
-        strokeWidth="1.1"
-      />
-      {dark && <path d="M6 2.6a3.4 3.4 0 0 0 0 6.8z" fill="currentColor" />}
-    </svg>
   )
 }

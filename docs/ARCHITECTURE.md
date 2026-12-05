@@ -225,7 +225,7 @@ loom/                      # binary name
 │       ├── api/           # typed client + TanStack Query hooks + SSE wiring
 │       ├── views/         # Backlog, Board, Issue detail, Runs, Now, Graph, Settings
 │       ├── components/    # FilterBar, StatusSelect, Palette, …
-│       ├── themes/        # tokens.css + loom-dark.css + loom-light.css (data-only)
+│       ├── themes/        # tokens.css + one CSS file per theme, all loaded by index.ts (data-only)
 │       └── keyboard/      # shortcut registry + cheat sheet
 ├── scripts/seed-testdata.sh
 └── docs/ARCHITECTURE.md   # this file
@@ -391,11 +391,15 @@ Semantic CSS custom properties only — components NEVER use raw hex:
 --font-mono (ids, costs), radii/spacing scale
 ```
 
-Two shipped themes, both WCAG AA for status/priority-on-surface: `loom-dark` (default;
-focused ops console — near-black surfaces, restrained saturated accents) and
-`loom-light` (paper-like, warm white, ink text). Theme = one CSS file assigning tokens
-under `[data-theme="…"]`; adding a third theme is data-only. Selection in Settings,
-persisted to localStorage, `prefers-color-scheme` as first-run default.
+Two shipped themes, named and built from the published Catppuccin palette, both
+WCAG AA for every ink on every ground it is painted on: Catppuccin Mocha (dark,
+the default) and Catppuccin Latte (light; failing swatches darkened by the
+minimum lightness that passes). Theme = one CSS file assigning tokens under
+`[data-theme="…"]` plus one `THEMES` entry with a `mode` (light/dark); adding one
+is data-only. Picked from a menu on the sidebar foot (grouped Light / Dark) or in
+Settings, `t` cycles in `THEMES` order; persisted to localStorage, with
+`prefers-color-scheme` choosing Latte on a first run that prefers light. The
+ids stored by the earlier unnamed Dark / Light themes are read as Mocha / Latte.
 
 ## Keyboard model (Linear-inspired)
 

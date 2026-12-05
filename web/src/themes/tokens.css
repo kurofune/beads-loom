@@ -2,9 +2,9 @@
  * Loom — semantic design tokens
  * ---------------------------------------------------------------------------
  * Components NEVER reference a raw colour. They reference the semantic names
- * declared here; the two theme files (loom-dark.css / loom-light.css) supply
- * the values under [data-theme="…"]. Adding a third theme is data-only: copy a
- * theme file, change the values, add it to THEMES in src/lib/theme.ts.
+ * declared here; each theme file in this directory (all loaded by index.ts)
+ * supplies the values under [data-theme="…"]. Adding a theme is data-only:
+ * copy a theme file, change the values and add it to THEMES in src/lib/theme.ts.
  *
  * Colour is authored in oklch so the priority ramp is perceptually even and
  * every theme can be re-lightened without the hue drifting. Contrast ratios

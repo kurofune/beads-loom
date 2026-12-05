@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -32,6 +33,11 @@ export interface MenuItem {
   selected?: boolean
   /** Filtered against in addition to the label. */
   keywords?: string
+  /**
+   * Section heading. Consecutive items with the same group render under one
+   * heading; keyboard order is unchanged, headings are never a stop.
+   */
+  group?: string
 }
 
 export interface MenuProps {
@@ -54,6 +60,7 @@ export interface MenuProps {
 }
 
 const ROW_H = 26
+const GROUP_H = 22
 const MAX_VISIBLE = 9
 const GAP = 4
 const WIDTH = 236
@@ -85,6 +92,19 @@ export function Menu({
   const canCreate = !disabled && Boolean(onCreate) && query.trim().length > 0 &&
     !filtered.some((i) => i.label.toLowerCase() === query.trim().toLowerCase())
   const rowCount = filtered.length + (canCreate ? 1 : 0)
+
+  // Runs of consecutive items sharing a group, each item keeping its index in
+  // `filtered` so the cursor still walks one flat list.
+  const sections = useMemo(() => {
+    const out: { key: string; group?: string; rows: { item: MenuItem; index: number }[] }[] = []
+    filtered.forEach((item, index) => {
+      const last = out[out.length - 1]
+      if (last && last.group === item.group) last.rows.push({ item, index })
+      else out.push({ key: `${item.group ?? ''}:${index}`, group: item.group, rows: [{ item, index }] })
+    })
+    return out
+  }, [filtered])
+  const headings = sections.filter((s) => s.group).length
 
   // Open on the current value, so "change status" starts where you are.
   useEffect(() => {
@@ -144,8 +164,36 @@ export function Menu({
     }
   }
 
+  const renderOption = (item: MenuItem, i: number) => (
+    <button
+      key={item.id}
+      type="button"
+      role="option"
+      aria-selected={Boolean(item.selected)}
+      disabled={disabled}
+      title={disabledReason ?? undefined}
+      data-index={i}
+      onMouseEnter={() => setCursor(i)}
+      onClick={() => commit(i)}
+      className={clsx(
+        'flex w-full items-center gap-2 px-2.5 text-left text-[12px]',
+        i === cursor ? 'bg-hover text-ink' : 'text-muted',
+        disabled && 'cursor-not-allowed opacity-50',
+      )}
+      style={{ height: ROW_H }}
+    >
+      {item.render ?? <span className="truncate">{item.label}</span>}
+      <span className="ml-auto flex shrink-0 items-center gap-2">
+        {item.hint && <span className="mono text-[10px] text-faint">{item.hint}</span>}
+        {item.selected && <Tick />}
+      </span>
+    </button>
+  )
+
   // Anchor below the trigger, flipping up and clamping in from the edges.
-  const height = Math.min(rowCount, MAX_VISIBLE) * ROW_H + (title ? 24 : 0) + (disabledReason ? 56 : 0) + 40
+  // 40 is the filter row, 8 the list's own vertical padding.
+  const height =
+    Math.min(rowCount, MAX_VISIBLE) * ROW_H + headings * GROUP_H + (title ? 24 : 0) + (disabledReason ? 56 : 0) + 40 + 8
   const flip = anchor.bottom + height + GAP > window.innerHeight
   const top = flip ? Math.max(GAP, anchor.top - height - GAP) : anchor.bottom + GAP
   const left = Math.min(Math.max(GAP, anchor.left), window.innerWidth - WIDTH - GAP)
@@ -185,33 +233,20 @@ export function Menu({
           ref={listRef}
           role="listbox"
           className="overflow-y-auto py-1"
-          style={{ maxHeight: MAX_VISIBLE * ROW_H }}
+          style={{ maxHeight: MAX_VISIBLE * ROW_H + headings * GROUP_H }}
         >
-          {filtered.map((item, i) => (
-            <button
-              key={item.id}
-              type="button"
-              role="option"
-              aria-selected={Boolean(item.selected)}
-              disabled={disabled}
-              title={disabledReason ?? undefined}
-              data-index={i}
-              onMouseEnter={() => setCursor(i)}
-              onClick={() => commit(i)}
-              className={clsx(
-                'flex w-full items-center gap-2 px-2.5 text-left text-[12px]',
-                i === cursor ? 'bg-hover text-ink' : 'text-muted',
-                disabled && 'cursor-not-allowed opacity-50',
-              )}
-              style={{ height: ROW_H }}
-            >
-              {item.render ?? <span className="truncate">{item.label}</span>}
-              <span className="ml-auto flex shrink-0 items-center gap-2">
-                {item.hint && <span className="mono text-[10px] text-faint">{item.hint}</span>}
-                {item.selected && <Tick />}
-              </span>
-            </button>
-          ))}
+          {sections.map(({ key, group, rows }) =>
+            group ? (
+              <div key={key} role="group" aria-label={group}>
+                <p className="legend flex items-end px-2.5 pb-1" style={{ height: GROUP_H }} aria-hidden="true">
+                  {group}
+                </p>
+                {rows.map(({ item, index }) => renderOption(item, index))}
+              </div>
+            ) : (
+              <Fragment key={key}>{rows.map(({ item, index }) => renderOption(item, index))}</Fragment>
+            ),
+          )}
 
           {canCreate && (
             <button

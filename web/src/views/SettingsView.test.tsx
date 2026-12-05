@@ -6,7 +6,8 @@ import { api } from '@/api/client'
 import { qk } from '@/api/hooks'
 import type { DiscoveryStatus, Project } from '@/api/types'
 import { CONFIG_PATH } from '@/lib/settings'
-import { ProjectDiscoverySection } from './SettingsView'
+import { DEFAULT_THEME, THEMES, themesByMode } from '@/lib/theme'
+import { ProjectDiscoverySection, ThemeChoice } from './SettingsView'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
@@ -124,5 +125,39 @@ describe('Project discovery settings', () => {
       await new Promise((resolve) => window.setTimeout(resolve, 60))
     })
     expect(container.textContent).toContain('2 added, 0 removed')
+  })
+})
+
+describe('Settings theme choice', () => {
+  function renderThemes() {
+    const onSetTheme = vi.fn()
+    const container = document.createElement('div')
+    document.body.append(container)
+    root = createRoot(container)
+    act(() => root?.render(<ThemeChoice theme={DEFAULT_THEME} onSetTheme={onSetTheme} />))
+    return { container, onSetTheme }
+  }
+
+  it('lists the same themes as the picker, under Light and Dark', () => {
+    const { container } = renderThemes()
+    const groups = [...container.querySelectorAll<HTMLElement>('[role="group"]')]
+    expect(groups.map((g) => g.getAttribute('aria-label'))).toEqual(themesByMode().map((g) => g.label))
+    expect(groups.map((g) => g.getAttribute('aria-label'))).toEqual(['Light', 'Dark'])
+    themesByMode().forEach((g, i) => {
+      const labels = [...groups[i]!.querySelectorAll('button')].map((b) => b.textContent?.replace(/active$/, ''))
+      expect(labels).toEqual(g.themes.map((t) => t.label))
+    })
+  })
+
+  it('marks the current theme and applies another on click', () => {
+    const { container, onSetTheme } = renderThemes()
+    const buttons = [...container.querySelectorAll<HTMLButtonElement>('button')]
+    for (const t of THEMES) {
+      const button = buttons.find((b) => b.textContent?.startsWith(t.label))!
+      expect(button.getAttribute('aria-pressed')).toBe(String(t.id === DEFAULT_THEME))
+    }
+    const other = THEMES.find((t) => t.id !== DEFAULT_THEME)!
+    act(() => buttons.find((b) => b.textContent?.startsWith(other.label))?.click())
+    expect(onSetTheme).toHaveBeenCalledExactlyOnceWith(other.id)
   })
 })

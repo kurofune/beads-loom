@@ -233,7 +233,7 @@ export const SHORTCUTS: Shortcut[] = [
     keys: ['t'],
     label: 'Switch theme',
     group: 'Global',
-    alsoBy: 'Click the theme control in the sidebar footer',
+    alsoBy: 'Pick one from the theme menu in the sidebar footer, or in Settings',
   },
   {
     id: 'palette.open',
