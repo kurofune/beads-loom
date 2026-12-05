@@ -38,9 +38,15 @@ const latte = byLabel('Catppuccin Latte')
 const UNKNOWN = 'no-such-theme'
 
 describe('THEMES', () => {
-  it('ships Catppuccin Mocha (dark) and Catppuccin Latte (light), and nothing unnamed', () => {
-    expect(mocha.mode).toBe('dark')
-    expect(latte.mode).toBe('light')
+  it('ships three dark and three light themes, in the order `t` walks them, and nothing unnamed', () => {
+    expect(THEMES.map((t) => [t.label, t.mode])).toEqual([
+      ['Catppuccin Mocha', 'dark'],
+      ['Nord', 'dark'],
+      ['Dracula', 'dark'],
+      ['Catppuccin Latte', 'light'],
+      ['Solarized Light', 'light'],
+      ['GitHub Light', 'light'],
+    ])
     for (const id of Object.keys(LEGACY_THEME_IDS)) expect(THEMES.some((t) => t.id === id)).toBe(false)
     expect(new Set(THEMES.map((t) => t.id)).size).toBe(THEMES.length)
   })
@@ -51,14 +57,18 @@ describe('THEMES', () => {
   })
 
   it('has a theme file for every entry, and no file without an entry', () => {
-    const dir = resolve(process.cwd(), 'src/themes')
-    const selectors = readdirSync(dir)
-      .filter((f) => f.endsWith('.css'))
-      .flatMap((f) => {
-        const m = /^\[data-theme='([\w-]+)'\]/m.exec(readFileSync(resolve(dir, f), 'utf8'))
-        return m ? [[m[1], f] as const] : []
-      })
-    expect(selectors.map(([id]) => id).sort()).toEqual(THEMES.map((t) => t.id).sort())
+    expect([...themeFiles().keys()].sort()).toEqual(THEMES.map((t) => t.id).sort())
+  })
+
+  it('defines, in every theme, exactly the token names Catppuccin Mocha defines', () => {
+    const files = themeFiles()
+    const mochaTokens = tokenNames(files.get(mocha.id)!)
+    expect(mochaTokens.length).toBeGreaterThan(0)
+    for (const t of THEMES) {
+      const css = files.get(t.id)
+      expect(css, `${t.label} has no token file`).toBeDefined()
+      expect(tokenNames(css!), t.label).toEqual(mochaTokens)
+    }
   })
 
   it('loads every CSS file in src/themes but tokens.css, with no list to keep', () => {
@@ -123,6 +133,14 @@ describe('themesByMode', () => {
     expect(groups.map((g) => g.label)).toEqual(['Light', 'Dark'])
     for (const g of groups) for (const t of g.themes) expect(t.mode).toBe(g.mode)
     expect(groups.flatMap((g) => g.themes.map((t) => t.id)).sort()).toEqual(THEMES.map((t) => t.id).sort())
+  })
+
+  it('lists Catppuccin Mocha, Nord and Dracula under Dark, and Catppuccin Latte, Solarized Light and GitHub Light under Light', () => {
+    const labels = Object.fromEntries(themesByMode().map((g) => [g.label, g.themes.map((t) => t.label)]))
+    expect(labels).toEqual({
+      Dark: ['Catppuccin Mocha', 'Nord', 'Dracula'],
+      Light: ['Catppuccin Latte', 'Solarized Light', 'GitHub Light'],
+    })
   })
 })
 
@@ -207,6 +225,12 @@ describe('the pre-paint script in index.html', () => {
     expect(scriptOf(source)).toContain(THEME_IDS_MARKER)
   })
 
+  it('as served, lists exactly the ids in THEMES', () => {
+    const list = /var themes = (.*)\n/.exec(scriptOf(injectThemeIds(source)))?.[1]
+    expect(list).toBeDefined()
+    expect(JSON.parse(list!)).toEqual(THEMES.map((t) => t.id))
+  })
+
   it('as served, agrees with resolveTheme for every theme, every old id, unknown values and first run', () => {
     const served = injectThemeIds(source)
     expect(served).not.toContain(THEME_IDS_MARKER)
@@ -250,6 +274,25 @@ describe('the pre-paint script in index.html', () => {
     expect(() => injectThemeIds('<html></html>')).toThrow(/THEME_IDS/)
   })
 })
+
+/** Each theme file in src/themes, by the id its [data-theme] selector names. */
+function themeFiles(): Map<string, string> {
+  const dir = resolve(process.cwd(), 'src/themes')
+  return new Map(
+    readdirSync(dir)
+      .filter((f) => f.endsWith('.css'))
+      .flatMap((f) => {
+        const css = readFileSync(resolve(dir, f), 'utf8')
+        const m = /^\[data-theme='([\w-]+)'\]/m.exec(css)
+        return m?.[1] ? [[m[1], css] as const] : []
+      }),
+  )
+}
+
+/** The custom properties a theme file declares, sorted. */
+function tokenNames(css: string): string[] {
+  return [...css.matchAll(/^\s*(--[\w-]+)\s*:/gm)].map((m) => m[1]!).sort()
+}
 
 /** Run `body` with `theme` appended to THEMES, as a later theme item would. */
 function withExtraTheme(theme: { id: string; label: string; mode: 'light' | 'dark' }, body: () => void) {

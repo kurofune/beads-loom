@@ -1,0 +1,105 @@
+/* ---------------------------------------------------------------------------
+ * solarized-light — Solarized Light
+ * ---------------------------------------------------------------------------
+ * Built from the published Solarized palette
+ * (https://ethanschoonover.com/solarized/); each token's comment names the swatch
+ * it came from. base3 is the background, base2 the recessed panes, base01 and
+ * base00 the text, and the eight accents the hues.
+ *
+ * Solarized gives every accent one lightness for both its light and dark
+ * modes, so on base3 they sit between 3:1 and 4:1, below AA for small text. Where
+ * a swatch fails `npm run check:contrast`, it is written in oklch with its
+ * lightness lowered by the smallest step (0.001 L) that clears 4.5:1 on every
+ * ground it is painted on; hue is the palette's, and so is chroma unless the
+ * lowered colour would leave sRGB, in which case chroma is cut to the sRGB edge
+ * (the colour a browser would show anyway) and the comment says so. The binding
+ * ground is base2 (sunken) for every one of them except --text and --text-muted,
+ * which are bound by the pressed state. That moves base01 and base00 to the
+ * same lightness, so body and secondary text differ only in hue.
+ *
+ * Solarized publishes no colour between base2 and base1, so three grounds are
+ * derived: --surface-hover, base2 blended 50% over base3; --surface-active,
+ * base1 blended 15% over base2; and --surface-selected, blue (the accent)
+ * blended 10% over base3.
+ *
+ * Contrast ratios below are computed by `npm run check:contrast`, which parses
+ * this file — they are measured, not asserted. AA small-text floor is 4.5:1.
+ * ------------------------------------------------------------------------- */
+
+[data-theme='solarized-light'] {
+  color-scheme: light;
+
+  /* — Surfaces ——————————————————————————————————————————————————————————— */
+  --surface: #fdf6e3; /* base3 */
+  --surface-sunken: #eee8d5; /* base2 */
+  --surface-raised: #fdf6e3; /* base3 */
+  --surface-overlay: #fdf6e3; /* base3 */
+  --surface-hover: #f5efdc; /* base2 50% over base3 */
+  --surface-active: #e0ddcd; /* base1 15% over base2 */
+  --surface-selected: #e7ebe1; /* blue 10% over base3 */
+
+  /* — Lines —————————————————————————————————————————————————————————————— */
+  --border: #e0ddcd; /* base1 15% over base2 */
+  --border-strong: #93a1a1; /* base1 */
+  --border-focus: var(--accent);
+
+  /* — Text ——————————————————————————————————————————————————————————————— */
+  --text: oklch(0.492 0.028 219.1); /* base01 #586e75, L 0.523 → 0.492 */ /* 4.50:1 worst (on active) */
+  --text-muted: oklch(0.492 0.029 221.9); /* base00 #657b83, L 0.568 → 0.492 */ /* 4.51:1 worst (on active) */
+  --text-faint: oklch(0.517 0.016 196.8); /* base1 #93a1a1, L 0.698 → 0.517 */ /* 4.52:1 worst (on sunken) */
+  --text-inverted: #fdf6e3; /* base3 */
+
+  /* — Accent: blue, the Solarized accent for links and focus ————————————— */
+  --accent: oklch(0.517 0.129 244.9); /* blue #268bd2, L 0.615 → 0.517, C 0.139 → 0.129 to stay in sRGB */ /* 4.52:1 worst (on sunken) */
+  --accent-muted: #2aa198; /* cyan */
+  --accent-text: #fdf6e3; /* base3 */
+
+  /* — Semantic ——————————————————————————————————————————————————————————— */
+  --danger: oklch(0.544 0.206 27.1); /* red #dc322f, L 0.586 → 0.544 */ /* 4.51:1 worst (on sunken) */
+  --warn: oklch(0.521 0.106 85.7); /* yellow #b58900, L 0.654 → 0.521, C 0.134 → 0.106 to stay in sRGB */ /* 4.51:1 worst (on sunken) */
+  --ok: oklch(0.513 0.12 118.6); /* green #859900, L 0.644 → 0.513, C 0.151 → 0.120 to stay in sRGB */ /* 4.51:1 worst (on sunken) */
+
+  /* — Status (categorical: each status owns a hue) ——————————————————————— */
+  --status-open: oklch(0.517 0.016 196.8); /* base1 #93a1a1, L 0.698 → 0.517 */ /* 4.52:1 worst (on sunken) */
+  --status-in-progress: oklch(0.509 0.088 187.4); /* cyan #2aa198, L 0.644 → 0.509, C 0.102 → 0.088 to stay in sRGB */ /* 4.50:1 worst (on sunken) */
+  --status-blocked: oklch(0.544 0.206 27.1); /* red #dc322f, L 0.586 → 0.544 */ /* 4.51:1 worst (on sunken) */
+  --status-deferred: oklch(0.527 0.126 279.1); /* violet #6c71c4, L 0.582 → 0.527 */ /* 4.51:1 worst (on sunken) */
+  --status-closed: oklch(0.513 0.12 118.6); /* green #859900, L 0.644 → 0.513, C 0.151 → 0.120 to stay in sRGB */ /* 4.51:1 worst (on sunken) */
+  --status-pinned: oklch(0.521 0.106 85.7); /* yellow #b58900, L 0.654 → 0.521, C 0.134 → 0.106 to stay in sRGB */ /* 4.51:1 worst (on sunken) */
+  --status-hooked: oklch(0.546 0.202 355.9); /* magenta #d33682, L 0.592 → 0.546 */ /* 4.51:1 worst (on sunken) */
+
+  /* — Issue type (categorical: each type owns a hue; board card rail + glyph) ———— */
+  --type-epic: oklch(0.527 0.126 279.1); /* violet #6c71c4, L 0.582 → 0.527 */
+  --type-feature: oklch(0.517 0.129 244.9); /* blue #268bd2, L 0.615 → 0.517, C 0.139 → 0.129 to stay in sRGB */
+  --type-task: oklch(0.513 0.12 118.6); /* green #859900, L 0.644 → 0.513, C 0.151 → 0.120 to stay in sRGB */
+  --type-bug: oklch(0.544 0.206 27.1); /* red #dc322f, L 0.586 → 0.544 */
+  --type-chore: oklch(0.517 0.016 196.8); /* base1 #93a1a1, L 0.698 → 0.517 */
+  --type-decision: oklch(0.521 0.106 85.7); /* yellow #b58900, L 0.654 → 0.521, C 0.134 → 0.106 to stay in sRGB */
+  --type-spike: oklch(0.546 0.202 355.9); /* magenta #d33682, L 0.592 → 0.546 */
+  --type-story: oklch(0.509 0.088 187.4); /* cyan #2aa198, L 0.644 → 0.509, C 0.102 → 0.088 to stay in sRGB */
+  --type-milestone: oklch(0.538 0.17 39.5); /* orange #cb4b16, L 0.581 → 0.538, C 0.173 → 0.170 to stay in sRGB */
+
+  /* — Priority (sequential: hot → cold) —————————————————————————————————— */
+  --priority-p0: oklch(0.544 0.206 27.1); /* red #dc322f, L 0.586 → 0.544 */ /* 4.51:1 worst (on sunken) */
+  --priority-p1: oklch(0.538 0.17 39.5); /* orange #cb4b16, L 0.581 → 0.538, C 0.173 → 0.170 to stay in sRGB */ /* 4.50:1 worst (on sunken) */
+  --priority-p2: oklch(0.521 0.106 85.7); /* yellow #b58900, L 0.654 → 0.521, C 0.134 → 0.106 to stay in sRGB */ /* 4.51:1 worst (on sunken) */
+  --priority-p3: oklch(0.517 0.029 221.9); /* base00 #657b83, L 0.568 → 0.517 */ /* 4.51:1 worst (on sunken) */
+  --priority-p4: oklch(0.517 0.016 196.8); /* base1 #93a1a1, L 0.698 → 0.517 */ /* 4.52:1 worst (on sunken) */
+
+  /* — Label semantics (ARCHITECTURE.md §Bead field conventions) —————————— */
+  --label-review: oklch(0.546 0.202 355.9); /* magenta #d33682, L 0.592 → 0.546 */ /* 4.51:1 worst (on sunken) */
+  --label-operator: var(--warn); /* needs-operator */
+
+  /* — Depth: a base1 edge and a base01 shadow, at partial opacity ———————— */
+  --shadow-panel: 0 0 0 1px rgb(147 161 161 / 0.5), -24px 0 48px -16px rgb(88 110 117 / 0.22);
+  --shadow-overlay: 0 0 0 1px rgb(147 161 161 / 0.5), 0 16px 40px -10px rgb(88 110 117 / 0.25);
+  --shadow-control: 0 1px 2px rgb(88 110 117 / 0.18);
+  --scrim: rgb(88 110 117 / 0.35);
+
+  /* — Texture ———————————————————————————————————————————————————————————— */
+  --thread: repeating-linear-gradient(
+    90deg,
+    rgb(88 110 117 / 0.035) 0 1px,
+    transparent 1px 7px
+  );
+}

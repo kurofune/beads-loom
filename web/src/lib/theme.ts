@@ -24,7 +24,11 @@ export interface Theme {
 /** Every theme, in the order `t` cycles through them. */
 export const THEMES = [
   { id: 'catppuccin-mocha', label: 'Catppuccin Mocha', mode: 'dark' },
+  { id: 'nord', label: 'Nord', mode: 'dark' },
+  { id: 'dracula', label: 'Dracula', mode: 'dark' },
   { id: 'catppuccin-latte', label: 'Catppuccin Latte', mode: 'light' },
+  { id: 'solarized-light', label: 'Solarized Light', mode: 'light' },
+  { id: 'github-light', label: 'GitHub Light', mode: 'light' },
 ] as const satisfies readonly Theme[]
 
 export type ShippedTheme = (typeof THEMES)[number]
