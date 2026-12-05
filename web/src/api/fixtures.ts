@@ -645,7 +645,19 @@ const MARKDOWN_BLURB: Record<string, Partial<IssueDetail>> = {
       'Empty project shows a designed empty state, not a blank table',
     ].join('\n'),
     design: 'web/src/views/Backlog.tsx; TanStack Query for fetch; virtualized list.',
-    notes: 'Context: parent epic loom-3ft carries the shared brief.',
+    notes: [
+      'Context: parent epic loom-3ft carries the shared brief.',
+      'Iteration 1: the first pass rendered every row as a full card; at 500 seeded issues the list took 1.8s to paint and scrolling dropped frames on every group boundary, so the cards were replaced with a single-line row and the group headers became sticky.',
+      'Iteration 1 review: the reviewer flagged that j/k moved the selection but did not scroll it into view once it passed the fold, which made keyboard navigation useless past the first screen; fixed by revealing the selected row with block: nearest.',
+      'Iteration 2: virtualization went in through TanStack Virtual with a fixed 32px row estimate; group headers are rows in the same list so collapse and expand do not need a second scroll container.',
+      'Iteration 2 verify: make dev against the seeded test db, 512 issues across 6 statuses, first paint at 410ms, scroll stays at 60fps on the M1 with the profiler open.',
+      'Open question for the owner: should closed issues be a collapsed group at the bottom or hidden behind a filter chip? Defaulting to a collapsed group so nothing silently disappears.',
+      'The priority badge reads its colour from the per-priority token; the contrast check passes in both themes, including P4 on the sunken surface which was the closest at 4.6:1.',
+      'Empty project state: a designed empty state with the quick-create affordance, not a blank table; checked against the game project which has no issues.',
+      'Iteration 3: Enter opens the detail panel and Esc closes it; focus returns to the row that opened it so the next j/k continues from there instead of the top of the list.',
+      'Known gap: very long titles truncate with an ellipsis and the full title is only in the tooltip; filed as a follow-up rather than wrapping rows, which would break the fixed row height the virtualizer depends on.',
+      'Final verify: all five acceptance criteria exercised by hand and by the BacklogView tests; make test green, npm run check green.',
+    ].join('\n'),
   },
   'loom-3ft.4': {
     description:

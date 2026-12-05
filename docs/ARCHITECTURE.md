@@ -104,6 +104,10 @@ follow along while they work.
 - Four prose fields, all markdown-rendered, shown DISTINCTLY: `description` (what+why),
   `acceptance_criteria` (**one criterion per non-blank line → render as checklist**),
   `design` (where to look; often file paths), `notes` (fit into larger plan).
+- In the issue sheet, `description`, `design` and `notes` with no blank line and no code
+  fence render one paragraph per line (agents separate thoughts with single newlines), and
+  each folds past twelve lines behind a `show all` button. Rendering only; the stored text
+  and the editor keep the original.
 - **Epic-as-brief:** parent epic's description carries the shared brief (Diagnostic
   Question, Reference Standard…). Child detail panel MUST surface parent title +
   one-click open; epic view shows children with status rollup.

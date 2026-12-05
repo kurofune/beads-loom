@@ -3,7 +3,7 @@ import clsx from 'clsx'
 import type { IssueDetail as Detail, IssueEvent, IssueRef } from '@/api/types'
 import { useIssue } from '@/api/hooks'
 import { usePatchIssue, useReopenIssue } from '@/api/mutations'
-import { ProseOrDash } from '@/components/Markdown'
+import { FoldedProse } from '@/components/FoldedProse'
 import { CloseGlyph } from '@/components/CheatSheet'
 import { CommentComposer } from '@/components/CommentComposer'
 import { CriteriaEditor } from '@/components/CriteriaEditor'
@@ -475,7 +475,7 @@ function SheetBody({
           ) : (
             <div className="flex items-start gap-3">
               <div className="min-w-0 flex-1">
-                <ProseOrDash value={issue.description} />
+                <FoldedProse value={issue.description} />
               </div>
               <ProseEditButton field="description" onEdit={openEditor} />
             </div>
@@ -561,7 +561,7 @@ function SheetBody({
           ) : (
             <div className="flex items-start gap-3">
               <div className="min-w-0 flex-1">
-                <ProseOrDash value={issue.design} />
+                <FoldedProse value={issue.design} />
               </div>
               <ProseEditButton field="design" onEdit={openEditor} />
             </div>
@@ -583,7 +583,7 @@ function SheetBody({
           ) : (
             <div className="flex items-start gap-3">
               <div className="min-w-0 flex-1">
-                <ProseOrDash value={issue.notes} />
+                <FoldedProse value={issue.notes} />
               </div>
               <ProseEditButton field="notes" onEdit={openEditor} />
             </div>
