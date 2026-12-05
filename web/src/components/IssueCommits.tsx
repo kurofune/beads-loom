@@ -1,6 +1,7 @@
-import { Component, useId, useState, type ReactNode } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import { useCommitChanges, useIssueCommits } from '@/api/hooks'
 import type { CommitChanges, CommitFile, IssueCommit } from '@/api/types'
+import { Contained } from '@/components/Contained'
 import { Section } from '@/components/DetailSection'
 import { patchLines, type PatchLineKind } from '@/lib/patch'
 import { absoluteTime, relativeTime } from '@/lib/time'
@@ -173,16 +174,4 @@ function Patch({ patch }: { patch: string }) {
       ))}
     </pre>
   )
-}
-
-class Contained extends Component<{ children: ReactNode }, { failed: boolean }> {
-  state = { failed: false }
-
-  static getDerivedStateFromError() {
-    return { failed: true }
-  }
-
-  render() {
-    return this.state.failed ? null : this.props.children
-  }
 }

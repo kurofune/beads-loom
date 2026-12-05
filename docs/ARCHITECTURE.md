@@ -108,6 +108,11 @@ follow along while they work.
   fence render one paragraph per line (agents separate thoughts with single newlines), and
   each folds past twelve lines behind a `show all` button. Rendering only; the stored text
   and the editor keep the original.
+- Under its title the issue sheet carries one read-only line saying where the ticket stands
+  (`in progress 2h 12m · 2 attempts · blocked by 1 · last activity 1h ago · 3 commits`; a
+  closed ticket reads `closed … · took …`). Each part drops out when it does not apply. It is
+  built from the detail and the Commits row's own query only (no plugin data), with the same
+  helpers as the Dates row (`lib/timing.ts`), so the two never disagree.
 - **Epic-as-brief:** parent epic's description carries the shared brief (Diagnostic
   Question, Reference Standard…). Child detail panel MUST surface parent title +
   one-click open; epic view shows children with status rollup.

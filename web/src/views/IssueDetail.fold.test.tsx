@@ -12,6 +12,7 @@ const mocked = vi.hoisted(() => ({ detail: undefined as unknown }))
 vi.mock('@/api/hooks', () => ({
   useIssue: () => ({ data: mocked.detail, isLoading: false, error: null, refetch: vi.fn() }),
   useProjects: () => ({ data: [] }),
+  useIssueCommits: () => ({ data: undefined }),
 }))
 vi.mock('@/api/mutations', () => ({
   useReopenIssue: () => ({ mutate: vi.fn(), isPending: false }),

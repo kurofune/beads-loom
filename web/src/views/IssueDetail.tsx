@@ -12,6 +12,7 @@ import { useLabelRules } from '@/components/labels'
 import { useIntegrations } from '@/integrations'
 import { InitiativeHealth } from '@/components/InitiativeHealth'
 import { IssueCommits } from '@/components/IssueCommits'
+import { TicketSummary } from '@/components/TicketSummary'
 import { CloseDialog } from '@/components/CloseDialog'
 import { EditMenu } from '@/components/EditMenu'
 import { useToast } from '@/components/Toast'
@@ -37,7 +38,8 @@ import {
   splitCriteria,
   statusLabel,
 } from '@/lib/beads'
-import { absoluteTime, dateOnly, formatDuration, relativeTime } from '@/lib/time'
+import { absoluteTime, dateOnly, relativeTime } from '@/lib/time'
+import { timeInStatus, timeTaken } from '@/lib/timing'
 import { isSubmitEnter } from '@/lib/enter'
 
 type ProseField = 'description' | 'acceptance' | 'design' | 'notes'
@@ -303,6 +305,7 @@ function SheetBody({
               onCancel={() => setTitleDraft(null)}
             />
           )}
+          <TicketSummary project={project} issue={issue} now={Math.max(Date.now(), fetchedAt)} />
         </div>
 
         {/* — Metadata datasheet ——————————————————————————————————————— */}
@@ -881,20 +884,13 @@ function ProseEditButton({
  */
 function TimingFacts({ issue, fetchedAt }: { issue: Detail; fetchedAt: number }) {
   const { statusSince, firstStartedAt, closedAt, attempts } = issue.timing
-  const closed = issue.status === 'closed'
-  const since = (from: string, to: number) => formatDuration(Math.max(0, to - Date.parse(from)))
-  const now = Math.max(Date.now(), fetchedAt)
+  const held = timeInStatus(issue, Math.max(Date.now(), fetchedAt))
+  const took = timeTaken(issue)
   return (
     <>
-      {!closed && statusSince && (
-        <Fact term="in status" value={since(statusSince, now)} title={absoluteTime(statusSince)} />
-      )}
-      {closed && firstStartedAt && closedAt && (
-        <Fact
-          term="took"
-          value={since(firstStartedAt, Date.parse(closedAt))}
-          title={`${absoluteTime(firstStartedAt)} → ${absoluteTime(closedAt)}`}
-        />
+      {held && statusSince && <Fact term="in status" value={held} title={absoluteTime(statusSince)} />}
+      {took && firstStartedAt && closedAt && (
+        <Fact term="took" value={took} title={`${absoluteTime(firstStartedAt)} → ${absoluteTime(closedAt)}`} />
       )}
       {attempts >= 2 && <Fact term="attempts" value={String(attempts)} />}
     </>

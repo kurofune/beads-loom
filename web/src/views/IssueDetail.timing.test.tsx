@@ -19,6 +19,7 @@ vi.mock('@/api/hooks', () => ({
     refetch: vi.fn(),
   }),
   useProjects: () => ({ data: [] }),
+  useIssueCommits: () => ({ data: undefined }),
 }))
 vi.mock('@/api/mutations', () => ({
   useReopenIssue: () => ({ mutate: vi.fn(), isPending: false }),

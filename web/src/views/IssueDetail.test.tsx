@@ -17,6 +17,7 @@ vi.mock('@/api/hooks', () => ({
   useIssue: () => ({ data: mocked.detail, isLoading: false, error: null, refetch: vi.fn() }),
   // No project carries an integration, so no contributed section mounts.
   useProjects: () => ({ data: [] }),
+  useIssueCommits: () => ({ data: undefined }),
 }))
 vi.mock('@/api/mutations', () => ({
   useReopenIssue: () => ({ mutate: vi.fn(), isPending: false }),
