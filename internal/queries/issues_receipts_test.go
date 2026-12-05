@@ -56,6 +56,8 @@ func (issueReceiptsConn) QueryContext(_ context.Context, query string, _ []drive
 		}}, nil
 	case strings.HasPrefix(query, "SELECT issue_id, label"):
 		return &scriptedRows{columns: []string{"issue_id", "label"}}, nil
+	case strings.HasPrefix(query, statusChangesQueryPrefix):
+		return &scriptedRows{columns: []string{"issue_id", "created_at"}}, nil
 	default:
 		return nil, errors.New("unexpected query: " + query)
 	}

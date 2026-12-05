@@ -30,6 +30,7 @@ const issue = (id: string, status: Issue['status']): Issue =>
     closed: null,
     due: null,
     deferUntil: null,
+    statusSince: null,
     ready: status === 'open',
     missingAcceptance: false,
     missingCloseReason: false,

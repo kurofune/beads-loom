@@ -260,6 +260,11 @@ export interface Issue {
   due: string | null
   deferUntil: string | null
   /**
+   * When the issue last changed status: its most recent `status_changed`
+   * event, or null when it has none. Equals the detail's `timing.statusSince`.
+   */
+  statusSince: string | null
+  /**
    * Truth for readiness, straight from the `ready_issues` SQL view. NEVER
    * infer this: a dependency-blocked bead keeps stored status `open`, so
    * status alone cannot tell you whether work can start.
@@ -340,8 +345,14 @@ export interface IssueTiming {
   attempts: number
 }
 
-/** GET /api/projects/{p}/issues/{id} — the list shape plus the prose fields. */
-export interface IssueDetail extends Issue {
+/** The fields both the list and the detail carry: every Issue field but `statusSince`. */
+export type IssueFields = Omit<Issue, 'statusSince'>
+
+/**
+ * GET /api/projects/{p}/issues/{id} — the list shape plus the prose fields.
+ * The list's `statusSince` is not repeated here; read `timing.statusSince`.
+ */
+export interface IssueDetail extends IssueFields {
   /** Present only for epics; uses the same transitive rollup as Initiatives. */
   health: InitiativeHealth | null
   description: string

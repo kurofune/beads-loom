@@ -60,6 +60,7 @@ const issue = (id: string, parent: Issue['parent']): Issue => ({
   closed: null,
   due: null,
   deferUntil: null,
+  statusSince: null,
   ready: true,
   missingAcceptance: false,
   missingCloseReason: false,
@@ -107,7 +108,7 @@ async function renderPagedBacklog(
   vi.spyOn(api, 'issue').mockResolvedValue({
     ...issue('scale-001', null),
     title: 'Scale epic 001',
-  } as IssueDetail)
+  } as unknown as IssueDetail)
   vi.spyOn(api, 'stats').mockResolvedValue({ byStatus: {}, ready: 1, depBlocked: 0, closedLast7d: 0 })
   vi.spyOn(api, 'stale').mockResolvedValue({ issues: [], days: 14 })
 
@@ -210,7 +211,7 @@ describe('BacklogView', () => {
     const issueSpy = vi.spyOn(api, 'issue').mockResolvedValue({
       ...issue('scale-001', null),
       title: 'Scale epic 001',
-    } as IssueDetail)
+    } as unknown as IssueDetail)
     vi.spyOn(api, 'stats').mockResolvedValue({ byStatus: {}, ready: 1, depBlocked: 0, closedLast7d: 0 })
     vi.spyOn(api, 'stale').mockResolvedValue({ issues: [], days: 14 })
 
@@ -656,7 +657,7 @@ describe('BacklogView', () => {
     vi.spyOn(api, 'issue').mockResolvedValue({
       ...issue('scale-001', null),
       title: 'Scale epic 001',
-    } as IssueDetail)
+    } as unknown as IssueDetail)
     vi.spyOn(api, 'stats').mockResolvedValue({ byStatus: {}, ready: 1, depBlocked: 0, closedLast7d: 0 })
     vi.spyOn(api, 'stale').mockResolvedValue({ issues: [], days: 14 })
 
@@ -775,7 +776,7 @@ describe('BacklogView', () => {
     vi.spyOn(api, 'issue').mockResolvedValue({
       ...issue('scale-001', null),
       title: 'Scale epic 001',
-    } as IssueDetail)
+    } as unknown as IssueDetail)
     vi.spyOn(api, 'stats').mockResolvedValue({ byStatus: {}, ready: 1, depBlocked: 0, closedLast7d: 0 })
     vi.spyOn(api, 'stale').mockResolvedValue({ issues: [], days: 14 })
 

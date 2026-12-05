@@ -1,5 +1,5 @@
 import clsx from 'clsx'
-import type { Issue, IssueStatus, Priority } from '@/api/types'
+import type { Issue, IssueFields, IssueStatus, Priority } from '@/api/types'
 import {
   initials,
   isActive,
@@ -189,7 +189,7 @@ export function ReadinessMark({ issue }: { issue: Issue }) {
  * The defer token. Shared by rows, cards and the detail sheet so all three
  * describe a defer-scheduled issue the same way.
  */
-export function DeferredChip({ issue }: { issue: Issue }) {
+export function DeferredChip({ issue }: { issue: IssueFields }) {
   const until = issue.deferUntil ? dateOnly(issue.deferUntil) : null
   return (
     <span

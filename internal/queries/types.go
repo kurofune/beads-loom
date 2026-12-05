@@ -143,8 +143,16 @@ type Event struct {
 // IssueList is the /issues response: the page of issues plus the total number
 // matching the filter, ignoring limit and offset.
 type IssueList struct {
-	Issues []Issue `json:"issues"`
-	Total  int     `json:"total"`
+	Issues []ListedIssue `json:"issues"`
+	Total  int           `json:"total"`
+}
+
+// ListedIssue is an Issue as the list responses carry it.
+type ListedIssue struct {
+	Issue
+	// StatusSince is the time of the issue's most recent status_changed
+	// event; nil when it has none. It equals IssueTiming.StatusSince.
+	StatusSince *time.Time `json:"statusSince"`
 }
 
 // Stats is the /stats response.
@@ -186,7 +194,7 @@ type TrendPoint struct {
 
 // StaleIssue is one issue that has not been touched recently.
 type StaleIssue struct {
-	Issue
+	ListedIssue
 	// StaleDays is how long since updated_at, in whole days.
 	StaleDays int `json:"staleDays"`
 }

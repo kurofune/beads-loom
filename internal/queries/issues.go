@@ -90,7 +90,8 @@ WHERE %s`
 
 // ListIssues returns one page of the backlog plus the total matching the
 // filter. Labels are hydrated by a second query rather than GROUP_CONCAT,
-// which silently truncates past group_concat_max_len.
+// which silently truncates past group_concat_max_len; each issue's
+// statusSince by a third.
 func ListIssues(ctx context.Context, db *sql.DB, f Filter) (*IssueList, error) {
 	ctes := blockedTransitiveCTE
 	scopeJoin := ""
@@ -114,7 +115,7 @@ func ListIssues(ctx context.Context, db *sql.DB, f Filter) (*IssueList, error) {
 		return nil, fmt.Errorf("count issues: %w", err)
 	}
 	if f.Epic != "" && total == 0 {
-		return &IssueList{Issues: []Issue{}, Total: 0}, nil
+		return &IssueList{Issues: []ListedIssue{}, Total: 0}, nil
 	}
 
 	// Slot order tracks the statement, not the reading order: ctes, not_ready,
@@ -200,7 +201,56 @@ func ListIssues(ctx context.Context, db *sql.DB, f Filter) (*IssueList, error) {
 	if err := hydrateLabels(ctx, db, issues); err != nil {
 		return nil, err
 	}
-	return &IssueList{Issues: issues, Total: total}, nil
+	listed := make([]ListedIssue, len(issues))
+	for i, iss := range issues {
+		listed[i].Issue = iss
+	}
+	if err := hydrateStatusSince(ctx, db, listed); err != nil {
+		return nil, err
+	}
+	return &IssueList{Issues: listed, Total: total}, nil
+}
+
+// hydrateStatusSince fills StatusSince on every issue with one query, by the
+// rule IssueTiming.StatusSince follows: the latest status_changed event,
+// whatever its old and new values hold.
+func hydrateStatusSince(ctx context.Context, db *sql.DB, issues []ListedIssue) error {
+	if len(issues) == 0 {
+		return nil
+	}
+	ids := make([]any, 0, len(issues))
+	index := make(map[string]*ListedIssue, len(issues))
+	for i := range issues {
+		ids = append(ids, issues[i].ID)
+		index[issues[i].ID] = &issues[i]
+	}
+
+	q := "SELECT issue_id, created_at FROM events WHERE event_type = '" + eventStatusChanged +
+		"' AND issue_id IN (" + placeholders(len(ids)) + ")"
+	rows, err := db.QueryContext(ctx, q, ids...)
+	if err != nil {
+		return fmt.Errorf("load status changes: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var (
+			id string
+			at time.Time
+		)
+		if err := rows.Scan(&id, &at); err != nil {
+			return fmt.Errorf("scan status change: %w", err)
+		}
+		iss, ok := index[id]
+		if !ok {
+			continue
+		}
+		if iss.StatusSince == nil || at.After(*iss.StatusSince) {
+			at = at.UTC()
+			iss.StatusSince = &at
+		}
+	}
+	return rows.Err()
 }
 
 // hydrateLabels fills Labels on every issue with one query.

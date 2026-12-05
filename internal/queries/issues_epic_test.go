@@ -63,6 +63,11 @@ func (c epicScopeConn) QueryContext(_ context.Context, query string, args []driv
 			return nil, errors.New("label query was not scoped to the two descendant ids")
 		}
 		return &scriptedRows{columns: []string{"issue_id", "label"}}, nil
+	case strings.HasPrefix(query, statusChangesQueryPrefix):
+		if !startsWithDescendantIDs(args) || len(args) != 2 {
+			return nil, errors.New("status-change query was not scoped to the two descendant ids")
+		}
+		return &scriptedRows{columns: []string{"issue_id", "created_at"}}, nil
 	case strings.Contains(query, "WITH RECURSIVE subtree"):
 		return nil, errors.New("epic descendants were materialized in a separate query")
 	default:

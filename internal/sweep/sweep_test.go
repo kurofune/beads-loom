@@ -105,6 +105,9 @@ func (c sweepConn) QueryContext(_ context.Context, query string, _ []driver.Name
 	if strings.HasPrefix(query, "SELECT issue_id, label") {
 		return &sweepRows{columns: []string{"issue_id", "label"}}, nil
 	}
+	if strings.HasPrefix(query, "SELECT issue_id, created_at FROM events") {
+		return &sweepRows{columns: []string{"issue_id", "created_at"}}, nil
+	}
 	if strings.Contains(query, "SUBSTRING_INDEX(id,'-',1) AS prefix") {
 		if c.scenario == "no-beads" {
 			return &sweepRows{columns: []string{"prefix", "count"}}, nil

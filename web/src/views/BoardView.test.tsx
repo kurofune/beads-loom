@@ -45,6 +45,7 @@ const issue = (values: Partial<Issue>): Issue => ({
   closed: null,
   due: null,
   deferUntil: null,
+  statusSince: null,
   ready: true,
   pinned: false,
   depCounts: { blockedBy: 0, blocks: 0 },

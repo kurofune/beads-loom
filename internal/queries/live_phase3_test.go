@@ -159,9 +159,9 @@ func TestNowAgainstSeededDB(t *testing.T) {
 
 // listEveryPage reads ListIssues for f page by page until a page comes back
 // short, so a backlog larger than one page is compared in full.
-func listEveryPage(ctx context.Context, db *sql.DB, f queries.Filter) ([]queries.Issue, error) {
+func listEveryPage(ctx context.Context, db *sql.DB, f queries.Filter) ([]queries.ListedIssue, error) {
 	pageSize, _ := f.Page()
-	return readEveryPage(pageSize, func(offset int) ([]queries.Issue, error) {
+	return readEveryPage(pageSize, func(offset int) ([]queries.ListedIssue, error) {
 		f.Offset = offset
 		list, err := queries.ListIssues(ctx, db, f)
 		if err != nil {
@@ -173,8 +173,8 @@ func listEveryPage(ctx context.Context, db *sql.DB, f queries.Filter) ([]queries
 
 // readEveryPage calls fetch at offset 0, then advances the offset by the rows
 // each page returned, stopping after the first page shorter than pageSize.
-func readEveryPage(pageSize int, fetch func(offset int) ([]queries.Issue, error)) ([]queries.Issue, error) {
-	var all []queries.Issue
+func readEveryPage(pageSize int, fetch func(offset int) ([]queries.ListedIssue, error)) ([]queries.ListedIssue, error) {
+	var all []queries.ListedIssue
 	offset := 0
 	for {
 		page, err := fetch(offset)
@@ -203,12 +203,12 @@ func TestReadEveryPageAdvancesByRowsFetched(t *testing.T) {
 		{"exact multiple of the page size", 2000, []int{0, 1000, 2000}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			backlog := make([]queries.Issue, tc.rows)
+			backlog := make([]queries.ListedIssue, tc.rows)
 			for i := range backlog {
 				backlog[i].ID = fmt.Sprintf("lm-%d", i)
 			}
 			var offsets []int
-			got, err := readEveryPage(queries.MaxLimit, func(offset int) ([]queries.Issue, error) {
+			got, err := readEveryPage(queries.MaxLimit, func(offset int) ([]queries.ListedIssue, error) {
 				offsets = append(offsets, offset)
 				end := min(offset+queries.MaxLimit, len(backlog))
 				return backlog[min(offset, end):end], nil
@@ -232,7 +232,7 @@ func TestReadEveryPageAdvancesByRowsFetched(t *testing.T) {
 
 	t.Run("fetch error", func(t *testing.T) {
 		want := errors.New("boom")
-		if _, err := readEveryPage(queries.MaxLimit, func(int) ([]queries.Issue, error) {
+		if _, err := readEveryPage(queries.MaxLimit, func(int) ([]queries.ListedIssue, error) {
 			return nil, want
 		}); !errors.Is(err, want) {
 			t.Errorf("err = %v, want %v", err, want)

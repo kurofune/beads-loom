@@ -36,6 +36,7 @@ const row = (id: string): Issue =>
     closed: null,
     due: null,
     deferUntil: null,
+    statusSince: null,
     ready: true,
     missingAcceptance: false,
     missingCloseReason: false,

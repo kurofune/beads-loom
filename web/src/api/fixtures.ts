@@ -76,6 +76,7 @@ function issue(seed: Seed): Issue {
     closed: null,
     due: null,
     deferUntil: null,
+    statusSince: null,
     ready: seed.status === 'open',
     missingAcceptance: false,
     missingCloseReason: false,
@@ -687,9 +688,10 @@ function detail(project: string, id: string): IssueDetail | undefined {
   const blockedBy = others.slice(0, base.depCounts.blockedBy).map(ref)
   const blocks = others.slice(-base.depCounts.blocks || others.length).map(ref).slice(0, base.depCounts.blocks)
 
+  const { statusSince: _listedOnly, ...row } = base
   const events = mockEvents(base)
   return {
-    ...base,
+    ...row,
     health: base.type === 'epic'
       ? fixtureInitiativeHealth(children.length, children.filter((child) => child.status === 'closed').length, base.due)
       : null,
@@ -727,6 +729,11 @@ function detail(project: string, id: string): IssueDetail | undefined {
     events,
     timing: mockTiming(project, base, events),
   }
+}
+
+/** A stored fixture row as the list endpoints serve it, with the statusSince its detail reports. */
+function listed(project: string, row: Issue): Issue {
+  return { ...row, statusSince: mockTiming(project, row, mockEvents(row)).statusSince }
 }
 
 /** A bead's mock History, built from its current state. */
@@ -1194,7 +1201,9 @@ export const mockClient: LoomClient = {
     // reported `all.length` against a closed-excluding page would show the
     // Backlog a permanent load-more button for rows it had already been given.
     const offset = filter.offset ?? 0
-    const issues = matching.slice(offset, offset + (filter.limit ?? matching.length))
+    const issues = matching
+      .slice(offset, offset + (filter.limit ?? matching.length))
+      .map((row) => listed(project, row))
     return delay({ issues, total: matching.length })
   },
 
@@ -1535,7 +1544,9 @@ export const mockClient: LoomClient = {
   query: (project, q) => {
     if (q.includes('((')) return Promise.reject(new Error('parse error near "(("'))
     const all = BY_PROJECT[project] ?? []
-    const issues = all.filter((i) => `${i.id} ${i.title} ${i.status}`.toLowerCase().includes(q.toLowerCase().replace(/^status=/, '')))
+    const issues = all
+      .filter((i) => `${i.id} ${i.title} ${i.status}`.toLowerCase().includes(q.toLowerCase().replace(/^status=/, '')))
+      .map((row) => listed(project, row))
     return delay({ issues, total: issues.length, query: q })
   },
 
@@ -1544,7 +1555,7 @@ export const mockClient: LoomClient = {
     const issues = all
       .filter((i) => i.status === 'open' || i.status === 'in_progress')
       .slice(0, 3)
-      .map((i, n) => ({ ...i, staleDays: days + 7 * (3 - n) }))
+      .map((i, n) => ({ ...listed(project, i), staleDays: days + 7 * (3 - n) }))
     return delay({ issues, days })
   },
 

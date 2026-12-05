@@ -329,8 +329,8 @@ func StaleFrom(list *IssueList, days int, now time.Time) []StaleIssue {
 			continue
 		}
 		out = append(out, StaleIssue{
-			Issue:     iss,
-			StaleDays: int(now.UTC().Sub(iss.Updated).Hours() / 24),
+			ListedIssue: iss,
+			StaleDays:   int(now.UTC().Sub(iss.Updated).Hours() / 24),
 		})
 	}
 	// Stalest first: the thing that has been ignored longest leads.

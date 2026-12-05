@@ -196,6 +196,7 @@ describe('the App with zero integrations registered', () => {
     closed: null,
     due: null,
     deferUntil: null,
+    statusSince: null,
     ready: status === 'open',
     missingAcceptance: false,
     missingCloseReason: false,
