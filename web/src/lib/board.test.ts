@@ -6,7 +6,9 @@ import {
   boardScope,
   buildLanes,
   countLabel,
+  DEFAULT_HIERARCHY_MODE,
   filterByHierarchy,
+  HIERARCHY_MODES,
   headsLane,
   laneShowsColumns,
   locate,
@@ -105,6 +107,12 @@ describe('filterByHierarchy', () => {
     childStats: null,
   })
   const issues = [standalone, epic, child]
+
+  it('defaults to leaves, one of the offered modes, so a container is not a card', () => {
+    expect(DEFAULT_HIERARCHY_MODE).toBe('leaf')
+    expect(HIERARCHY_MODES.map((m) => m.id)).toContain(DEFAULT_HIERARCHY_MODE)
+    expect(filterByHierarchy(issues, DEFAULT_HIERARCHY_MODE)).not.toContain(epic)
+  })
 
   it('returns the input unchanged in all mode', () => {
     expect(filterByHierarchy(issues, 'all')).toBe(issues)

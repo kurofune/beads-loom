@@ -144,6 +144,13 @@ export const HIERARCHY_MODES: { id: HierarchyMode; label: string }[] = [
   { id: 'leaf', label: 'Leaves' },
 ]
 
+/**
+ * The altitude a board opens at. Leaves, because a ticket with children is a
+ * container: as a card it sits in a status column beside the work it holds and
+ * pushes that work down the column. All stays one click away on the chips.
+ */
+export const DEFAULT_HIERARCHY_MODE: HierarchyMode = 'leaf'
+
 /** Must run BEFORE visibleStatuses/buildLanes so column counts and the
  *  "N ready" figure describe what is actually on screen. */
 export function filterByHierarchy(issues: Issue[], mode: HierarchyMode): Issue[] {

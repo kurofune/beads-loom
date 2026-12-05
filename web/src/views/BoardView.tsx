@@ -36,6 +36,7 @@ import {
   BOARD_PAGE_SIZE,
   boardScope,
   countLabel,
+  DEFAULT_HIERARCHY_MODE,
   filterByHierarchy,
   HIERARCHY_MODES,
   laneShowsColumns,
@@ -58,7 +59,7 @@ import {
 
 /**
  * The narrowest a board column goes — and, below the width where every column
- * fits at it, the width they all sit at.
+ * fits at it, the width they all sit at. Closed sits at it at every width.
  *
  * This was the column's fixed width. As a floor it keeps every narrow-window
  * behavior exactly as it was: the columns stop shrinking here and the board
@@ -87,7 +88,7 @@ export function BoardView({ projects }: { projects: Project[] }) {
   const toast = useToast()
 
   const [lanesMode, setLanesMode] = useState<SwimlaneMode>('none')
-  const [hierarchy, setHierarchy] = useState<HierarchyMode>('all')
+  const [hierarchy, setHierarchy] = useState<HierarchyMode>(DEFAULT_HIERARCHY_MODE)
   const [showClosed, setShowClosed] = useState(true)
   /** How far back the Closed column reaches. Board-level, because every
    *  swimlane's Closed column answers the same question. */
@@ -679,8 +680,10 @@ function Column({
         // Equal shares of whatever the window gives, never below the floor.
         // `basis: 0` rather than `auto` is what makes the shares equal: with
         // `auto` a column holding a long card would start wider and stay wider,
-        // and the board would stop reading as a grid.
-        flex: `1 1 0`,
+        // and the board would stop reading as a grid. Closed is the exception:
+        // it is finished work, so it sits at the floor and leaves its share to
+        // the columns still in flight.
+        flex: status === 'closed' ? `0 0 ${COLUMN_MIN_W}px` : `1 1 0`,
         minWidth: COLUMN_MIN_W,
         boxShadow: isOver ? 'inset 0 0 0 1px var(--accent)' : 'inset 0 0 0 1px var(--border)',
       }}

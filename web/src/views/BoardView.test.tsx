@@ -164,13 +164,15 @@ describe('BoardView', () => {
    * none is pinned to a width, and each still carries a floor to stop shrinking
    * at (below which the board scrolls, as it always did).
    */
-  it('lets every column grow into the window instead of pinning it to one width', async () => {
+  it('lets every column but Closed grow into the window instead of pinning it to one width', async () => {
     const container = await renderBoard([
       issue({ id: 'task-1' }),
       issue({ id: 'task-2', status: 'in_progress' }),
     ])
 
-    const columns = [...container.querySelectorAll<HTMLElement>('div[data-status]')]
+    const columns = [
+      ...container.querySelectorAll<HTMLElement>('div[data-status]:not([data-status="closed"])'),
+    ]
     expect(columns.length).toBeGreaterThan(1)
 
     for (const column of columns) {
@@ -183,6 +185,85 @@ describe('BoardView', () => {
       // Still a floor, so a narrow window scrolls rather than crushing them.
       expect(column.style.minWidth).not.toBe('')
     }
+  })
+
+  /**
+   * lm-fqe: Closed took an equal share of the width for finished work. It now
+   * sits at the floor every other column shrinks to, and leaves its share to
+   * the columns in flight. Same jsdom caveat as above: this pins the sizing
+   * contract, and the widths themselves are browser-verified.
+   */
+  it('holds Closed at the column floor, neither growing nor shrinking', async () => {
+    const container = await renderBoard([
+      issue({ id: 'task-1' }),
+      issue({ id: 'done-1', status: 'closed', ready: false }),
+    ])
+
+    const closed = container.querySelector<HTMLElement>('div[data-status="closed"]')
+    const open = container.querySelector<HTMLElement>('div[data-status="open"]')
+    if (!closed || !open) throw new Error('columns not found')
+
+    expect(closed.style.flexGrow).toBe('0')
+    expect(closed.style.flexShrink).toBe('0')
+    // Its basis is the floor itself, the same width every column bottoms out
+    // at, so below the all-columns-fit width the board scrolls as it always did.
+    expect(closed.style.flexBasis).toBe(open.style.minWidth)
+    expect(closed.style.minWidth).toBe(open.style.minWidth)
+    expect(closed.style.width).toBe('')
+  })
+
+  describe('the hierarchy filter', () => {
+    const family = () => [
+      issue({
+        id: 'epic-1',
+        title: 'Parent epic',
+        type: 'epic',
+        childStats: { total: 1, closed: 0, started: 0 },
+      }),
+      issue({ id: 'child-1', title: 'Child task', parent: { id: 'epic-1', title: 'Parent epic' } }),
+      issue({ id: 'solo-1', title: 'Standalone task' }),
+    ]
+
+    const chip = (container: HTMLElement, label: string): HTMLButtonElement => {
+      const button = [
+        ...container.querySelectorAll<HTMLButtonElement>('[aria-label="Hierarchy"] button'),
+      ].find((b) => b.textContent === label)
+      if (!button) throw new Error(`hierarchy chip not found: ${label}`)
+      return button
+    }
+
+    const cards = (container: HTMLElement) =>
+      [...container.querySelectorAll('[data-card]')].map((c) => c.getAttribute('data-card')).sort()
+
+    it('opens on Leaves, so a ticket with children is not a card in the columns', async () => {
+      const container = await renderBoard(family())
+
+      expect(chip(container, 'Leaves').getAttribute('aria-current')).toBe('true')
+      expect(chip(container, 'All').getAttribute('aria-current')).toBeNull()
+      expect(chip(container, 'Top-level').getAttribute('aria-current')).toBeNull()
+      expect(cards(container)).toEqual(['child-1', 'solo-1'])
+    })
+
+    it('shows the parent ticket only once All is chosen', async () => {
+      const container = await renderBoard(family())
+      expect(container.querySelector('[data-card="epic-1"]')).toBeNull()
+
+      act(() => chip(container, 'All').click())
+      expect(chip(container, 'All').getAttribute('aria-current')).toBe('true')
+      expect(chip(container, 'Leaves').getAttribute('aria-current')).toBeNull()
+      expect(cards(container)).toEqual(['child-1', 'epic-1', 'solo-1'])
+    })
+
+    it('still offers Top-level, which drops the child and keeps the parent', async () => {
+      const container = await renderBoard(family())
+
+      act(() => chip(container, 'Top-level').click())
+      expect(chip(container, 'Top-level').getAttribute('aria-current')).toBe('true')
+      expect(cards(container)).toEqual(['epic-1', 'solo-1'])
+
+      act(() => chip(container, 'Leaves').click())
+      expect(cards(container)).toEqual(['child-1', 'solo-1'])
+    })
   })
 
   describe('columns follow the project status flow (lm-78t)', () => {
@@ -475,24 +556,24 @@ describe('BoardView', () => {
       expect(columnHeader(container, 'open')).toContain('1 ready')
     })
 
-    it('starts narrowed, so the column is a recent log rather than the whole archive', async () => {
+    it('starts on Today, so the column is the day\'s finished work rather than the archive', async () => {
       const container = await renderBoard(spread())
 
-      expect(chip(container, '7d').getAttribute('aria-pressed')).toBe('true')
-      expect(chip(container, 'Today').getAttribute('aria-pressed')).toBe('false')
+      expect(chip(container, 'Today').getAttribute('aria-pressed')).toBe('true')
+      expect(chip(container, '7d').getAttribute('aria-pressed')).toBe('false')
       expect(chip(container, 'All').getAttribute('aria-pressed')).toBe('false')
-      expect(closedCards(container)).toEqual(['closed-today', 'closed-3d'])
+      expect(closedCards(container)).toEqual(['closed-today'])
     })
 
     it('moves the header count with the cards, never reporting the unfiltered total', async () => {
       const container = await renderBoard(spread())
 
-      expect(columnHeader(container, 'closed')).toContain('2')
-      expect(closedCards(container)).toHaveLength(2)
-
-      act(() => chip(container, 'Today').click())
-      expect(closedCards(container)).toEqual(['closed-today'])
       expect(columnHeader(container, 'closed')).toContain('1')
+      expect(closedCards(container)).toEqual(['closed-today'])
+
+      act(() => chip(container, '7d').click())
+      expect(closedCards(container)).toEqual(['closed-today', 'closed-3d'])
+      expect(columnHeader(container, 'closed')).toContain('2')
 
       act(() => chip(container, 'All').click())
       expect(closedCards(container)).toEqual(['closed-today', 'closed-3d', 'closed-3w'])
@@ -502,19 +583,19 @@ describe('BoardView', () => {
     it('says which window is active without needing a hover', async () => {
       const container = await renderBoard(spread())
 
-      act(() => chip(container, 'Today').click())
-      expect(chip(container, 'Today').getAttribute('aria-pressed')).toBe('true')
-      expect(chip(container, '7d').getAttribute('aria-pressed')).toBe('false')
+      act(() => chip(container, '7d').click())
+      expect(chip(container, '7d').getAttribute('aria-pressed')).toBe('true')
+      expect(chip(container, 'Today').getAttribute('aria-pressed')).toBe('false')
       // Not colour alone — the active chip is the only one carrying weight.
-      expect(chip(container, 'Today').className).toContain('font-semibold')
-      expect(chip(container, '7d').className).not.toContain('font-semibold')
+      expect(chip(container, '7d').className).toContain('font-semibold')
+      expect(chip(container, 'Today').className).not.toContain('font-semibold')
     })
 
     it('touches nothing but the Closed column', async () => {
       const container = await renderBoard(spread())
       const before = ['open', 'in_progress', 'blocked'].map((s) => columnHeader(container, s))
 
-      act(() => chip(container, 'Today').click())
+      act(() => chip(container, 'All').click())
       expect(['open', 'in_progress', 'blocked'].map((s) => columnHeader(container, s))).toEqual(
         before,
       )
