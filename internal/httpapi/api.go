@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
@@ -368,7 +369,7 @@ func (s *Server) handleIssue(w http.ResponseWriter, r *http.Request) {
 		s.writeRegistryError(w, project, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, detail)
+	writeJSON(w, http.StatusOK, detail.WithStale(time.Now()))
 }
 
 func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
@@ -415,6 +416,10 @@ const storeBusyRetryAfter = "1"
 // ErrCodeQueryTimeout is the error code on a 504 from a query that outlived
 // its deadline on a live server.
 const ErrCodeQueryTimeout = "query_timeout"
+
+// ErrCodeWriteSucceeded is the error code on a 503 from a write that bd made
+// but whose read-back failed: the change is in, only the fresh copy is missing.
+const ErrCodeWriteSucceeded = "write_succeeded"
 
 // writeRegistryError maps registry and query failures onto status codes:
 // an unknown project is the client's mistake (404), an unreachable dolt server

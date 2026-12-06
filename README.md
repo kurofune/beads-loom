@@ -298,7 +298,7 @@ GET    /api/health · /api/projects · /api/now · /api/events (SSE)
 GET    /api/projects/{p}/issues · /issues/{id} · /issues/{id}/commits · /commits/{sha} · /stats · /dolt · /graph · /stale · /query
 POST   /api/projects/{p}/issues · /issues/bulk · /issues/close · /deps · /dolt/{push,pull}
 PATCH  /api/projects/{p}/issues/{id}
-POST   /api/projects/{p}/issues/{id}/{close,reopen,comments}
+POST   /api/projects/{p}/issues/{id}/{close,reopen,comments,release}
 DELETE /api/projects/{p}/deps
 GET    /api/projects/{p}/memories              (bd kv list, memory.* keys)
 POST   /api/projects/{p}/memories              (bd remember --key, key optional)

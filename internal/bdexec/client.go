@@ -178,6 +178,20 @@ func (c *Client) Reopen(ctx context.Context, workdir string, ids []string, reaso
 	return c.exec(ctx, workdir, args)
 }
 
+// Unclaim releases one claimed issue: bd clears the assignee and sets the
+// status back to open. ifAssignee is the holder the caller saw; bd releases
+// only while that name still holds the claim and otherwise exits non-zero
+// naming the current holder, changing nothing. bd requires it non-empty.
+func (c *Client) Unclaim(ctx context.Context, workdir, id, ifAssignee string) error {
+	if err := checkIssueID("unclaim", id); err != nil {
+		return err
+	}
+	if strings.TrimSpace(ifAssignee) == "" {
+		return errors.New("unclaim: an assignee to compare against is required")
+	}
+	return c.exec(ctx, workdir, []string{"unclaim", id, "--if-assignee", ifAssignee})
+}
+
 // Comment adds a comment, piping the text through stdin so arbitrary prose —
 // quotes, newlines, leading dashes — cannot be mistaken for flags.
 func (c *Client) Comment(ctx context.Context, workdir, id, text string) error {

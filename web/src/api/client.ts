@@ -34,6 +34,7 @@ import type {
   PublishUpdateRequest,
   PublishUpdateResult,
   QueryResult,
+  ReleaseIssueRequest,
   RunDetail,
   RunList,
   Stats,
@@ -116,6 +117,14 @@ export class ApiError extends Error {
    */
   get isQueryTimeout(): boolean {
     return this.status === 504 && this.body?.code === 'query_timeout'
+  }
+
+  /**
+   * A 503 `write_succeeded`: bd made the write and only the server's read-back
+   * of the issue failed. The change is in; the fresh copy is what is missing.
+   */
+  get isWriteSucceeded(): boolean {
+    return this.status === 503 && this.body?.code === 'write_succeeded'
   }
 }
 
@@ -211,6 +220,7 @@ export interface LoomClient {
   bulkClose(project: string, body: BulkCloseRequest): Promise<BulkResult>
   closeIssue(project: string, id: string, reason: string, force?: boolean): Promise<IssueDetail>
   reopenIssue(project: string, id: string, reason?: string): Promise<IssueDetail>
+  releaseIssue(project: string, id: string, body: ReleaseIssueRequest): Promise<IssueDetail>
   addComment(project: string, id: string, text: string): Promise<IssueDetail>
   createIssue(project: string, body: CreateIssueRequest): Promise<IssueDetail>
   addDep(project: string, body: DepRequest): Promise<void>
@@ -317,6 +327,8 @@ export const httpClient: LoomClient = {
   },
   reopenIssue: (project, id, reason) =>
     request<IssueDetail>(`/api/projects/${p(project)}/issues/${p(id)}/reopen`, json({ reason: reason ?? '' })),
+  releaseIssue: (project, id, body) =>
+    request<IssueDetail>(`/api/projects/${p(project)}/issues/${p(id)}/release`, json(body)),
   addComment: (project, id, text) =>
     request<IssueDetail>(`/api/projects/${p(project)}/issues/${p(id)}/comments`, json({ text })),
   createIssue: (project, body) =>
@@ -436,6 +448,7 @@ export const api: LoomClient = MOCK_MODE
       bulkClose: (project, body) => getMock().then((c) => c.bulkClose(project, body)),
       closeIssue: (project, id, reason) => getMock().then((c) => c.closeIssue(project, id, reason)),
       reopenIssue: (project, id, reason) => getMock().then((c) => c.reopenIssue(project, id, reason)),
+      releaseIssue: (project, id, body) => getMock().then((c) => c.releaseIssue(project, id, body)),
       addComment: (project, id, text) => getMock().then((c) => c.addComment(project, id, text)),
       createIssue: (project, body) => getMock().then((c) => c.createIssue(project, body)),
       addDep: (project, body) => getMock().then((c) => c.addDep(project, body)),

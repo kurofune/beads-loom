@@ -15,6 +15,12 @@ import (
 // anything in 24h has almost certainly died.
 const StaleAfter = 24 * time.Hour
 
+// StaleClaim is the stale rule: a bead in a working status that nothing has
+// written to for StaleAfter. Now and the issue detail both judge by it.
+func StaleClaim(working bool, updated, now time.Time) bool {
+	return working && now.Sub(updated) >= StaleAfter
+}
+
 // HumanLabel is the label bd puts on a bead that asks for a person
 // (`bd human list`).
 const HumanLabel = "human"
@@ -164,7 +170,7 @@ func NowFor(ctx context.Context, db *sql.DB, project string, now time.Time) (Now
 // classifyNow decides whether a candidate is a working entry, needs a person,
 // or both.
 func classifyNow(r nowRow, project string, working bool, now time.Time) (*NowEntry, *NeedsYouEntry) {
-	stale := now.Sub(r.updatedAt) >= StaleAfter
+	stale := StaleClaim(working, r.updatedAt, now)
 
 	var entry *NowEntry
 	if working {
@@ -198,7 +204,7 @@ func classifyNow(r nowRow, project string, working bool, now time.Time) (*NowEnt
 	if r.issue.Status == StatusBlocked {
 		add(ReasonBlocked, statusSince)
 	}
-	if working && stale {
+	if stale {
 		add(ReasonStale, statusSince)
 	}
 	if len(reasons) == 0 {

@@ -380,6 +380,19 @@ export interface IssueDetail extends IssueFields {
   comments: Comment[]
   events: IssueEvent[]
   timing: IssueTiming
+  /** The status is one of the project's working statuses (wip, not blocked).
+   *  The Go server always sends it; see isStaleClaim for when it is absent. */
+  working?: boolean
+  /** Working and not updated for 24h, judged by the server when it answered:
+   *  a stale claim that can be released. */
+  stale?: boolean
+}
+
+/** POST /api/projects/{p}/issues/{id}/release — the assignee the page showed,
+ *  so bd releases only while that holder still has the claim. Empty when the
+ *  page showed none; the status then goes back to open. */
+export interface ReleaseIssueRequest {
+  assignee: string
 }
 
 /** One non-merge commit whose message names an issue's id. */

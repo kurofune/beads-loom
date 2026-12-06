@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import clsx from 'clsx'
 import type { IssueDetail as Detail, IssueEvent, IssueRef } from '@/api/types'
+import { BUILTIN_SCHEMA } from '@/api/types'
 import { useIssue } from '@/api/hooks'
 import { usePatchIssue, useReopenIssue } from '@/api/mutations'
 import { FoldedProse } from '@/components/FoldedProse'
@@ -14,6 +15,7 @@ import { InitiativeHealth } from '@/components/InitiativeHealth'
 import { IssueCommits } from '@/components/IssueCommits'
 import { TicketSummary } from '@/components/TicketSummary'
 import { CloseDialog } from '@/components/CloseDialog'
+import { ReleaseDialog } from '@/components/ReleaseDialog'
 import { EditMenu } from '@/components/EditMenu'
 import { useToast } from '@/components/Toast'
 import { useInteractionLock } from '@/components/Live'
@@ -41,6 +43,7 @@ import {
 import { absoluteTime, dateOnly, relativeTime } from '@/lib/time'
 import { timeInStatus, timeTaken } from '@/lib/timing'
 import { isSubmitEnter } from '@/lib/enter'
+import { isStaleClaim } from '@/lib/stale'
 
 type ProseField = 'description' | 'acceptance' | 'design' | 'notes'
 
@@ -179,6 +182,8 @@ function SheetBody({
   const patchIssue = usePatchIssue(project)
   const [menu, setMenu] = useState<MenuRequest | null>(null)
   const [closing, setClosing] = useState(false)
+  const [releasing, setReleasing] = useState(false)
+  const staleClaim = isStaleClaim(issue, BUILTIN_SCHEMA, Math.max(Date.now(), fetchedAt))
   const [editing, setEditing] = useState<ProseField | null>(null)
   const [draft, setDraft] = useState('')
   const [criteriaDraft, setCriteriaDraft] = useState<string[]>([''])
@@ -267,7 +272,7 @@ function SheetBody({
   }
 
   // Same guard as the list views: nothing refetches under an open popover.
-  useInteractionLock(Boolean(menu) || closing || editing !== null || titleDraft !== null)
+  useInteractionLock(Boolean(menu) || closing || releasing || editing !== null || titleDraft !== null)
 
   /** Every metadata chip in this sheet is also a button; the popovers are the
    *  same ones the backlog rows and board cards open. */
@@ -369,6 +374,16 @@ function SheetBody({
                 title="bd close — a reason is required"
               >
                 Close issue…
+              </button>
+            )}
+            {staleClaim && (
+              <button
+                type="button"
+                className="btn h-6 text-[11.5px]"
+                onClick={() => setReleasing(true)}
+                title="A stale claim: nothing written for over 24 hours. Set it back to open and clear the assignee."
+              >
+                release
               </button>
             )}
             {mounted.issueActions.map((action) => (
@@ -683,6 +698,13 @@ function SheetBody({
           issues={[issue]}
           onClose={() => setMenu(null)}
           onRequestIssueClose={() => setClosing(true)}
+        />
+      )}
+
+      {releasing && (
+        <ReleaseDialog
+          claims={[{ project, id: issue.id, title: issue.title, assignee: issue.assignee }]}
+          onClose={() => setReleasing(false)}
         />
       )}
 

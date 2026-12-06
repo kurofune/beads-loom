@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -705,13 +706,15 @@ func getWisp(ctx context.Context, q queryer, id string) (*IssueDetail, error) {
 }
 
 // fillTiming sums up d's own row and events, reading which statuses count as
-// working from the project's schema.
+// working from the project's schema, and records whether d is in one of them.
 func fillTiming(ctx context.Context, q queryer, d *IssueDetail) error {
 	schema, err := SchemaFor(ctx, q)
 	if err != nil {
 		return fmt.Errorf("get timing for %s: %w", d.ID, err)
 	}
-	d.Timing = ComputeTiming(d.Status, d.Created, d.Closed, d.Events, schema.WorkingStatuses())
+	working := schema.WorkingStatuses()
+	d.Timing = ComputeTiming(d.Status, d.Created, d.Closed, d.Events, working)
+	d.Working = slices.Contains(working, d.Status)
 	return nil
 }
 

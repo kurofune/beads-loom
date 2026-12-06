@@ -48,6 +48,7 @@ describe('mock mode', () => {
       bulkClose: () => api.bulkClose(project, { ids: [id], reason: 'done' } as Parameters<LoomClient['bulkClose']>[1]),
       closeIssue: () => api.closeIssue(project, id, 'done'),
       reopenIssue: () => api.reopenIssue(project, id, 'again'),
+      releaseIssue: () => api.releaseIssue(project, id, { assignee: 'worker-1' }),
       addComment: () => api.addComment(project, id, 'hello'),
       createIssue: () => api.createIssue(project, { title: 'new' } as Parameters<LoomClient['createIssue']>[1]),
       addDep: () => api.addDep(project, dep as Parameters<LoomClient['addDep']>[1]),

@@ -42,6 +42,8 @@ import { BUILTIN_SCHEMA } from './types'
 // The started bucket uses the same status set as the rest of the UI.
 import { isActive } from '@/lib/beads'
 import { NO_TARGET_LABEL } from '@/lib/target-nudge'
+import { STALE_AFTER_MS } from '@/lib/stale'
+import { ApiError } from './client'
 import type { LoomClient } from './client'
 
 const LATENCY_MS = 300
@@ -742,6 +744,8 @@ function detail(project: string, id: string): IssueDetail | undefined {
         : [],
     events,
     timing: mockTiming(project, base, events),
+    working: workingStatuses(project).has(base.status),
+    stale: workingStatuses(project).has(base.status) && Date.now() - Date.parse(base.updated) >= STALE_AFTER_MS,
   }
 }
 
@@ -968,7 +972,7 @@ function mockNow(): NowResponse {
     for (const issue of BY_PROJECT[project.name] ?? []) {
       const changed = STATUS_CHANGED[issue.id] ?? issue.updated
       const isWorking = working.has(issue.status)
-      const stale = isWorking && at - Date.parse(issue.updated) >= 24 * 60 * 60_000
+      const stale = isWorking && at - Date.parse(issue.updated) >= STALE_AFTER_MS
       const row: NowIssue = {
         id: issue.id,
         title: issue.title,
@@ -1425,6 +1429,20 @@ export const mockClient: LoomClient = {
 
   reopenIssue: (project, id) =>
     mutate(project, id, (issue) => ({ ...issue, status: 'open', ready: true, closed: null })),
+
+  releaseIssue: (project, id, { assignee }) => {
+    const held = find(project, id)?.assignee ?? ''
+    if (assignee.trim() && held !== assignee) {
+      const stderr = `Error unclaiming ${id}: assignee mismatch: ${id} is held by "${held}", expected "${assignee}"`
+      return Promise.reject(new ApiError(`bd refused to release ${id}`, 422, { stderr }))
+    }
+    return mutate(project, id, (issue) => ({
+      ...issue,
+      status: 'open',
+      assignee: assignee.trim() ? '' : issue.assignee,
+      updated: new Date().toISOString(),
+    }))
+  },
 
   addComment: (project, id, text) => {
     if (!text.trim()) return Promise.reject(new Error('text is required'))

@@ -23,6 +23,9 @@ follow along while they work.
     issue whose assignee is not the acting user ("reclaim or use --force to override");
     Loom answers that refusal with a 409 naming the assignee and adds `--force` only
     after the user confirms "Close anyway?".
+  - `bd unclaim <id> --if-assignee <name>` clears the assignee and sets the status to open,
+    only while `<name>` still holds the claim; otherwise it exits 1 naming the holder and
+    changes nothing. Loom's release of a stale claim sends the assignee the page showed.
   - `bd comment <id> "text"` (or `--stdin`), `bd note <id> "text"` (appends to notes)
   - `bd dep add <Y> <X>` = "Y is blocked by X". `-t` type: `blocks|parent-child|discovered-from|related|…`. `bd dep remove`.
   - `bd create --title=… -t type -p N --description=… --acceptance=… --design=… --notes=… --parent=<id> -e <minutes>` (+ `bd tag <id> <label>` per label)
@@ -321,6 +324,7 @@ GET  /api/projects/{p}/commits/{sha}        → {sha, files:[{path, added, remov
 POST /api/projects/{p}/issues               → create (bd create + bd tag)
 PATCH /api/projects/{p}/issues/{id}         → {status?|priority?|assignee?|title?|labelsAdd?|labelsRemove?|…} via bd update
 POST /api/projects/{p}/issues/{id}/close    → {reason} ; /reopen ; /comments {text}
+POST /api/projects/{p}/issues/{id}/release  → {assignee} → bd unclaim --if-assignee; "" → bd update --status open
 POST /api/projects/{p}/issues/bulk          → {ids[], patch} (single bd update id... invocation)
 GET  /api/projects/{p}/graph?epic=          → {nodes[], edges[{from,to,type}]} for dep graph
 GET  /api/projects/{p}/stats                → open/closed trend (events table), ready count, blocked count

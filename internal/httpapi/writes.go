@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -170,6 +171,7 @@ func (s *Server) writeRoutes(r chi.Router) {
 	r.Patch("/issues/{id}", s.handlePatchIssue)
 	r.Post("/issues/{id}/close", s.handleCloseIssue)
 	r.Post("/issues/{id}/reopen", s.handleReopenIssue)
+	r.Post("/issues/{id}/release", s.handleReleaseIssue)
 	r.Post("/issues/{id}/comments", s.handleCommentIssue)
 	r.Post("/deps", s.handleDepAdd)
 	r.Delete("/deps", s.handleDepRemove)
@@ -422,6 +424,50 @@ func (s *Server) handleReopenIssue(w http.ResponseWriter, r *http.Request) {
 
 	if err := s.bd.Reopen(r.Context(), workdir, []string{id}, body.Reason); err != nil {
 		s.writeWriteError(w, "bd reopen failed", err)
+		return
+	}
+	s.reg.MarkWritten(project)
+	s.respondWithIssue(w, r, project, id, http.StatusOK)
+}
+
+// releaseBody names the assignee the page showed for the issue, empty when it
+// showed none.
+type releaseBody struct {
+	Assignee string `json:"assignee"`
+}
+
+// handleReleaseIssue hands a stale claim back to the pool. With an assignee it
+// runs `bd unclaim --if-assignee`, so bd releases only while that holder still
+// has the claim and refuses, changing nothing, once it has changed hands. With
+// none there is no claim to compare against, and the issue goes back to open
+// through the status change PATCH uses.
+func (s *Server) handleReleaseIssue(w http.ResponseWriter, r *http.Request) {
+	project := chi.URLParam(r, "project")
+	id := chi.URLParam(r, "id")
+
+	workdir, ok := s.workdirFor(w, project)
+	if !ok {
+		return
+	}
+
+	if !requireIssueID(w, id) {
+		return
+	}
+
+	var body releaseBody
+	if !decodeBody(w, r, &body) {
+		return
+	}
+
+	var err error
+	if strings.TrimSpace(body.Assignee) != "" {
+		err = s.bd.Unclaim(r.Context(), workdir, id, body.Assignee)
+	} else {
+		open := queries.StatusOpen
+		err = s.bd.Update(r.Context(), workdir, []string{id}, bdexec.UpdateFields{Status: &open})
+	}
+	if err != nil {
+		s.writeWriteError(w, "bd refused to release "+id, err)
 		return
 	}
 	s.reg.MarkWritten(project)
@@ -688,11 +734,13 @@ func (s *Server) respondWithIssue(w http.ResponseWriter, r *http.Request, projec
 		// The write itself succeeded; only the read-back failed. Say so
 		// plainly rather than implying the change was lost.
 		s.log.Error("read-back after write failed", "project", project, "issue", id, "err", err)
-		writeError(w, http.StatusServiceUnavailable,
-			"the write succeeded but reading the issue back failed: "+err.Error())
+		writeJSON(w, http.StatusServiceUnavailable, errorResponse{
+			Error: "the write succeeded but reading the issue back failed: " + err.Error(),
+			Code:  ErrCodeWriteSucceeded,
+		})
 		return
 	}
-	writeJSON(w, status, detail)
+	writeJSON(w, status, detail.WithStale(time.Now()))
 }
 
 // writeWriteError maps a failed bd invocation to 422 with bd's own stderr, so

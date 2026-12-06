@@ -1,5 +1,6 @@
 import { act } from 'react'
 import { Route, Routes, useParams } from 'react-router-dom'
+import { onlineManager } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { NeedsYouEntry, NowEntry, NowIssue, NowResponse } from '@/api/types'
 import { testProject } from '@/test/projects'
@@ -49,25 +50,65 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-async function renderNow(body: NowResponse) {
+type Routes = Record<string, () => { status: number; body: unknown } | 'pending'>
+
+async function renderNow(body: NowResponse, routes: Routes = {}) {
   view = await renderWithProjects(
     <Routes>
       <Route path="/now" element={<NowView projects={[forge, loom]} />} />
       <Route path="/:project/issue/:id" element={<Opened />} />
     </Routes>,
-    { projects: [forge, loom], path: '/now', routes: { '/api/now': () => ({ status: 200, body }) } },
+    {
+      projects: [forge, loom],
+      path: '/now',
+      routes: { '/api/now': () => ({ status: 200, body }), ...routes },
+    },
   )
-  await until(() => Boolean(needsYouSection()))
+  await until(() => Boolean(askedSection()))
   return view
 }
 
-const needsYouSection = () =>
-  [...(view?.container.querySelectorAll('section') ?? [])].find(
-    (s) => s.querySelector('h2')?.textContent === 'Needs you',
-  )
-
-const groupSection = (name: string) =>
+const sectionTitled = (name: string) =>
   [...(view?.container.querySelectorAll('section') ?? [])].find((s) => s.querySelector('h2')?.textContent === name)
+const askedSection = () => sectionTitled('Asked of you')
+const staleSection = () => sectionTitled('Stale claims')
+const groupSection = sectionTitled
+const dialog = () => view?.container.querySelector<HTMLElement>('[role="dialog"]') ?? null
+const buttonIn = (root: ParentNode | null | undefined, label: string | RegExp) =>
+  [...(root?.querySelectorAll('button') ?? [])].find((b) =>
+    typeof label === 'string' ? b.textContent === label : label.test(b.textContent ?? ''),
+  )
+const click = async (b: HTMLElement | undefined) => {
+  expect(b).toBeTruthy()
+  await act(async () => {
+    b!.click()
+  })
+}
+
+/** POSTs fetch saw to a release endpoint, as path and decoded body. */
+function releaseCalls(): { path: string; body: unknown }[] {
+  return vi
+    .mocked(fetch)
+    .mock.calls.filter(([input, init]) => String(input).endsWith('/release') && init?.method === 'POST')
+    .map(([input, init]) => ({ path: String(input), body: JSON.parse(String(init?.body)) as unknown }))
+}
+
+const released = (id: string) => ({ status: 200, body: { id, status: 'open', assignee: '' } })
+/** What the server answers when bd released the ticket but reading it back failed. */
+const releasedButNotReadBack = (id: string) => ({
+  status: 503,
+  body: {
+    error: `the write succeeded but reading the issue back failed: dial tcp 127.0.0.1:3307: connect: connection refused (${id})`,
+    code: 'write_succeeded',
+  },
+})
+const refused = (id: string, holder: string) => ({
+  status: 422,
+  body: {
+    error: `bd refused to release ${id}`,
+    stderr: `Error unclaiming ${id}: assignee mismatch: ${id} is held by "${holder}", expected "worker-1"`,
+  },
+})
 
 describe('NowView', () => {
   it('heads the screen with what agents are working on and what needs you', async () => {
@@ -77,7 +118,7 @@ describe('NowView', () => {
     )
   })
 
-  it('lists what needs you above the project groups, with a chip per reason', async () => {
+  it('puts what was asked of you first and stale claims after the working list, each counted', async () => {
     vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
     vi.setSystemTime(T0)
     await renderNow({
@@ -89,22 +130,28 @@ describe('NowView', () => {
       skipped: [],
     })
 
-    const section = needsYouSection()!
     const sections = [...view!.container.querySelectorAll('section')]
-    expect(sections.indexOf(section)).toBeLessThan(sections.indexOf(groupSection('forge')!))
+    const asked = askedSection()!
+    const stale = staleSection()!
+    expect(sections.indexOf(asked)).toBe(0)
+    expect(sections.indexOf(asked)).toBeLessThan(sections.indexOf(groupSection('forge')!))
+    expect(sections.indexOf(stale)).toBeGreaterThan(sections.indexOf(groupSection('forge')!))
+    expect(sections.indexOf(stale)).toBe(sections.length - 1)
 
-    const rows = [...section.querySelectorAll('li')]
-    expect(rows).toHaveLength(2)
-    const [first, second] = rows as [HTMLLIElement, HTMLLIElement]
+    expect(asked.querySelector('[data-count]')?.textContent).toBe('1')
+    expect(stale.querySelector('[data-count]')?.textContent).toBe('1')
 
+    const [first] = [...asked.querySelectorAll('li')] as [HTMLLIElement]
+    expect(asked.querySelectorAll('li')).toHaveLength(1)
     expect(first.textContent).toContain('P1')
     expect(first.querySelector('.dot')?.getAttribute('data-status')).toBe('blocked')
-    expect(first.textContent).toContain('loom-9')
     expect(first.textContent).toContain('needs loom-9')
     expect([...first.querySelectorAll('.chip')].map((c) => c.textContent)).toEqual(['asked for you', 'blocked'])
-    expect(first.textContent).toContain('loom')
     expect(first.textContent).toContain('1h 30m')
+    expect(buttonIn(first, 'release')).toBeUndefined()
 
+    const [second] = [...stale.querySelectorAll('li')] as [HTMLLIElement]
+    expect(stale.querySelectorAll('li')).toHaveLength(1)
     expect([...second.querySelectorAll('.chip')].map((c) => c.textContent)).toEqual(['stale'])
     expect(second.textContent).toContain('forge')
     expect(second.textContent).toContain('5m 00s')
@@ -116,24 +163,318 @@ describe('NowView', () => {
     expect(second.textContent).toContain('5m 03s')
   })
 
-  it('opens the issue from a needs-you row', async () => {
+  it('keeps a ticket flagged for a person under Asked of you even when it is also stale, with both chips', async () => {
     await renderNow({
-      entries: [],
-      needsYou: [need('loom', 'loom-9', 'open', ['human'], minutesAgo(10))],
+      entries: [entry('loom', 'loom-4', 'in_progress')],
+      needsYou: [
+        need('loom', 'loom-4', 'in_progress', ['human', 'stale'], minutesAgo(3000)),
+        need('loom', 'loom-5', 'in_progress', ['stale'], minutesAgo(2000)),
+      ],
       skipped: [],
     })
-    await act(async () => {
-      needsYouSection()!.querySelector('button')!.click()
+    const asked = askedSection()!
+    expect(asked.textContent).toContain('loom-4')
+    expect(asked.textContent).not.toContain('loom-5')
+    expect([...asked.querySelectorAll('.chip')].map((c) => c.textContent)).toEqual(['asked for you', 'stale'])
+    expect(staleSection()!.textContent).toContain('loom-5')
+    expect(staleSection()!.textContent).not.toContain('loom-4')
+  })
+
+  it('opens the issue from an asked-of-you row', async () => {
+    await renderNow({
+      entries: [],
+      needsYou: [
+        need('loom', 'loom-9', 'open', ['human'], minutesAgo(10)),
+        need('forge', 'forge-2', 'in_progress', ['stale'], minutesAgo(2000)),
+      ],
+      skipped: [],
     })
+    await click(askedSection()!.querySelector('button')!)
     expect(view!.container.querySelector('[data-opened]')?.textContent).toBe('opened loom/loom-9')
   })
 
-  it('says "Nothing needs you" in one quiet line when the list is empty, and keeps the section', async () => {
+  it('opens the ticket from the stale row itself, not the release button', async () => {
+    await renderNow({
+      entries: [],
+      needsYou: [need('forge', 'forge-2', 'in_progress', ['stale'], minutesAgo(2000))],
+      skipped: [],
+    })
+    await click(staleSection()!.querySelector<HTMLButtonElement>('li button')!)
+    expect(view!.container.querySelector('[data-opened]')?.textContent).toBe('opened forge/forge-2')
+    expect(releaseCalls()).toHaveLength(0)
+  })
+
+  it('gives each section its own empty line and says what stale means', async () => {
     await renderNow({ entries: [entry('forge', 'forge-1', 'in_progress')], needsYou: [], skipped: [] })
-    const section = needsYouSection()!
-    expect(section.textContent).toContain('Nothing needs you')
-    expect(section.querySelectorAll('li')).toHaveLength(0)
+    expect(askedSection()!.textContent).toContain('Nothing was asked of you')
+    expect(askedSection()!.querySelectorAll('li')).toHaveLength(0)
+    expect(askedSection()!.querySelector('[data-count]')?.textContent).toBe('0')
+    expect(staleSection()!.textContent).toContain('No stale claims')
+    expect(staleSection()!.textContent).toMatch(/working status with nothing written for over 24 hours/)
+    expect(staleSection()!.textContent).toMatch(/agent’s session ended/)
+    expect(staleSection()!.querySelector('[data-count]')?.textContent).toBe('0')
     expect(groupSection('forge')).toBeTruthy()
+  })
+
+  it('releases a stale claim after a confirmation that names the ticket and the effect', async () => {
+    await renderNow(
+      {
+        entries: [],
+        needsYou: [need('loom', 'loom-3', 'in_progress', ['stale'], minutesAgo(2000))],
+        skipped: [],
+      },
+      { '/api/projects/loom/issues/loom-3/release': () => released('loom-3') },
+    )
+    await click(buttonIn(staleSection(), 'release'))
+
+    const box = dialog()!
+    expect(box.textContent).toContain('loom-3')
+    expect(box.textContent).toContain('needs loom-3')
+    expect(box.textContent).toContain('worker-1')
+    expect(box.textContent).toContain('sets it back to open and clears the assignee, so an agent can pick it up again')
+    expect(releaseCalls()).toHaveLength(0)
+
+    await click(buttonIn(box, 'Release'))
+    await until(() => dialog() === null)
+    expect(releaseCalls()).toEqual([
+      { path: '/api/projects/loom/issues/loom-3/release', body: { assignee: 'worker-1' } },
+    ])
+    expect(dialog()).toBeNull()
+  })
+
+  it('sends nothing when the confirmation is cancelled', async () => {
+    await renderNow({
+      entries: [],
+      needsYou: [need('loom', 'loom-3', 'in_progress', ['stale'], minutesAgo(2000))],
+      skipped: [],
+    })
+    await click(buttonIn(staleSection(), 'release'))
+    await click(buttonIn(dialog(), 'Cancel'))
+    expect(dialog()).toBeNull()
+    expect(releaseCalls()).toHaveLength(0)
+  })
+
+  it('shows bd’s message when it refuses a release, and leaves the row where it was', async () => {
+    await renderNow(
+      {
+        entries: [],
+        needsYou: [need('loom', 'loom-3', 'in_progress', ['stale'], minutesAgo(2000))],
+        skipped: [],
+      },
+      { '/api/projects/loom/issues/loom-3/release': () => refused('loom-3', 'worker-9') },
+    )
+    await click(buttonIn(staleSection(), 'release'))
+    await click(buttonIn(dialog(), 'Release'))
+    await until(() => Boolean(dialog()?.querySelector('[role="alert"]')))
+
+    const alert = dialog()!.querySelector('[role="alert"]')!
+    expect(alert.textContent).toContain('assignee mismatch: loom-3 is held by "worker-9", expected "worker-1"')
+    expect(alert.textContent).toContain('Nothing changed')
+    expect(releaseCalls()).toHaveLength(1)
+
+    await click(buttonIn(dialog(), 'Close'))
+    expect(staleSection()!.textContent).toContain('loom-3')
+  })
+
+  it('offers Release all only from two stale claims', async () => {
+    await renderNow({
+      entries: [],
+      needsYou: [need('loom', 'loom-3', 'in_progress', ['stale'], minutesAgo(2000))],
+      skipped: [],
+    })
+    expect(buttonIn(staleSection()!.querySelector('header'), 'Release all')).toBeUndefined()
+  })
+
+  it('releases all after one confirmation with the count, one at a time, and reports released and failed', async () => {
+    await renderNow(
+      {
+        entries: [],
+        needsYou: [
+          need('loom', 'loom-3', 'in_progress', ['stale'], minutesAgo(3000)),
+          need('forge', 'forge-7', 'implementing', ['stale'], minutesAgo(2500)),
+          need('loom', 'loom-8', 'in_progress', ['stale'], minutesAgo(2000)),
+        ],
+        skipped: [],
+      },
+      {
+        '/api/projects/loom/issues/loom-3/release': () => released('loom-3'),
+        '/api/projects/forge/issues/forge-7/release': () => refused('forge-7', 'worker-4'),
+        '/api/projects/loom/issues/loom-8/release': () => released('loom-8'),
+      },
+    )
+    await click(buttonIn(staleSection()!.querySelector('header'), 'Release all'))
+
+    const box = dialog()!
+    expect(box.querySelector('h2')?.textContent).toContain('3')
+    expect(box.textContent).toContain('sets it back to open and clears the assignee, so an agent can pick it up again')
+    expect(releaseCalls()).toHaveLength(0)
+
+    await click(buttonIn(box, /^Release all 3$/))
+    await until(() => Boolean(dialog()?.querySelector('[data-release-report]')))
+
+    expect(releaseCalls().map((c) => c.path)).toEqual([
+      '/api/projects/loom/issues/loom-3/release',
+      '/api/projects/forge/issues/forge-7/release',
+      '/api/projects/loom/issues/loom-8/release',
+    ])
+    const report = dialog()!.querySelector('[data-release-report]')!
+    expect(report.textContent).toContain('Released 2 of 3')
+    expect(report.querySelector('[aria-label="Released"]')?.textContent).toContain('loom-3, loom-8')
+    const failed = report.querySelector('[aria-label="Failed"]')!
+    expect(failed.textContent).toContain('forge-7')
+    expect(failed.textContent).toContain('is held by "worker-4"')
+    expect(failed.textContent).not.toContain('loom-3')
+  })
+
+  it('counts a release the server made but could not read back as released, never under Nothing changed', async () => {
+    await renderNow(
+      {
+        entries: [],
+        needsYou: [
+          need('loom', 'loom-3', 'in_progress', ['stale'], minutesAgo(3000)),
+          need('forge', 'forge-7', 'implementing', ['stale'], minutesAgo(2500)),
+          need('loom', 'loom-8', 'in_progress', ['stale'], minutesAgo(2000)),
+        ],
+        skipped: [],
+      },
+      {
+        '/api/projects/loom/issues/loom-3/release': () => released('loom-3'),
+        '/api/projects/forge/issues/forge-7/release': () => releasedButNotReadBack('forge-7'),
+        '/api/projects/loom/issues/loom-8/release': () => released('loom-8'),
+      },
+    )
+    await click(buttonIn(staleSection()!.querySelector('header'), 'Release all'))
+    await click(buttonIn(dialog(), /^Release all 3$/))
+    await until(() => Boolean(dialog()?.querySelector('[data-release-report]')))
+
+    const report = dialog()!.querySelector('[data-release-report]')!
+    expect(report.textContent).toContain('Released 3 of 3')
+    expect(report.querySelector('[aria-label="Released"]')?.textContent).toContain('loom-3, forge-7, loom-8')
+    expect(report.querySelector('[aria-label="Failed"]')).toBeNull()
+    expect(report.textContent).not.toContain('Nothing changed')
+  })
+
+  it('keeps the Release all report up when the refresh after it fails, and after Retry', async () => {
+    const body: NowResponse = {
+      entries: [],
+      needsYou: [
+        need('loom', 'loom-3', 'in_progress', ['stale'], minutesAgo(3000)),
+        need('forge', 'forge-7', 'implementing', ['stale'], minutesAgo(2500)),
+      ],
+      skipped: [],
+    }
+    let serverUp = true
+    await renderNow(body, {
+      // Every read after the releases fails, as while the server restarts,
+      // until the test brings it back for Retry.
+      '/api/now': () => (serverUp ? { status: 200, body } : { status: 503, body: { error: 'the Loom server is restarting' } }),
+      '/api/projects/loom/issues/loom-3/release': () => released('loom-3'),
+      '/api/projects/forge/issues/forge-7/release': () => refused('forge-7', 'worker-4'),
+    })
+    await click(buttonIn(staleSection()!.querySelector('header'), 'Release all'))
+    serverUp = false
+    await click(buttonIn(dialog(), /^Release all 2$/))
+    await until(() => Boolean(view?.container.textContent?.includes('HTTP 503')))
+    expect(view!.container.textContent).toContain('HTTP 503')
+    expect(releaseCalls()).toHaveLength(2)
+
+    const failedNow = () => dialog()?.querySelector('[data-release-report] [aria-label="Failed"]')
+    expect(dialog()?.querySelector('[data-release-report]')?.textContent).toContain('Released 1 of 2')
+    expect(failedNow()?.textContent).toContain('forge-7')
+    expect(failedNow()?.textContent).toContain('is held by "worker-4"')
+
+    serverUp = true
+    await click(buttonIn(view!.container, 'Retry'))
+    await until(() => Boolean(staleSection()))
+    expect(staleSection()).toBeTruthy()
+    expect(failedNow()?.textContent).toContain('is held by "worker-4"')
+
+    await click(buttonIn(dialog(), 'Close'))
+    expect(dialog()).toBeNull()
+  })
+
+  it('keeps the confirmation open when a refresh fails while it waits', async () => {
+    const body: NowResponse = {
+      entries: [],
+      needsYou: [need('loom', 'loom-3', 'in_progress', ['stale'], minutesAgo(3000))],
+      skipped: [],
+    }
+    let nowAnswers = 0
+    await renderNow(body, {
+      '/api/now': () =>
+        nowAnswers++ === 0 ? { status: 200, body } : { status: 503, body: { error: 'the Loom server is restarting' } },
+      '/api/projects/loom/issues/loom-3/release': () => released('loom-3'),
+    })
+    await click(buttonIn(staleSection(), 'release'))
+    await act(async () => {
+      await view!.qc.refetchQueries({ queryKey: ['now'] })
+    })
+    await until(() => Boolean(view?.container.textContent?.includes('HTTP 503')))
+    expect(view!.container.textContent).toContain('HTTP 503')
+    expect(dialog()?.querySelector('h2')?.textContent).toBe('Release loom-3?')
+
+    await click(buttonIn(dialog(), 'Release'))
+    await until(() => dialog() === null)
+    expect(releaseCalls()).toHaveLength(1)
+  })
+
+  it('drops a released claim from Stale claims at once, keeping a person’s flag on it', async () => {
+    const body: NowResponse = {
+      entries: [entry('loom', 'loom-3', 'in_progress')],
+      needsYou: [
+        need('loom', 'loom-3', 'in_progress', ['stale'], minutesAgo(3000)),
+        need('loom', 'loom-4', 'in_progress', ['human', 'stale'], minutesAgo(3000)),
+        need('loom', 'loom-5', 'in_progress', ['stale'], minutesAgo(2000)),
+      ],
+      skipped: [],
+    }
+    let nowAnswers = 0
+    await renderNow(body, {
+      // The first read answers; every refetch after it never does.
+      '/api/now': () => (nowAnswers++ === 0 ? { status: 200, body } : 'pending'),
+      '/api/projects/loom/issues/loom-3/release': () => released('loom-3'),
+    })
+    const row = [...staleSection()!.querySelectorAll('li')].find((li) => li.textContent?.includes('loom-3'))
+    await click(buttonIn(row, 'release'))
+    await click(buttonIn(dialog(), 'Release'))
+    await until(() => dialog() === null)
+
+    expect(staleSection()!.textContent).not.toContain('loom-3')
+    expect(staleSection()!.textContent).toContain('loom-5')
+    expect(staleSection()!.querySelector('[data-count]')?.textContent).toBe('1')
+    expect(groupSection('loom')).toBeUndefined()
+    const asked = askedSection()!
+    expect(asked.textContent).toContain('loom-4')
+    expect([...asked.querySelectorAll('.chip')].map((c) => c.textContent)).toEqual(['asked for you', 'stale'])
+  })
+
+  it('sends a release while the browser reports itself offline: the server is on this machine', async () => {
+    await renderNow(
+      {
+        entries: [],
+        needsYou: [need('loom', 'loom-3', 'in_progress', ['stale'], minutesAgo(2000))],
+        skipped: [],
+      },
+      { '/api/projects/loom/issues/loom-3/release': () => released('loom-3') },
+    )
+    act(() => {
+      window.dispatchEvent(new Event('offline'))
+    })
+    expect(onlineManager.isOnline()).toBe(false)
+    try {
+      await click(buttonIn(staleSection(), 'release'))
+      await click(buttonIn(dialog(), 'Release'))
+      await until(() => releaseCalls().length > 0 && dialog() === null)
+      expect(releaseCalls()).toHaveLength(1)
+      expect(dialog()).toBeNull()
+      expect(staleSection()!.textContent).not.toContain('loom-3')
+      expect(buttonIn(staleSection(), 'release')).toBeUndefined()
+      expect(staleSection()!.querySelector('[data-count]')?.textContent).toBe('0')
+    } finally {
+      act(() => {
+        window.dispatchEvent(new Event('online'))
+      })
+    }
   })
 
   it('names a step status on a project row, but not in_progress', async () => {

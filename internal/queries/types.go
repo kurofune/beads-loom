@@ -109,6 +109,19 @@ type IssueDetail struct {
 	Events   []Event   `json:"events"`
 	// Timing sums up the bead's events: time in status, time taken, attempts.
 	Timing IssueTiming `json:"timing"`
+
+	// Working is whether the status is one of the project's working statuses
+	// (Schema.WorkingStatuses).
+	Working bool `json:"working"`
+	// Stale is StaleClaim at the time of the response. It depends on the
+	// clock, so it is set by WithStale when the detail is served, never cached.
+	Stale bool `json:"stale"`
+}
+
+// WithStale returns a copy of d with Stale judged at now.
+func (d IssueDetail) WithStale(now time.Time) *IssueDetail {
+	d.Stale = StaleClaim(d.Working, d.Updated, now)
+	return &d
 }
 
 // Deps groups an issue's dependencies by kind. The kinds render differently:

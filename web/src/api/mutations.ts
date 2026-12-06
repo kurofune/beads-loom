@@ -244,7 +244,7 @@ async function beginOptimistic(
  * rollup goes through its own coalescing window (loom-zx1) and the burst pays
  * for one.
  */
-function invalidateAfterWrite(qc: QueryClient, project: string) {
+export function invalidateAfterWrite(qc: QueryClient, project: string) {
   for (const due of writes.end(project)) {
     void qc.invalidateQueries({ queryKey: ['issues', due] })
     void qc.invalidateQueries({ queryKey: qk.stats(due) })

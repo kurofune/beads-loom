@@ -55,6 +55,7 @@ var writeRouteCases = map[string]struct{ path, body string }{
 	"POST /api/projects/{project}/issues/{id}/close":                         {"/issues/ro-1/close", `{"reason":"done"}`},
 	"POST /api/projects/{project}/issues/{id}/reopen":                        {"/issues/ro-1/reopen", `{}`},
 	"POST /api/projects/{project}/issues/{id}/comments":                      {"/issues/ro-1/comments", `{"text":"hi"}`},
+	"POST /api/projects/{project}/issues/{id}/release":                       {"/issues/ro-1/release", `{"assignee":"worker-7"}`},
 	"POST /api/projects/{project}/deps":                                      {"/deps", `{"from":"ro-1","to":"ro-2"}`},
 	"DELETE /api/projects/{project}/deps":                                    {"/deps", `{"from":"ro-1","to":"ro-2"}`},
 	"POST /api/projects/{project}/dolt/push":                                 {"/dolt/push", ``},
@@ -99,6 +100,7 @@ func TestEveryWriteRouteRefusesAReadOnlyProject(t *testing.T) {
 		"POST /api/projects/{project}/issues/{id}/close",
 		"POST /api/projects/{project}/issues/close",
 		"POST /api/projects/{project}/issues/{id}/comments",
+		"POST /api/projects/{project}/issues/{id}/release",
 		"DELETE /api/projects/{project}/deps",
 	} {
 		if !contains(mutating, key) {

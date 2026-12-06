@@ -7,11 +7,14 @@ import type { NeedsYouEntry, NeedsYouReason, NowEntry, NowIssue, NowResponse, Pr
 import { BacklogSkeleton, EmptyState, ErrorState } from '@/components/states'
 import { Assignee, PriorityBadge, StatusDot } from '@/components/primitives'
 import { ProjectBadges } from '@/components/ProjectBadges'
+import { ReleaseDialog, type StaleClaim } from '@/components/ReleaseDialog'
+import { splitNeedsYou } from '@/lib/stale'
 import { formatDuration } from '@/lib/time'
 import { absoluteTime } from '@/lib/time'
 
 /**
- * Now — what the agents are doing, and what needs you, across every project.
+ * Now — what was asked of you, what the agents are doing, and which claims went
+ * stale, across every project.
  *
  * The one screen that is not about a project. A manager running four agent
  * projects wants a single answer to "is anything stuck?", and the answer has to
@@ -19,8 +22,10 @@ import { absoluteTime } from '@/lib/time'
  * quietly omitted, because "nothing is running" and "I could not ask" look
  * identical otherwise and mean opposite things.
  *
- * "Needs you" leads and never disappears: an empty list is itself the answer
- * to "is anything waiting on me?".
+ * "Asked of you" leads and never disappears: an empty list is itself the answer
+ * to "is anything waiting on me?". Stale claims sit apart, after the working
+ * list: an agent's session ending is housekeeping, and two dozen of them must
+ * not bury the one ticket that asks for a person.
  *
  * Time-in-status ticks live. It is the number that turns a list into a
  * question — a worker eleven hours into one bead is the thing worth noticing.
@@ -28,28 +33,40 @@ import { absoluteTime } from '@/lib/time'
 export function NowView({ projects }: { projects: Project[] }) {
   const navigate = useNavigate()
   const now = useTicker()
+  const [releasing, setReleasing] = useState<StaleClaim[] | null>(null)
 
   const query = useQuery<NowResponse, ApiError>({
     queryKey: qk.now,
     queryFn: () => api.now(),
     // Cross-project, so no single db-invalidated covers it; a slow poll is the
-    // honest mechanism here.
-    refetchInterval: 20_000,
+    // honest mechanism here. Held while a release is being confirmed, so the
+    // rows do not move under the dialog.
+    refetchInterval: releasing ? false : 20_000,
     staleTime: 10_000,
   })
 
-  if (query.isLoading) return <Frame><BacklogSkeleton /></Frame>
+  const dialog = releasing && <ReleaseDialog claims={releasing} onClose={() => setReleasing(null)} />
+
+  if (query.isLoading) {
+    return (
+      <Frame>
+        <BacklogSkeleton />
+        {dialog}
+      </Frame>
+    )
+  }
   if (query.error) {
     return (
       <Frame>
         <ErrorState error={query.error} onRetry={() => void query.refetch()} />
+        {dialog}
       </Frame>
     )
   }
 
   const data = query.data
   const entries = data?.entries ?? []
-  const needsYou = data?.needsYou ?? []
+  const { askedOfYou, staleClaims } = splitNeedsYou(data?.needsYou ?? [])
   const openIssue = (project: string, id: string) =>
     navigate(`/${encodeURIComponent(project)}/issue/${encodeURIComponent(id)}`)
   const byProject = new Map<string, NowEntry[]>()
@@ -62,7 +79,7 @@ export function NowView({ projects }: { projects: Project[] }) {
   return (
     <Frame skipped={data?.skipped ?? []}>
       <div className="h-full overflow-y-auto px-4 py-3">
-        <NeedsYou list={needsYou} now={now} onOpenIssue={openIssue} />
+        <AskedOfYou list={askedOfYou} now={now} onOpenIssue={openIssue} />
         {entries.length === 0 ? (
           <EmptyState
             title="No agents working right now"
@@ -86,7 +103,9 @@ export function NowView({ projects }: { projects: Project[] }) {
             />
           ))
         )}
+        <StaleClaims list={staleClaims} now={now} onOpenIssue={openIssue} onRelease={setReleasing} />
       </div>
+      {dialog}
     </Frame>
   )
 }
@@ -125,7 +144,7 @@ const REASON_CHIP: Record<NeedsYouReason, { label: string; tone: string; title: 
   stale: { label: 'stale', tone: 'warn', title: 'Working, and nothing has touched it in over 24 hours' },
 }
 
-function NeedsYou({
+function AskedOfYou({
   list,
   now,
   onOpenIssue,
@@ -135,26 +154,16 @@ function NeedsYou({
   onOpenIssue: (project: string, id: string) => void
 }) {
   return (
-    <section className="mb-5" aria-labelledby="now-needs-you">
-      <header className="mb-1.5 flex items-center gap-2">
-        <h2 id="now-needs-you" className="text-[11.5px] font-semibold text-ink">
-          Needs you
-        </h2>
-        {list.length > 0 && <span className="mono text-[10.5px] text-faint">{list.length}</span>}
-        <span className="hairline ml-1 flex-1 opacity-60" aria-hidden="true" />
-      </header>
-
+    <section className="mb-5" aria-labelledby="now-asked-of-you">
+      <SectionHeading id="now-asked-of-you" title="Asked of you" count={list.length} />
       {list.length === 0 ? (
-        <p className="px-2 py-1 text-[12px] text-faint">Nothing needs you</p>
+        <p className="px-2 py-1 text-[12px] text-faint">Nothing was asked of you</p>
       ) : (
         <ul className="space-y-0.5">
           {list.map((entry) => (
-            <NeedsYouRow
-              key={`${entry.project}/${entry.issue.id}`}
-              entry={entry}
-              now={now}
-              onOpen={() => onOpenIssue(entry.project, entry.issue.id)}
-            />
+            <li key={`${entry.project}/${entry.issue.id}`}>
+              <NeedsYouRow entry={entry} now={now} onOpen={() => onOpenIssue(entry.project, entry.issue.id)} />
+            </li>
           ))}
         </ul>
       )}
@@ -162,34 +171,119 @@ function NeedsYou({
   )
 }
 
+const claimOf = (entry: NeedsYouEntry): StaleClaim => ({
+  project: entry.project,
+  id: entry.issue.id,
+  title: entry.issue.title,
+  assignee: entry.issue.assignee,
+})
+
+function StaleClaims({
+  list,
+  now,
+  onOpenIssue,
+  onRelease,
+}: {
+  list: NeedsYouEntry[]
+  now: number
+  onOpenIssue: (project: string, id: string) => void
+  onRelease: (claims: StaleClaim[]) => void
+}) {
+  return (
+    <section className="mt-2 mb-5" aria-labelledby="now-stale-claims">
+      <SectionHeading id="now-stale-claims" title="Stale claims" count={list.length}>
+        {list.length >= 2 && (
+          <button
+            type="button"
+            className="btn h-6 shrink-0 text-[11.5px]"
+            onClick={() => onRelease(list.map(claimOf))}
+            title="Release every stale claim, one at a time, after one confirmation"
+          >
+            Release all
+          </button>
+        )}
+      </SectionHeading>
+      <p className="mb-1.5 px-2 text-[11.5px] text-faint">
+        In a working status with nothing written for over 24 hours, which usually means the agent’s session ended.
+      </p>
+      {list.length === 0 ? (
+        <p className="px-2 py-1 text-[12px] text-faint">No stale claims</p>
+      ) : (
+        <ul className="space-y-0.5">
+          {list.map((entry) => (
+            <li key={`${entry.project}/${entry.issue.id}`} className="flex items-center gap-1">
+              <div className="min-w-0 flex-1">
+                <NeedsYouRow entry={entry} now={now} onOpen={() => onOpenIssue(entry.project, entry.issue.id)} />
+              </div>
+              <button
+                type="button"
+                className="btn h-6 shrink-0 text-[11.5px]"
+                aria-label={`Release ${entry.issue.id}`}
+                title={`Release ${entry.issue.id}: set it back to open and clear the assignee`}
+                onClick={() => onRelease([claimOf(entry)])}
+              >
+                release
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}
+
+function SectionHeading({
+  id,
+  title,
+  count,
+  children,
+}: {
+  id: string
+  title: string
+  count: number
+  children?: React.ReactNode
+}) {
+  return (
+    <header className="mb-1.5 flex items-center gap-2">
+      <h2 id={id} className="text-[11.5px] font-semibold text-ink">
+        {title}
+      </h2>
+      <span className="mono text-[10.5px] text-faint" data-count="">
+        {count}
+      </span>
+      <span className="hairline ml-1 flex-1 opacity-60" aria-hidden="true" />
+      {children}
+    </header>
+  )
+}
+
 function NeedsYouRow({ entry, now, onOpen }: { entry: NeedsYouEntry; now: number; onOpen: () => void }) {
   const { issue } = entry
   return (
-    <li>
-      <button
-        type="button"
-        onClick={onOpen}
-        className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors duration-[--dur-fast] hover:bg-hover"
-        style={{ height: 'var(--row-h)' }}
-      >
-        <IssueLead issue={issue} />
-        {entry.reasons.map((reason) => (
-          <span
-            key={reason}
-            className="chip shrink-0"
-            data-tone={REASON_CHIP[reason].tone}
-            data-reason={reason}
-            title={REASON_CHIP[reason].title}
-          >
-            {REASON_CHIP[reason].label}
-          </span>
-        ))}
-        <span className="w-[88px] shrink-0 truncate text-right text-[11px] text-muted" title={entry.project}>
-          {entry.project}
+    <button
+      type="button"
+      onClick={onOpen}
+      className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors duration-[--dur-fast] hover:bg-hover"
+      style={{ height: 'var(--row-h)' }}
+    >
+      <IssueLead issue={issue} />
+      {entry.reasons.map((reason) => (
+        <span
+          key={reason}
+          className="chip shrink-0"
+          data-tone={REASON_CHIP[reason].tone}
+          data-reason={reason}
+          title={REASON_CHIP[reason].title}
+        >
+          {REASON_CHIP[reason].label}
         </span>
-        <Elapsed since={entry.since} now={now} title={(at) => `Waiting since ${at}`} />
-      </button>
-    </li>
+      ))}
+      <span className="w-[88px] shrink-0 truncate text-right text-[11px] text-muted" title={entry.project}>
+        {entry.project}
+      </span>
+      <Elapsed since={entry.since} now={now} title={(at) => `Waiting since ${at}`} />
+      <Assignee name={issue.assignee} />
+    </button>
   )
 }
 
