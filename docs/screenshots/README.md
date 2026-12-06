@@ -33,14 +33,17 @@ spends real money on a real repository), so the live-dispatch state is not
 photographable here. The console pane says so in the picture, which is why the
 README caption no longer claims "live summoner dispatch".
 
-## `lm-e4r/` — the selected-state treatment, all six themes
+## `lm-h81/` — the selected-state treatment, all six themes
 
 Captured with Playwright (headless Chromium, 1500 px @2x) against
 `npm run dev:mock` on the board, with Board, None, Leaves and the Closed toggle
-selected and the Closed column's Today chip active.
+selected and the Closed column's Today chip active. It replaces the `lm-e4r/`
+set (tinted ground and accent underline), which the owner turned down.
 
 | File | Shows |
 |---|---|
-| `topbar-<theme>.png` | The top bar: selected segments and the pressed Closed toggle (tinted `--surface-selected` ground, `--text` label, 2px `--accent` underline) beside their unselected neighbours |
-| `topbar-hover-focus-<theme>.png` | The same bar with Epic hovered (neutral `--surface-hover`, no underline) and Leaves keyboard-focused (the global accent outline ring) |
-| `closed-chips-<theme>.png` | The Closed column's Today/7d/All chips with Today active (ground, underline, semibold) |
+| `topbar-<theme>.png` | The top bar: selected segments and the pressed Closed toggle filled with `--accent` and labelled in `--accent-text`, beside their unselected neighbours |
+| `controls-hover-focus-<theme>.png` | The board controls with Epic hovered (neutral `--surface-hover`) and the selected Leaves segment keyboard-focused (an `--accent-text` ring inside the fill) |
+| `controls-focus-toggle-<theme>.png` | The same controls with the pressed Closed toggle keyboard-focused |
+| `closed-chips-<theme>.png` | The Closed column's Today/7d/All chips with Today active |
+| `closed-chips-hover-focus-<theme>.png` | The same chips with Today keyboard-focused and 7d hovered |

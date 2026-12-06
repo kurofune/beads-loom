@@ -363,18 +363,24 @@
   .btn-quiet[aria-pressed='true'],
   .btn-quiet[data-active='true'],
   .option-chip[aria-pressed='true'] {
-    color: var(--text);
-    background: var(--surface-selected);
-  }
-  .seg > button[aria-current='true'],
-  .btn-quiet[aria-pressed='true'],
-  .btn-quiet[data-active='true'] {
-    box-shadow: inset 0 -2px 0 var(--accent);
+    color: var(--accent-text);
+    background: var(--accent);
+    box-shadow: none;
   }
   .option-chip[aria-pressed='true'] {
     box-shadow:
-      0 -1px 0 2px var(--surface-selected),
+      0 -1px 0 2px var(--accent),
       0 1px 0 2px var(--accent);
+  }
+  .seg > button[aria-current='true']:focus-visible,
+  .btn-quiet[aria-pressed='true']:focus-visible,
+  .btn-quiet[data-active='true']:focus-visible {
+    outline: 2px solid var(--accent-text);
+    outline-offset: -3px;
+  }
+  .option-chip[aria-pressed='true']:focus-visible {
+    outline: 1px solid var(--accent-text);
+    outline-offset: 1px;
   }
 
   .field {

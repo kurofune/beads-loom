@@ -61,7 +61,7 @@ a theme.
 | `--surface-overlay` | menus, dialogs, the palette, toasts, popovers |
 | `--surface-hover` | any hovered row, card, menu item or quiet button |
 | `--surface-active` | pressed controls, progress-bar troughs |
-| `--surface-selected` | selected rows and cards, the active sidebar project, selected segments, pressed toggles and option chips |
+| `--surface-selected` | selected rows and cards, the active sidebar project |
 
 ### Lines and text
 
@@ -79,9 +79,9 @@ a theme.
 
 | Token | Used by |
 |---|---|
-| `--accent` | focus rings, selection, the ready frontier, primary buttons |
+| `--accent` | focus rings, selection, the ready frontier, primary buttons, the fill of a selected segment, pressed toggle or option chip |
 | `--accent-muted` | progress fills |
-| `--accent-text` | ink on a filled `--accent` button |
+| `--accent-text` | ink on a filled `--accent` button, and the focus ring drawn inside one |
 
 ### Semantic
 

@@ -415,7 +415,6 @@ export function BacklogView({ projects }: { projects: Project[] }) {
         aria-pressed={staleOnly}
         onClick={() => setStaleOnly((v) => !v)}
         title={`Only issues untouched for ${stale.data?.days ?? 14}+ days`}
-        style={staleOnly ? { color: 'var(--warn)' } : undefined}
       >
         Stale
       </button>

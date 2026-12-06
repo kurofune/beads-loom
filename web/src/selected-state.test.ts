@@ -33,41 +33,53 @@ const SELECTED = [
 const BOXED = SELECTED.slice(0, 3)
 const CHIP = SELECTED[3] as string
 
+const FOCUSED = SELECTED.map((s) => `${s}:focus-visible`)
+
 describe('the selected-state treatment', () => {
-  it('is one ground and ink rule shared by segments, pressed toggles and option chips', () => {
+  it('is one rule shared by segments, pressed toggles and option chips: an --accent fill labelled in --accent-text', () => {
     const shared = RULES.filter((r) => SELECTED.every((s) => r.selectors.includes(s)))
     expect(shared).toHaveLength(1)
     const { body } = shared[0] as Rule
-    expect(declaration(body, 'background')).toBe('var(--surface-selected)')
-    expect(declaration(body, 'color')).toBe('var(--text)')
+    expect(declaration(body, 'background')).toBe('var(--accent)')
+    expect(declaration(body, 'color')).toBe('var(--accent-text)')
+    expect(declaration(body, 'box-shadow')).toBe('none')
   })
 
-  it('marks segments and pressed toggles with an inset accent bar', () => {
-    const marks = RULES.filter((r) => BOXED.every((s) => r.selectors.includes(s)) && declaration(r.body, 'box-shadow'))
-    expect(marks).toHaveLength(1)
-    expect(declaration((marks[0] as Rule).body, 'box-shadow')).toBe('inset 0 -2px 0 var(--accent)')
-  })
-
-  it('draws every selected mark in opaque --accent, the colour check:contrast measures on --surface-selected', () => {
-    for (const rule of RULES.filter((r) => r.selectors.some((s) => SELECTED.includes(s)))) {
-      expect(rule.body).not.toMatch(/color-mix|transparent|opacity/)
+  it('draws no underline, tint or added edge on a selected segment or pressed toggle', () => {
+    for (const rule of RULES.filter((r) => r.selectors.some((s) => BOXED.includes(s)))) {
+      expect(rule.body).not.toMatch(/--surface-selected|color-mix|transparent|opacity|border|text-decoration|inset/)
+      const shadow = declaration(rule.body, 'box-shadow')
+      if (shadow !== undefined) expect(shadow).toBe('none')
     }
   })
 
-  it('marks the active chip with an accent bar drawn outside its box, so its size does not change', () => {
-    const chip = RULES.filter((r) => r.selectors.includes(CHIP) && declaration(r.body, 'box-shadow'))
-    expect(chip).toHaveLength(1)
-    const shadow = declaration((chip[0] as Rule).body, 'box-shadow') ?? ''
-    expect(shadow).toContain('var(--surface-selected)')
-    expect(shadow).toContain('var(--accent)')
+  it('bleeds the active chip\'s fill out with the same shadow geometry as its hover, so no chip changes size', () => {
+    const fill = RULES.filter((r) => r.selectors.includes(CHIP) && declaration(r.body, 'box-shadow') !== 'none' && declaration(r.body, 'box-shadow'))
+    expect(fill).toHaveLength(1)
+    const shadow = declaration((fill[0] as Rule).body, 'box-shadow') ?? ''
+    const hover = declaration(onlyRuleFor(".option-chip:hover:not([aria-pressed='true'])").body, 'box-shadow') ?? ''
+    expect(shadow).toBe(hover.replaceAll('var(--surface-hover)', 'var(--accent)'))
     expect(shadow).not.toContain('inset')
     for (const rule of RULES.filter((r) => r.selectors.some((s) => s.startsWith('.option-chip')))) {
-      expect(rule.body).not.toMatch(/(?:^|[;\s])(?:padding|margin|width|height)[\w-]*:/)
+      expect(rule.body).not.toMatch(/(?:^|[;\s])(?:padding|margin|width|height|border(?!-radius))[\w-]*:/)
+    }
+  })
+
+  it('changes no box metric on any selected rule, so moving the selection shifts nothing', () => {
+    for (const rule of RULES.filter((r) => r.selectors.some((s) => SELECTED.includes(s) || FOCUSED.includes(s)))) {
+      expect(rule.body).not.toMatch(/(?:^|[;\s])(?:padding|margin|width|height|border|font-size|line-height)[\w-]*:/)
+    }
+  })
+
+  it('keeps a visible focus ring on the fill: --accent-text, which clears AA against --accent', () => {
+    for (const selector of FOCUSED) {
+      const { body } = onlyRuleFor(selector)
+      expect(declaration(body, 'outline'), selector).toMatch(/^\d+(?:\.\d+)?px solid var\(--accent-text\)$/)
     }
   })
 
   it('uses tokens only — no colour literal in any selected or hover rule', () => {
-    for (const rule of RULES.filter((r) => r.selectors.some((s) => SELECTED.includes(s) || s.startsWith('.option-chip')))) {
+    for (const rule of RULES.filter((r) => r.selectors.some((s) => SELECTED.includes(s) || FOCUSED.includes(s) || s.startsWith('.option-chip')))) {
       expect(rule.body).not.toMatch(/#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|oklch)\(/i)
     }
   })

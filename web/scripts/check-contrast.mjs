@@ -161,7 +161,6 @@ const PAIRINGS = [
   { ground: RAISED, inks: [...TEXT, ...STATUS, ...PRIORITY, ...SEMANTIC, ...TYPE], where: 'board cards, detail sheet panel, kbd chips' },
   { ground: OVERLAY, inks: [...TEXT, ...STATUS, ...PRIORITY, ...SEMANTIC, ...TYPE], where: 'menus, dialogs, palette, toasts, popovers' },
   { ground: SELECTED, inks: [...TEXT, ...STATUS, ...PRIORITY, ...SEMANTIC, ...TYPE], where: 'selected rows and cards, active sidebar project' },
-  { ground: SELECTED, inks: ['--text', '--warn', '--accent'], where: 'selected segments, pressed toggles, active Closed-window chip: label, Stale label, and the opaque accent bar that is their only edge' },
   // ACTIVE is deliberately narrow, and that is a claim about the codebase, not
   // a convenience: it is used by `.btn:active` and two 3px progress troughs.
   // Buttons paint `--text`; the troughs contain no ink at all. Listing
@@ -179,7 +178,7 @@ const PAIRINGS = [
   // Filled buttons and badges: the accent and danger grounds carry exactly one
   // ink each, and neither pairing was checked before. A primary button whose
   // label fails AA is a worse failure than a faint timestamp doing so.
-  { ground: ACCENT, inks: ['--accent-text'], where: 'primary buttons, staged-tray and bulk-bar count badges, selected checkbox' },
+  { ground: ACCENT, inks: ['--accent-text'], where: 'primary buttons, selected segments, pressed toggles, active Closed-window chip, staged-tray and bulk-bar count badges, selected checkbox' },
   { ground: DANGER, inks: ['--text-inverted'], where: 'the summon confirm button and the stop-run button' },
 ]
 
