@@ -723,12 +723,11 @@ function Column({
                         : 'Every closed issue the board holds'
                   }
                   className={clsx(
-                    'mono text-[10.5px] leading-none transition-colors duration-[--dur-fast]',
+                    'option-chip mono text-[10.5px] leading-none',
                     // Weight as well as colour: which chip is active has to be
                     // readable without hovering, and colour alone is not.
-                    active ? 'font-semibold' : 'text-faint hover:text-ink',
+                    active && 'font-semibold',
                   )}
-                  {...(active ? { style: { color: 'var(--accent)' } } : {})}
                 >
                   {w.label}
                 </button>

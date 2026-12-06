@@ -161,11 +161,12 @@ const PAIRINGS = [
   { ground: RAISED, inks: [...TEXT, ...STATUS, ...PRIORITY, ...SEMANTIC, ...TYPE], where: 'board cards, detail sheet panel, kbd chips' },
   { ground: OVERLAY, inks: [...TEXT, ...STATUS, ...PRIORITY, ...SEMANTIC, ...TYPE], where: 'menus, dialogs, palette, toasts, popovers' },
   { ground: SELECTED, inks: [...TEXT, ...STATUS, ...PRIORITY, ...SEMANTIC, ...TYPE], where: 'selected rows and cards, active sidebar project' },
+  { ground: SELECTED, inks: ['--text', '--warn', '--accent'], where: 'selected segments, pressed toggles, active Closed-window chip: label, Stale label, and the opaque accent bar that is their only edge' },
   // ACTIVE is deliberately narrow, and that is a claim about the codebase, not
-  // a convenience: it is used by `.btn:active`, `.btn-quiet[aria-pressed]` and
-  // two 3px progress troughs. Buttons paint `--text`; the troughs contain no
-  // ink at all. Listing status/priority here would force darker tokens for a
-  // combination that is never rendered.
+  // a convenience: it is used by `.btn:active` and two 3px progress troughs.
+  // Buttons paint `--text`; the troughs contain no ink at all. Listing
+  // status/priority here would force darker tokens for a combination that is
+  // never rendered.
   { ground: ACTIVE, inks: ['--text', '--text-muted'], where: 'pressed controls (label only); progress troughs carry no ink' },
 
   // HOVER was missing from the original matrix even though it is the most-used

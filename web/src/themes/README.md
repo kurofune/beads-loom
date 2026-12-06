@@ -61,7 +61,7 @@ a theme.
 | `--surface-overlay` | menus, dialogs, the palette, toasts, popovers |
 | `--surface-hover` | any hovered row, card, menu item or quiet button |
 | `--surface-active` | pressed controls, progress-bar troughs |
-| `--surface-selected` | selected rows and cards, the active sidebar project |
+| `--surface-selected` | selected rows and cards, the active sidebar project, selected segments, pressed toggles and option chips |
 
 ### Lines and text
 

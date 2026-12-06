@@ -32,3 +32,15 @@ dispatched from this Loom (doing so
 spends real money on a real repository), so the live-dispatch state is not
 photographable here. The console pane says so in the picture, which is why the
 README caption no longer claims "live summoner dispatch".
+
+## `lm-e4r/` — the selected-state treatment, all six themes
+
+Captured with Playwright (headless Chromium, 1500 px @2x) against
+`npm run dev:mock` on the board, with Board, None, Leaves and the Closed toggle
+selected and the Closed column's Today chip active.
+
+| File | Shows |
+|---|---|
+| `topbar-<theme>.png` | The top bar: selected segments and the pressed Closed toggle (tinted `--surface-selected` ground, `--text` label, 2px `--accent` underline) beside their unselected neighbours |
+| `topbar-hover-focus-<theme>.png` | The same bar with Epic hovered (neutral `--surface-hover`, no underline) and Leaves keyboard-focused (the global accent outline ring) |
+| `closed-chips-<theme>.png` | The Closed column's Today/7d/All chips with Today active (ground, underline, semibold) |
