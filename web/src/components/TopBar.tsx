@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { useMemories } from '@/api/hooks'
 import type { Project } from '@/api/types'
 import { useIntegrations } from '@/integrations'
 import type { ViewKind } from '@/lib/views'
@@ -14,6 +15,7 @@ const CORE_TABS = [
   { id: 'board', label: 'Board', path: 'board', chord: 'g b' },
   { id: 'graph', label: 'Graph', path: 'graph', chord: 'g d' },
   { id: 'sweep', label: 'Sweep', path: 'sweep', chord: '' },
+  { id: 'memories', label: 'Memories', path: 'memories', chord: 'g m' },
 ]
 
 /**
@@ -38,6 +40,8 @@ export function TopBar({
 }) {
   const navigate = useNavigate()
   const mounted = useIntegrations(project)
+  const memories = useMemories(project?.name ?? '', Boolean(project?.reachable))
+  const counts: Record<string, number | undefined> = { memories: memories.data?.length }
   // A contributed view's tab exists only where it mounted, placed where Runs
   // always sat: after Board.
   const at = CORE_TABS.findIndex((t) => t.id === 'board') + 1
@@ -87,6 +91,11 @@ export function TopBar({
             title={[v.label, v.chord && `(${v.chord})`].filter(Boolean).join(' ')}
           >
             {v.label}
+            {counts[v.id] !== undefined && (
+              <span className="mono ml-1.5 text-[10.5px] opacity-70" data-count={v.id}>
+                {counts[v.id]}
+              </span>
+            )}
           </button>
         ))}
       </div>

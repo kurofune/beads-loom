@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kurofune/beads-loom/internal/bdexec"
 	"github.com/kurofune/beads-loom/internal/config"
 	"github.com/kurofune/beads-loom/internal/loomtest/embeddedbd"
 	"github.com/kurofune/beads-loom/internal/queries"
@@ -302,5 +303,154 @@ func TestEmbeddedConcurrentWrites(t *testing.T) {
 		if !have[id] {
 			t.Errorf("bd printed %s, but GET /issues lacks it", id)
 		}
+	}
+}
+
+// TestMemoriesRoundTripThroughRealBd drives every memory endpoint against a
+// real bd and an embedded workspace, so the argv the unit tests pin is the one
+// bd actually accepts.
+func TestMemoriesRoundTripThroughRealBd(t *testing.T) {
+	w := embeddedbd.Clone(t)
+	w.Run(t, "kv", "set", "loom.not-a-memory", "ignored")
+
+	reg := registry.New(&config.Config{Projects: []config.Project{{Name: "fx", Workdir: w.Workdir}}})
+	t.Cleanup(func() { _ = reg.Close() })
+	reg.Refresh(context.Background())
+	s := New(Options{Registry: reg, BD: bdexec.New(bdexec.NewExecRunner())})
+
+	list := func() []bdexec.Memory {
+		t.Helper()
+		rec := do(t, s, http.MethodGet, "/api/projects/fx/memories", "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET memories = %d: %s", rec.Code, rec.Body)
+		}
+		return decodeMemories(t, rec.Body.Bytes())
+	}
+	write := func(method, path, body string, want int) []byte {
+		t.Helper()
+		rec := do(t, s, method, "/api/projects/fx"+path, body)
+		if rec.Code != want {
+			t.Fatalf("%s %s = %d, want %d: %s", method, path, rec.Code, want, rec.Body)
+		}
+		return rec.Body.Bytes()
+	}
+
+	before := list()
+	for _, m := range before {
+		if strings.Contains(m.Key, "not-a-memory") {
+			t.Fatalf("a non-memory kv key is listed: %#v", before)
+		}
+	}
+
+	write(http.MethodPost, "/memories", `{"content":"- bullets stay content","key":"zz-bullets"}`, http.StatusCreated)
+	write(http.MethodPost, "/memories", `{"content":"other","key":"zz-bullets"}`, http.StatusConflict)
+	derived := write(http.MethodPost, "/memories", `{"content":"always run the race detector before pushing"}`, http.StatusCreated)
+	var made bdexec.Memory
+	if err := json.Unmarshal(derived, &made); err != nil || made.Key == "" {
+		t.Fatalf("POST without a key answered %s (%v), want bd's derived key", derived, err)
+	}
+	write(http.MethodPut, "/memories/aa%2Fslashed", `{"content":"first"}`, http.StatusOK)
+	write(http.MethodPut, "/memories/aa%2Fslashed", `{"content":"replaced"}`, http.StatusOK)
+
+	got := map[string]string{}
+	var keys []string
+	for _, m := range list() {
+		got[m.Key] = m.Content
+		keys = append(keys, m.Key)
+	}
+	if got["zz-bullets"] != "- bullets stay content" || got["aa/slashed"] != "replaced" ||
+		got[made.Key] != "always run the race detector before pushing" {
+		t.Fatalf("memories after writes = %#v", got)
+	}
+	for i := 1; i < len(keys); i++ {
+		if keys[i-1] > keys[i] {
+			t.Fatalf("memories not sorted by key: %v", keys)
+		}
+	}
+
+	write(http.MethodPost, "/memories", `{"content":"zz-bullets"}`, http.StatusConflict)
+
+	write(http.MethodDelete, "/memories/aa%2Fslashed", "", http.StatusOK)
+	write(http.MethodDelete, "/memories/aa%2Fslashed", "", http.StatusNotFound)
+	for _, m := range list() {
+		if m.Key == "aa/slashed" {
+			t.Fatal("a deleted memory is still listed")
+		}
+	}
+}
+
+// memoryServer serves one embedded workspace as project fx through real bd,
+// and reads its memories back as key to content.
+func memoryServer(t *testing.T) (*Server, func() map[string]string) {
+	t.Helper()
+	w := embeddedbd.Clone(t)
+	reg := registry.New(&config.Config{Projects: []config.Project{{Name: "fx", Workdir: w.Workdir}}})
+	t.Cleanup(func() { _ = reg.Close() })
+	reg.Refresh(context.Background())
+	s := New(Options{Registry: reg, BD: bdexec.New(bdexec.NewExecRunner())})
+	stored := func() map[string]string {
+		t.Helper()
+		rec := do(t, s, http.MethodGet, "/api/projects/fx/memories", "")
+		got := map[string]string{}
+		for _, m := range decodeMemories(t, rec.Body.Bytes()) {
+			got[m.Key] = m.Content
+		}
+		return got
+	}
+	return s, stored
+}
+
+// New memory must not overwrite a stored note when bd would derive a key that
+// is taken.
+func TestCreatingAMemoryWithATakenDerivedKeyThroughRealBd(t *testing.T) {
+	s, stored := memoryServer(t)
+	const review = "Always run the build before sending patches for review"
+	const testing_ = "Always run the build before sending patches for testing"
+	if rec := do(t, s, http.MethodPost, "/api/projects/fx/memories", `{"content":"`+review+`"}`); rec.Code != http.StatusCreated {
+		t.Fatalf("first POST = %d: %s", rec.Code, rec.Body)
+	}
+	rec := do(t, s, http.MethodPost, "/api/projects/fx/memories", `{"content":"`+testing_+`"}`)
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "always-run-the-build-before-sending-patches-for") {
+		t.Fatalf("second POST with the same derived key = %d: %s, want 409 naming the key", rec.Code, rec.Body)
+	}
+	if got := stored()["always-run-the-build-before-sending-patches-for"]; got != review {
+		t.Fatalf("stored note = %q, want the first one kept", got)
+	}
+}
+
+// Of creates racing for one key, exactly one is told it created the memory,
+// and the store holds that one's content.
+func TestRacingMemoryCreatesThroughRealBd(t *testing.T) {
+	s, stored := memoryServer(t)
+	const racers = 4
+	codes := make([]int, racers)
+	var wg sync.WaitGroup
+	for i := range racers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			body := fmt.Sprintf(`{"key":"raced","content":"racer %d"}`, i)
+			codes[i] = do(t, s, http.MethodPost, "/api/projects/fx/memories", body).Code
+		}()
+	}
+	wg.Wait()
+	winner := -1
+	for i, code := range codes {
+		switch code {
+		case http.StatusCreated:
+			if winner >= 0 {
+				t.Fatalf("racers %d and %d both got 201: %v", winner, i, codes)
+			}
+			winner = i
+		case http.StatusConflict:
+		default:
+			t.Fatalf("racer %d = %d: %v", i, code, codes)
+		}
+	}
+	if winner < 0 {
+		t.Fatalf("no racer created the memory: %v", codes)
+	}
+	if got, want := stored()["raced"], fmt.Sprintf("racer %d", winner); got != want {
+		t.Fatalf("stored %q, but the 201 went to %q", got, want)
 	}
 }

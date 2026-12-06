@@ -18,7 +18,7 @@ export type ShortcutGroup = 'Navigation' | 'Issue' | 'View' | 'Global'
  * list makes them guess. `'*'` means everywhere. Integration views add their
  * own sections through their `views` slot.
  */
-export type Surface = '*' | 'initiatives' | 'backlog' | 'board' | 'graph' | 'now' | 'detail'
+export type Surface = '*' | 'initiatives' | 'backlog' | 'board' | 'graph' | 'memories' | 'now' | 'detail'
 
 export const SURFACE_LABEL: Record<Surface, string> = {
   '*': 'Everywhere',
@@ -26,6 +26,7 @@ export const SURFACE_LABEL: Record<Surface, string> = {
   backlog: 'Backlog',
   board: 'Board',
   graph: 'Graph',
+  memories: 'Memories',
   now: 'Now',
   detail: 'Issue detail',
 }
@@ -194,6 +195,22 @@ export const SHORTCUTS: Shortcut[] = [
     alsoBy: 'Click the search field',
   },
   {
+    id: 'memories.filter',
+    surfaces: ['memories'],
+    keys: ['/'],
+    label: 'Filter memories by key or content',
+    group: 'View',
+    alsoBy: 'Click the filter field',
+  },
+  {
+    id: 'memories.create',
+    surfaces: ['memories'],
+    keys: ['c'],
+    label: 'New memory',
+    group: 'Issue',
+    alsoBy: 'Click New memory in the top bar',
+  },
+  {
     id: 'view.initiatives',
     keys: ['g', 'i'],
     label: 'Go to initiatives',
@@ -227,6 +244,13 @@ export const SHORTCUTS: Shortcut[] = [
     label: 'Go to the backlog',
     group: 'View',
     alsoBy: 'Click Backlog in the top bar',
+  },
+  {
+    id: 'view.memories',
+    keys: ['g', 'm'],
+    label: "Go to the project's memories",
+    group: 'View',
+    alsoBy: 'Click Memories in the top bar',
   },
   {
     id: 'theme.toggle',

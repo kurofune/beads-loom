@@ -63,6 +63,9 @@ var writeRouteCases = map[string]struct{ path, body string }{
 	"POST /api/projects/{project}/sweep/findings/{fingerprint}/dismiss":      {"/sweep/findings/abc123/dismiss", `{}`},
 	"DELETE /api/projects/{project}/sweep/findings/{fingerprint}/dismiss":    {"/sweep/findings/abc123/dismiss", ``},
 	"POST /api/projects/{project}/initiatives/{epic}/updates/{week}/publish": {"/initiatives/ro-1/updates/2026-W44/publish", ``},
+	"POST /api/projects/{project}/memories":                                  {"/memories", `{"content":"a note","key":"k"}`},
+	"PUT /api/projects/{project}/memories/{key}":                             {"/memories/k", `{"content":"a note"}`},
+	"DELETE /api/projects/{project}/memories/{key}":                          {"/memories/k", ``},
 }
 
 // TestEveryWriteRouteRefusesAReadOnlyProject walks the router, so a write

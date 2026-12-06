@@ -631,7 +631,7 @@ func TestOversizedBodyIsRejected(t *testing.T) {
 func TestCORSAllowsWriteMethods(t *testing.T) {
 	s, _, _ := newWriteServer(t)
 
-	for _, method := range []string{http.MethodPost, http.MethodPatch, http.MethodDelete} {
+	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
 		t.Run(method, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodOptions, "/api/projects/loom/issues", nil)
 			req.Header.Set("Origin", "http://localhost:5173")

@@ -973,6 +973,26 @@ export interface SweepFinding {
   dismissedAt: string | null
 }
 
+/**
+ * One bd memory: a note `bd prime` hands every agent session at its start.
+ * The key is bd's, without the `memory.` prefix the kv store files it under.
+ */
+export interface Memory {
+  key: string
+  content: string
+}
+
+/** POST /memories. An empty key lets bd derive one from the content. */
+export interface CreateMemoryRequest {
+  content: string
+  key?: string
+}
+
+export interface ForgetMemoryResult {
+  deleted: boolean
+  key: string
+}
+
 export interface SweepPartial {
   detector: string
   reason: string

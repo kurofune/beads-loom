@@ -57,6 +57,7 @@ const NEEDS_A_PROJECT = new Set([
   'view:board',
   'view:graph',
   'view:sweep',
+  'view:memories',
   'action:create',
 ])
 
@@ -125,6 +126,14 @@ export function buildActions(ctx: PaletteContext): PaletteAction[] {
       label: 'Go to reconciliation sweep',
       keywords: 'git tracker reconcile findings audit divergence',
       run: () => ctx.goView('sweep'),
+    },
+    {
+      id: 'view:memories',
+      group: 'Views',
+      label: 'Go to memories',
+      hint: 'g m',
+      keywords: 'bd remember forget prime notes agents session',
+      run: () => ctx.goView('memories'),
     },
     {
       id: 'action:create',

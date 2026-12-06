@@ -71,6 +71,10 @@ describe('mock mode', () => {
       applyFinding: () => api.applyFinding(project, 'fp', {} as Parameters<LoomClient['applyFinding']>[2]),
       dismissFinding: () => api.dismissFinding(project, 'fp', {} as Parameters<LoomClient['dismissFinding']>[2]),
       undismissFinding: () => api.undismissFinding(project, 'fp'),
+      memories: () => api.memories(project),
+      createMemory: () => api.createMemory(project, { content: 'a note' }),
+      saveMemory: () => api.saveMemory(project, 'auth-jwt', 'edited'),
+      forgetMemory: () => api.forgetMemory(project, 'race-flag'),
     }
 
     await Promise.allSettled(Object.values(calls).map((call) => call()))

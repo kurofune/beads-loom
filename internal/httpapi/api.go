@@ -98,6 +98,8 @@ type Server struct {
 	queryDB func(context.Context, string, func(context.Context, *sql.DB) error) error
 	cache   *readcache.Cache
 
+	memoryWrites workdirLocks
+
 	hub          *sse.Hub
 	monitor      HealthSource
 	discovery    DiscoverySource
@@ -169,7 +171,7 @@ func (s *Server) routes() chi.Router {
 		AllowedOrigins: DevOrigins,
 		AllowedMethods: []string{
 			http.MethodGet, http.MethodHead, http.MethodOptions,
-			http.MethodPost, http.MethodPatch, http.MethodDelete,
+			http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete,
 		},
 		AllowedHeaders: []string{"Accept", "Content-Type"},
 		MaxAge:         300,
@@ -207,6 +209,7 @@ func (s *Server) routes() chi.Router {
 				r.Get("/query", s.handleQuery)
 				s.sweepRoutes(r)
 				s.updateRoutes(r)
+				s.memoryRoutes(r)
 			}
 
 			// Writes only exist when a bd client is configured, so a

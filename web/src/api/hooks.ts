@@ -23,6 +23,7 @@ import type {
   IssueDetail,
   IssueFilter,
   IssueList,
+  Memory,
   Project,
   ProjectSchema,
   Stats,
@@ -54,6 +55,7 @@ export const qk = {
   query: (project: string, q: string) => ['query', project, q] as const,
   stale: (project: string, days: number) => ['stale', project, days] as const,
   sweep: (project: string) => ['sweep', project] as const,
+  memories: (project: string) => ['memories', project] as const,
   now: ['now'] as const,
 }
 
@@ -505,5 +507,20 @@ export function useSweep(project: string): UseQueryResult<SweepReport, ApiError>
     // the in-flight state for up to 90s before revealing the useful stderr.
     retry: false,
     enabled: false,
+  })
+}
+
+/**
+ * The project's bd memories, sorted by key. The top bar's tab count and the
+ * Memories view share this one query. Off for a project whose server is down:
+ * bd could not read its store either.
+ */
+export function useMemories(project: string, enabled = true): UseQueryResult<Memory[], ApiError> {
+  return useQuery<Memory[], ApiError>({
+    queryKey: qk.memories(project),
+    queryFn: () => api.memories(project),
+    retry,
+    enabled: enabled && Boolean(project),
+    staleTime: 30_000,
   })
 }

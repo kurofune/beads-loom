@@ -5,6 +5,7 @@ import type {
   ApplyFindingRequest,
   CloseIssueRequest,
   CreateIssueRequest,
+  CreateMemoryRequest,
   DepRequest,
   DoltStatus,
   EvidenceResponse,
@@ -13,6 +14,7 @@ import type {
   DiscoveryStatus,
   DismissFindingRequest,
   Forensics,
+  ForgetMemoryResult,
   GraphResponse,
   Health,
   InitiativesResponse,
@@ -25,6 +27,7 @@ import type {
   IssueList,
   IssuePatch,
   LogChunk,
+  Memory,
   NowResponse,
   Project,
   ProjectSchema,
@@ -245,6 +248,12 @@ export interface LoomClient {
     project: string,
     fingerprint: string,
   ): Promise<{ dismissed: boolean; fingerprint: string }>
+
+  // memories — read through `bd kv list`, written through `bd remember` / `bd forget`
+  memories(project: string): Promise<Memory[]>
+  createMemory(project: string, body: CreateMemoryRequest): Promise<Memory>
+  saveMemory(project: string, key: string, content: string): Promise<Memory>
+  forgetMemory(project: string, key: string): Promise<ForgetMemoryResult>
 }
 
 const json = (body: unknown): RequestInit => ({
@@ -371,6 +380,21 @@ export const httpClient: LoomClient = {
       `/api/projects/${p(project)}/sweep/findings/${p(fingerprint)}/dismiss`,
       { ...json({}), method: 'DELETE', body: undefined },
     ),
+
+  memories: (project) => request<Memory[]>(`/api/projects/${p(project)}/memories`),
+  createMemory: (project, body) =>
+    request<Memory>(`/api/projects/${p(project)}/memories`, json(body)),
+  saveMemory: (project, key, content) =>
+    request<Memory>(`/api/projects/${p(project)}/memories/${p(key)}`, {
+      ...json({ content }),
+      method: 'PUT',
+    }),
+  forgetMemory: (project, key) =>
+    request<ForgetMemoryResult>(`/api/projects/${p(project)}/memories/${p(key)}`, {
+      ...json({}),
+      method: 'DELETE',
+      body: undefined,
+    }),
 }
 
 /**
@@ -438,5 +462,9 @@ export const api: LoomClient = MOCK_MODE
         getMock().then((c) => c.undismissFinding(project, fingerprint)),
       doltStatus: (project) => getMock().then((c) => c.doltStatus(project)),
       doltSync: (project, verb) => getMock().then((c) => c.doltSync(project, verb)),
+      memories: (project) => getMock().then((c) => c.memories(project)),
+      createMemory: (project, body) => getMock().then((c) => c.createMemory(project, body)),
+      saveMemory: (project, key, content) => getMock().then((c) => c.saveMemory(project, key, content)),
+      forgetMemory: (project, key) => getMock().then((c) => c.forgetMemory(project, key)),
     }
   : httpClient

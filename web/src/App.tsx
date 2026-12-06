@@ -25,6 +25,7 @@ import { BoardView } from '@/views/BoardView'
 import { NowView } from '@/views/NowView'
 import { GraphView } from '@/views/GraphView'
 import { SettingsView } from '@/views/SettingsView'
+import { MemoriesView } from '@/views/MemoriesView'
 import { SweepView } from '@/views/SweepView'
 import { useShortcuts } from '@/keyboard/useShortcuts'
 import { buildActions } from '@/lib/palette'
@@ -192,6 +193,7 @@ function Shell() {
     'view.now': () => navigate('/now'),
     'view.initiatives': () => currentProject && go(currentProject, 'initiatives'),
     'view.graph': () => currentProject && go(currentProject, 'graph'),
+    'view.memories': () => currentProject && go(currentProject, 'memories'),
   })
 
   return (
@@ -236,6 +238,7 @@ function Shell() {
             <Route path="/:project/graph" element={<GraphView projects={list} />} />
             <Route path="/:project/graph/issue/:id" element={<GraphView projects={list} />} />
             <Route path="/:project/sweep" element={<SweepView projects={list} />} />
+            <Route path="/:project/memories" element={<MemoriesView projects={list} />} />
             <Route path="/now" element={<NowView projects={list} />} />
             <Route
               path="/settings"

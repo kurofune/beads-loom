@@ -1,5 +1,5 @@
 /** The per-project views core owns. Integrations add theirs through `views`. */
-export const CORE_VIEWS = ['initiatives', 'backlog', 'board', 'graph', 'sweep'] as const
+export const CORE_VIEWS = ['initiatives', 'backlog', 'board', 'graph', 'sweep', 'memories'] as const
 
 export type CoreView = (typeof CORE_VIEWS)[number]
 

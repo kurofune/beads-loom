@@ -300,6 +300,10 @@ POST   /api/projects/{p}/issues · /issues/bulk · /issues/close · /deps · /do
 PATCH  /api/projects/{p}/issues/{id}
 POST   /api/projects/{p}/issues/{id}/{close,reopen,comments}
 DELETE /api/projects/{p}/deps
+GET    /api/projects/{p}/memories              (bd kv list, memory.* keys)
+POST   /api/projects/{p}/memories              (bd remember --key, key optional)
+PUT    /api/projects/{p}/memories/{key}        (bd remember --key)
+DELETE /api/projects/{p}/memories/{key}        (bd forget)
 ```
 
 Optional integrations live under `/api/projects/{p}/x/{provider}/`.

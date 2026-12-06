@@ -19,6 +19,9 @@ import type {
   IssueList,
   IssuePatch,
   IssueStatus,
+  Memory,
+  ForgetMemoryResult,
+  CreateMemoryRequest,
   PublishUpdateResult,
 } from './types'
 import { applyDetailPatch, patchList } from '@/lib/optimistic'
@@ -428,4 +431,53 @@ export function cachedIssue(qc: QueryClient, project: string, id: string): Issue
     }
   }
   return undefined
+}
+
+function memoryWrite<T, V>(
+  qc: QueryClient,
+  project: string,
+  mutationFn: (vars: V) => Promise<T>,
+  apply: (list: Memory[], result: T) => Memory[],
+) {
+  return {
+    mutationFn,
+    onMutate: () => {
+      writes.begin()
+    },
+    onSuccess: (result: T) => {
+      qc.setQueryData<Memory[]>(qk.memories(project), (old) => (old ? apply(old, result) : old))
+    },
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: qk.memories(project) })
+      invalidateAfterWrite(qc, project)
+    },
+  }
+}
+
+const byKey = (a: Memory, b: Memory) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)
+
+const upsert = (list: Memory[], memory: Memory) =>
+  [...list.filter((m) => m.key !== memory.key), memory].sort(byKey)
+
+export function useCreateMemory(project: string) {
+  const qc = useQueryClient()
+  return useMutation<Memory, ApiError, CreateMemoryRequest>(
+    memoryWrite(qc, project, (body: CreateMemoryRequest) => api.createMemory(project, body), upsert),
+  )
+}
+
+export function useSaveMemory(project: string) {
+  const qc = useQueryClient()
+  return useMutation<Memory, ApiError, Memory>(
+    memoryWrite(qc, project, ({ key, content }: Memory) => api.saveMemory(project, key, content), upsert),
+  )
+}
+
+export function useForgetMemory(project: string) {
+  const qc = useQueryClient()
+  return useMutation<ForgetMemoryResult, ApiError, string>(
+    memoryWrite(qc, project, (key: string) => api.forgetMemory(project, key), (list, result: ForgetMemoryResult) =>
+      list.filter((m) => m.key !== result.key),
+    ),
+  )
 }

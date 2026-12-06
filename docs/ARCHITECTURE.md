@@ -326,6 +326,10 @@ GET  /api/projects/{p}/graph?epic=          → {nodes[], edges[{from,to,type}]}
 GET  /api/projects/{p}/stats                → open/closed trend (events table), ready count, blocked count
 GET  /api/projects/{p}/query?q=<raw>        → bd query passthrough (`bd query <q> --json`)
 GET  /api/projects/{p}/initiatives?includeClosed= → {initiatives:[Initiative]} with full-subtree rollups
+GET  /api/projects/{p}/memories             → [{key, content}] sorted by key: `bd kv list` keys under `memory.`, prefix stripped
+POST /api/projects/{p}/memories             → {content, key?} via bd remember --key (no key: the one bd would derive from the content) → 201 {key, content}; 409 if the key is taken. Memory writes to one workspace run one at a time
+PUT  /api/projects/{p}/memories/{key}       → {content} via bd remember --key (create or replace) → {key, content}
+DELETE /api/projects/{p}/memories/{key}     → bd forget → {deleted, key}; 404 if no such memory
 GET  /api/now                               → cross-project {entries: working beads (in_progress, hooked, custom wip) [{project, issue, inStatusSince, stale}], needsYou: [{project, issue, reasons: human|blocked|stale, since}], skipped}
 GET  /api/events                            → SSE stream (db-invalidated | project-health | projects-changed | run-* | bead-state)
 

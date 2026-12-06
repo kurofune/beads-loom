@@ -25,6 +25,7 @@ import type {
   IssueFilter,
   IssueList,
   IssuePatch,
+  Memory,
   NeedsYouEntry,
   NeedsYouReason,
   NowEntry,
@@ -1005,6 +1006,34 @@ function mockNow(): NowResponse {
 const delay = <T,>(value: T): Promise<T> =>
   new Promise((resolve) => setTimeout(() => resolve(value), LATENCY_MS))
 
+const MOCK_MEMORIES = new Map<string, Memory[]>([
+  [
+    'loom',
+    [
+      { key: 'auth-jwt', content: 'The auth module uses JWT, not sessions.' },
+      {
+        key: 'dolt-phantoms',
+        content: [
+          'Dolt phantom databases hide in three places:',
+          '- the server data dir under .beads/dolt',
+          '- a stale sql-server.info left behind by a crashed server',
+          '- the global shared-server catalog',
+          'Check all three before assuming a database is gone.',
+        ].join('\n'),
+      },
+      { key: 'race-flag', content: 'Always run Go tests with -race.' },
+    ],
+  ],
+])
+
+const memoriesOf = (project: string): Memory[] => MOCK_MEMORIES.get(project) ?? []
+
+function storeMemory(project: string, memory: Memory): Memory {
+  const rest = memoriesOf(project).filter((m) => m.key !== memory.key)
+  MOCK_MEMORIES.set(project, [...rest, memory].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)))
+  return memory
+}
+
 let discoveryStatus: DiscoveryStatus = {
   enabled: false,
   roots: [],
@@ -1649,6 +1678,18 @@ export const mockClient: LoomClient = {
   applyFinding: (_project, fingerprint) => delay({ applied: true, fingerprint }),
   dismissFinding: (_project, fingerprint) => delay({ dismissed: true, fingerprint }),
   undismissFinding: (_project, fingerprint) => delay({ dismissed: false, fingerprint }),
+
+  memories: (project) => delay(memoriesOf(project)),
+  createMemory: (project, { content, key }) => {
+    const derived =
+      content.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'memory'
+    return delay(storeMemory(project, { key: key || derived, content }))
+  },
+  saveMemory: (project, key, content) => delay(storeMemory(project, { key, content })),
+  forgetMemory: (project, key) => {
+    MOCK_MEMORIES.set(project, memoriesOf(project).filter((m) => m.key !== key))
+    return delay({ deleted: true, key })
+  },
 }
 
 const MOCK_LOG = [
