@@ -17,7 +17,7 @@ import { SHORTCUTS, SURFACE_LABEL, type Shortcut, type Surface } from '@/keyboar
  * The current project's mounted integrations add their shortcuts and their
  * views' sections; an integration the project lacks adds no row.
  */
-const SURFACE_ORDER: Surface[] = ['*', 'backlog', 'board', 'graph', 'memories', 'now', 'detail']
+const SURFACE_ORDER: Surface[] = ['*', 'work', 'backlog', 'board', 'graph', 'memories', 'now', 'detail']
 
 interface SheetSection {
   id: string

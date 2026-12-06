@@ -1,0 +1,557 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react'
+import { useNavigate, useParams } from 'react-router-dom'
+import clsx from 'clsx'
+import type { Issue, Project } from '@/api/types'
+import { useIssues, useProjectSchema } from '@/api/hooks'
+import { TopBar } from '@/components/TopBar'
+import { SampleNotice } from '@/components/SampleNotice'
+import { StaleBanner } from '@/components/StaleBanner'
+import { BacklogSkeleton, EmptyState, ErrorState, UnreachableState } from '@/components/states'
+import { Assignee, PriorityBadge, StatusDot } from '@/components/primitives'
+import { TypeGlyph } from '@/components/TypeGlyph'
+import { IssueDetail } from '@/views/IssueDetail'
+import { useShortcuts } from '@/keyboard/useShortcuts'
+import { BOARD_PAGE_SIZE, boardScope } from '@/lib/board'
+import { statusLabel } from '@/lib/beads'
+import { reveal } from '@/lib/reveal'
+import { workingStatuses } from '@/lib/stale'
+import { absoluteTime, formatDuration } from '@/lib/time'
+import {
+  buildWorkBlocks,
+  isFolded,
+  READY_SHOWN,
+  rowKey,
+  shownRows,
+  stepWork,
+  walkOrder,
+  WAITING_SHOWN,
+  type Blocker,
+  type RowSection,
+  type WorkBlock,
+  type WorkDisplay,
+} from '@/lib/work'
+
+/**
+ * Work — each epic's work in progress, what is ready next and what it waits on.
+ *
+ * A review screen, not a picker: the owner reads what the agents hold, what
+ * they will take next in the order they take it, and which ticket gates the
+ * rest. It reads the board's page of the issue list (closed rows included, for
+ * each epic's progress) and asks for nothing else, so it carries the board's
+ * sample notice when the project outgrows that page.
+ */
+export function WorkView({ projects }: { projects: Project[] }) {
+  const { project = '' } = useParams<{ project: string }>()
+  // Folds and "show all" are per project: a fresh screen on every switch.
+  return <WorkScreen key={project} projects={projects} projectName={project} />
+}
+
+function WorkScreen({ projects, projectName }: { projects: Project[]; projectName: string }) {
+  const params = useParams<{ id?: string }>()
+  const navigate = useNavigate()
+  const project = projects.find((p) => p.name === projectName)
+  const openId = params.id
+  const reachable = project?.reachable ?? true
+
+  const { issues, total, isLoading, isFetching, error, refetch } = useIssues(projectName, {
+    includeClosed: true,
+    enabled: reachable,
+    filter: { limit: BOARD_PAGE_SIZE },
+  })
+  const scope = boardScope(issues.length, total)
+  const stale = !reachable && issues.length > 0
+
+  const schema = useProjectSchema(projectName)
+  const working = useMemo(() => workingStatuses(schema), [schema])
+  const blocks = useMemo(() => buildWorkBlocks(issues, working), [issues, working])
+
+  const [choices, setChoices] = useFoldChoices(projectName)
+  const [allReady, setAllReady] = useState<ReadonlySet<string>>(() => new Set())
+  const [allWaiting, setAllWaiting] = useState<ReadonlySet<string>>(() => new Set())
+  const display = useMemo<WorkDisplay>(
+    () => ({ folded: (block) => isFolded(block, choices), allReady, allWaiting }),
+    [choices, allReady, allWaiting],
+  )
+  const rows = useMemo(() => walkOrder(blocks, display), [blocks, display])
+  const [focusKey, setFocusKey] = useState<string | null>(null)
+  const focused = rows.find((r) => r.key === focusKey) ?? null
+  const now = useTicker()
+
+  const toRoute = useCallback(
+    (id?: string) =>
+      navigate(
+        id
+          ? `/${encodeURIComponent(projectName)}/work/issue/${encodeURIComponent(id)}`
+          : `/${encodeURIComponent(projectName)}/work`,
+      ),
+    [navigate, projectName],
+  )
+
+  const steer = (key: string | null) => {
+    setFocusKey(key)
+    const row = key === null ? null : rowElement(key)
+    if (!openId && row instanceof HTMLElement) row.focus({ preventScroll: true })
+  }
+
+  useShortcuts({
+    'row.next': () => steer(stepWork(rows, focusKey, 1)),
+    'row.prev': () => steer(stepWork(rows, focusKey, -1)),
+    'row.first': () => steer(rows[0]?.key ?? null),
+    'row.last': () => steer(rows[rows.length - 1]?.key ?? null),
+    'issue.open': () => {
+      if (focused) toRoute(focused.id)
+    },
+    'issue.close': () => {
+      if (openId) return toRoute()
+      setFocusKey(null)
+    },
+    'view.backlog': () => navigate(`/${encodeURIComponent(projectName)}/backlog`),
+    'view.board': () => navigate(`/${encodeURIComponent(projectName)}/board`),
+  })
+
+  // Keyed on focus alone, as the board's is: a refetch must not drag the
+  // viewport back to a row the reader scrolled away from.
+  useLayoutEffect(() => {
+    if (focusKey) reveal(rowElement(focusKey))
+  }, [focusKey])
+
+  const toggle = (set: (fn: (s: ReadonlySet<string>) => ReadonlySet<string>) => void, key: string) =>
+    set((s) => {
+      const next = new Set(s)
+      if (!next.delete(key)) next.add(key)
+      return next
+    })
+
+  const body = () => {
+    if (project && !project.reachable && !stale) {
+      return <UnreachableState project={project.name} reason={project.reason} workdir={project.workdir} />
+    }
+    if (isLoading) return <BacklogSkeleton />
+    if (error) return <ErrorState error={error} onRetry={refetch} />
+    if (!issues.some((i) => i.status !== 'closed')) {
+      if (scope.truncated) {
+        return (
+          <EmptyState
+            title="Nothing open in this sample"
+            detail={
+              <>
+                The {scope.fetched.toLocaleString('en-US')} tickets loaded, of {scope.total.toLocaleString('en-US')} in{' '}
+                <span className="mono">{projectName}</span>, are all closed, so open work further down the list does
+                not show here. Backlog lists open work on its own.
+              </>
+            }
+            action={
+              <button
+                type="button"
+                className="btn"
+                onClick={() => navigate(`/${encodeURIComponent(projectName)}/backlog`)}
+              >
+                Open Backlog
+              </button>
+            }
+          />
+        )
+      }
+      return (
+        <EmptyState
+          title="No open work"
+          detail={
+            <>
+              Nothing in <span className="mono">{projectName}</span> is open. Work shows up here, grouped by
+              epic, as soon as a ticket is created.
+            </>
+          }
+        />
+      )
+    }
+    return (
+      <div className="h-full overflow-y-auto px-4 py-3" data-scroll="work">
+        {blocks.map((block) => (
+          <BlockSection
+            key={block.key}
+            block={block}
+            folded={display.folded(block)}
+            display={display}
+            focusKey={focusKey}
+            now={now}
+            onFold={() => setChoices(block.key, !display.folded(block))}
+            onShowAllReady={() => toggle(setAllReady, block.key)}
+            onShowAllWaiting={() => toggle(setAllWaiting, block.key)}
+            onOpen={(key, id) => {
+              setFocusKey(key)
+              toRoute(id)
+            }}
+            onOpenIssue={toRoute}
+            onFocus={steer}
+          />
+        ))}
+      </div>
+    )
+  }
+
+  return (
+    <div className="flex h-full min-w-0 flex-1 flex-col">
+      <TopBar project={project} current="work">
+        <span className="text-[11.5px] text-faint">{focused ? <span className="mono">{focused.id}</span> : 'j k to move · Enter to open'}</span>
+      </TopBar>
+
+      {stale && project && <StaleBanner project={project.name} reason={project.reason} />}
+
+      {scope.truncated && (
+        <SampleNotice scope={scope} note="Block counts and progress describe this sample, not the project." />
+      )}
+
+      <div className="relative h-[1px] shrink-0 bg-line">
+        {isFetching && !isLoading && (
+          <span
+            className="absolute inset-y-0 left-0 w-1/3 bg-accent opacity-70"
+            style={{ animation: 'loom-sweep 1.1s var(--ease-out) infinite' }}
+            aria-hidden="true"
+          />
+        )}
+      </div>
+
+      <div className="min-h-0 flex-1">{body()}</div>
+
+      {openId && (
+        <IssueDetail project={projectName} id={openId} onClose={() => toRoute()} onNavigate={(id) => toRoute(id)} />
+      )}
+    </div>
+  )
+}
+
+/** The drawn row with this key. Matched by value, not by selector, so no key
+ *  character can break the lookup. */
+function rowElement(key: string): Element | null {
+  for (const el of document.querySelectorAll('[data-row-key]')) if (el.getAttribute('data-row-key') === key) return el
+  return null
+}
+
+const FOLDS_KEY = 'loom:work:folds:'
+
+/**
+ * The owner's fold choices for this project, kept for the browser session: a
+ * block folded by hand stays folded across views and reloads until the tab
+ * closes, and a block never touched follows its default.
+ */
+function useFoldChoices(project: string): [Record<string, boolean>, (key: string, folded: boolean) => void] {
+  const [choices, setAll] = useState<Record<string, boolean>>(() => {
+    try {
+      const raw = sessionStorage.getItem(FOLDS_KEY + project)
+      const parsed: unknown = raw ? JSON.parse(raw) : {}
+      return parsed && typeof parsed === 'object' ? (parsed as Record<string, boolean>) : {}
+    } catch {
+      return {}
+    }
+  })
+  const set = useCallback(
+    (key: string, folded: boolean) =>
+      setAll((current) => {
+        const next = { ...current, [key]: folded }
+        try {
+          sessionStorage.setItem(FOLDS_KEY + project, JSON.stringify(next))
+        } catch {
+          // Private mode can reject writes; the fold still holds for this visit.
+        }
+        return next
+      }),
+    [project],
+  )
+  return [choices, set]
+}
+
+function BlockSection({
+  block,
+  folded,
+  display,
+  focusKey,
+  now,
+  onFold,
+  onShowAllReady,
+  onShowAllWaiting,
+  onOpen,
+  onOpenIssue,
+  onFocus,
+}: {
+  block: WorkBlock
+  folded: boolean
+  display: WorkDisplay
+  focusKey: string | null
+  now: number
+  onFold: () => void
+  onShowAllReady: () => void
+  onShowAllWaiting: () => void
+  onOpen: (key: string, id: string) => void
+  onOpenIssue: (id: string) => void
+  onFocus: (key: string) => void
+}) {
+  const shown = shownRows(block, display)
+  const rowProps = (section: RowSection, id: string) => {
+    const key = rowKey(block.key, section, id)
+    return {
+      rowKey: key,
+      focused: key === focusKey,
+      onOpen: () => onOpen(key, id),
+      onFocus: () => onFocus(key),
+    }
+  }
+  const label = block.epic ? block.epic.title : 'No epic'
+  const quiet = block.inWork.length === 0 && block.ready.length === 0 && block.waitingOn.length === 0
+
+  return (
+    <section className="mb-4" data-block={block.key} data-folded={folded || undefined} aria-label={label}>
+      <header className="mb-1 flex items-center gap-2">
+        <button
+          type="button"
+          className="btn btn-quiet h-5 w-5 shrink-0 justify-center px-0"
+          aria-expanded={!folded}
+          aria-label={`${folded ? 'Unfold' : 'Fold'} ${label}`}
+          title={folded ? 'Unfold this block' : 'Fold this block'}
+          onClick={onFold}
+        >
+          <svg
+            viewBox="0 0 10 10"
+            width="9"
+            height="9"
+            aria-hidden="true"
+            style={{ transform: folded ? 'rotate(-90deg)' : undefined, transition: 'transform var(--dur-fast)' }}
+          >
+            <path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+          </svg>
+        </button>
+
+        {block.epic ? (
+          <button
+            type="button"
+            className="flex min-w-0 items-baseline gap-2 rounded-sm text-left hover:underline"
+            onClick={() => block.epic && onOpenIssue(block.epic.id)}
+            title={`Open ${block.epic.id}`}
+          >
+            <h2 className="truncate text-[12.5px] font-semibold text-ink">{block.epic.title}</h2>
+            <span className="mono shrink-0 text-[10.5px] text-faint">{block.epic.id}</span>
+          </button>
+        ) : (
+          <h2 className="text-[12.5px] font-semibold text-ink">No epic</h2>
+        )}
+
+        {block.progress && <Progress {...block.progress} />}
+
+        <span className="ml-1 flex shrink-0 items-center gap-2.5 text-[10.5px] text-muted">
+          <Count n={block.inWork.length} name="in work" tone="var(--status-in-progress)" />
+          <Count n={block.ready.length} name="ready" tone="var(--ok)" />
+          <Count n={block.blocked} name="blocked" tone="var(--status-blocked)" />
+        </span>
+        <span className="hairline ml-1 flex-1 opacity-60" aria-hidden="true" />
+      </header>
+
+      {!folded && (
+        <div className="pl-7">
+          {quiet && (
+            <p className="px-2 py-1 text-[12px] text-faint">Nothing in work, ready or waiting here.</p>
+          )}
+
+          {shown.inWork.length > 0 && (
+            <Part title="In work" count={block.inWork.length}>
+              {shown.inWork.map((issue) => (
+                <TicketRow key={issue.id} issue={issue} {...rowProps('work', issue.id)}>
+                  <Elapsed since={issue.statusSince} now={now} status={issue.status} />
+                  <Assignee name={issue.assignee} />
+                </TicketRow>
+              ))}
+            </Part>
+          )}
+
+          {shown.ready.length > 0 && (
+            <Part title="Ready next" count={block.ready.length}>
+              {shown.ready.map((issue) => (
+                <TicketRow key={issue.id} issue={issue} {...rowProps('ready', issue.id)}>
+                  {issue.depCounts.blocks > 0 && (
+                    <span
+                      className="chip shrink-0"
+                      data-tone="accent"
+                      data-unblocks={issue.depCounts.blocks}
+                      title={`${issue.depCounts.blocks} ticket${issue.depCounts.blocks === 1 ? ' depends' : 's depend'} on it`}
+                    >
+                      unblocks {issue.depCounts.blocks}
+                    </span>
+                  )}
+                </TicketRow>
+              ))}
+              {block.ready.length > READY_SHOWN && (
+                <MoreButton onClick={onShowAllReady}>
+                  {display.allReady.has(block.key) ? 'show fewer' : `show all ${block.ready.length}`}
+                </MoreButton>
+              )}
+            </Part>
+          )}
+
+          {shown.waitingOn.length > 0 && (
+            <Part title="Waiting on" count={block.waitingOn.length}>
+              {shown.waitingOn.map((blocker) => (
+                <BlockerRow key={blocker.id} blocker={blocker} {...rowProps('waiting', blocker.id)} />
+              ))}
+              {block.waitingOn.length > WAITING_SHOWN && (
+                <MoreButton onClick={onShowAllWaiting}>
+                  {display.allWaiting.has(block.key)
+                    ? 'show fewer'
+                    : `+${block.waitingOn.length - WAITING_SHOWN} more`}
+                </MoreButton>
+              )}
+            </Part>
+          )}
+        </div>
+      )}
+    </section>
+  )
+}
+
+function Progress({ closed, total }: { closed: number; total: number }) {
+  const pct = total > 0 ? Math.round((closed / total) * 100) : 0
+  return (
+    <span
+      className="flex shrink-0 items-center gap-1.5"
+      data-progress={`${closed}/${total}`}
+      title={`${closed} of ${total} tickets under this epic closed`}
+    >
+      <span
+        className="flex h-[3px] w-14 overflow-hidden rounded-full bg-active"
+        role="progressbar"
+        aria-valuemin={0}
+        aria-valuemax={total}
+        aria-valuenow={closed}
+        aria-label="Closed tickets"
+      >
+        <span className="block h-full bg-accent-muted" style={{ width: `${pct}%` }} />
+      </span>
+      <span className="mono text-[10.5px] text-faint">
+        {closed}/{total}
+      </span>
+    </span>
+  )
+}
+
+function Count({ n, name, tone }: { n: number; name: string; tone: string }) {
+  return (
+    <span className="flex items-center gap-1" data-count={name}>
+      <span
+        className="inline-block h-1.5 w-1.5 rounded-full"
+        style={{ background: n > 0 ? tone : 'var(--border-strong)', opacity: n > 0 ? 1 : 0.5 }}
+        aria-hidden="true"
+      />
+      <span className="mono">{n}</span> {name}
+    </span>
+  )
+}
+
+function Part({ title, count, children }: { title: string; count: number; children: ReactNode }) {
+  return (
+    <div className="mb-2" data-part={title}>
+      <h3 className="mb-0.5 flex items-center gap-1.5 px-2 text-[10.5px] font-semibold tracking-wide text-muted uppercase">
+        {title}
+        <span className="mono font-normal text-faint">{count}</span>
+      </h3>
+      <ul className="space-y-px">{children}</ul>
+    </div>
+  )
+}
+
+function MoreButton({ onClick, children }: { onClick: () => void; children: ReactNode }) {
+  return (
+    <li>
+      <button type="button" className="btn btn-quiet ml-2 h-5 px-2 text-[10.5px]" onClick={onClick}>
+        {children}
+      </button>
+    </li>
+  )
+}
+
+interface RowProps {
+  rowKey: string
+  focused: boolean
+  onOpen: () => void
+  onFocus: () => void
+}
+
+function TicketLine({ rowKey: key, focused, onOpen, onFocus, id, children }: RowProps & { id: string; children: ReactNode }) {
+  return (
+    <li>
+      <div
+        role="link"
+        tabIndex={-1}
+        data-row-key={key}
+        data-row={id}
+        data-focused={focused || undefined}
+        onClick={onOpen}
+        onMouseEnter={onFocus}
+        className={clsx(
+          'relative flex w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left outline-none transition-colors duration-[--dur-fast]',
+          focused ? 'bg-hover' : 'hover:bg-hover',
+        )}
+        style={{ height: 'var(--row-h)', boxShadow: focused ? 'inset 0 0 0 1px var(--accent)' : undefined }}
+      >
+        {children}
+      </div>
+    </li>
+  )
+}
+
+function TicketRow({ issue, children, ...row }: RowProps & { issue: Issue; children?: ReactNode }) {
+  return (
+    <TicketLine {...row} id={issue.id}>
+      <PriorityBadge priority={issue.priority} />
+      <span className="mono w-[112px] shrink-0 truncate text-[11px] text-faint">{issue.id}</span>
+      <TypeGlyph type={issue.type} />
+      <span className="min-w-0 flex-1 truncate text-[12.5px] text-ink" title={issue.title}>
+        {issue.title}
+      </span>
+      {children}
+    </TicketLine>
+  )
+}
+
+function BlockerRow({ blocker, ...row }: RowProps & { blocker: Blocker }) {
+  return (
+    <TicketLine {...row} id={blocker.id}>
+      <span className="mono shrink-0 text-[11px] text-ink">{blocker.id}</span>
+      <span className="min-w-0 flex-1 truncate text-[12.5px] text-ink" title={blocker.title}>
+        {blocker.title}
+      </span>
+      {blocker.status !== null && (
+        <span className="flex shrink-0 items-center gap-1 text-[11px] text-muted" data-blocker-status={blocker.status}>
+          <StatusDot status={blocker.status} />
+          {statusLabel(blocker.status)}
+        </span>
+      )}
+      {blocker.status !== null && (
+        <span className="mono shrink-0 text-[11px] text-muted" data-waiting={blocker.waiting}>
+          {blocker.waiting} wait{blocker.waiting === 1 ? 's' : ''} on it
+        </span>
+      )}
+    </TicketLine>
+  )
+}
+
+/** Time in the current status, counting up with the view's ticker. */
+function Elapsed({ since, now, status }: { since: string | null; now: number; status: string }) {
+  const at = since ? Date.parse(since) : NaN
+  const elapsed = Number.isNaN(at) ? null : Math.max(0, now - at)
+  return (
+    <span
+      className="mono w-[68px] shrink-0 text-right text-[10.5px] text-faint"
+      title={since ? `In ${status} since ${absoluteTime(since)}` : 'No status change recorded'}
+      data-elapsed=""
+    >
+      {elapsed === null ? '—' : formatDuration(elapsed)}
+    </span>
+  )
+}
+
+/** A 1s tick, local to this view, so time in status counts up. */
+function useTicker(): number {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const t = window.setInterval(() => setNow(Date.now()), 1_000)
+    return () => window.clearInterval(t)
+  }, [])
+  return now
+}

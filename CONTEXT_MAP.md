@@ -37,7 +37,7 @@ Pointers only. The source file always beats this map.
 | `internal/sweep/` | Untracked-commit reconciliation |
 | `internal/updates/` | Initiative target/nudge logic |
 | `internal/loomtest/livedolt/` | The one live-environment test gate |
-| `web/src/views/` | Backlog, Board, Detail, Runs, Now, Graph, Settings |
+| `web/src/views/` | Work, Backlog, Board, Detail, Runs, Now, Graph, Settings |
 | `web/src/api/` | Typed client, TanStack Query hooks, SSE wiring |
 | `web/src/keyboard/` | Shortcut registry + cheat sheet |
 

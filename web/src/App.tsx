@@ -27,6 +27,7 @@ import { GraphView } from '@/views/GraphView'
 import { SettingsView } from '@/views/SettingsView'
 import { MemoriesView } from '@/views/MemoriesView'
 import { SweepView } from '@/views/SweepView'
+import { WorkView } from '@/views/WorkView'
 import { useShortcuts } from '@/keyboard/useShortcuts'
 import { buildActions } from '@/lib/palette'
 import { useSavedViews } from '@/components/SavedViews'
@@ -56,6 +57,9 @@ const queryClient = new QueryClient({
 })
 
 export type { ViewKind }
+
+/** Views that open a ticket's sheet over themselves; any other opens it over the backlog. */
+const SHEET_VIEWS = new Set<ViewKind>(['work', 'initiatives', 'board'])
 
 /**
  * Which project and view the URL is on. One parser, so the sidebar, the palette
@@ -133,14 +137,10 @@ function Shell() {
   // Opening a bead keeps the view you were on, so the palette and the recents
   // list land you back in the same place the row would have.
   const goIssue = useCallback(
-    (id: string) =>
-      navigate(
-        view === 'initiatives'
-          ? `/${encodeURIComponent(currentProject)}/initiatives/issue/${encodeURIComponent(id)}`
-          : view === 'board'
-            ? `/${encodeURIComponent(currentProject)}/board/issue/${encodeURIComponent(id)}`
-            : `/${encodeURIComponent(currentProject)}/issue/${encodeURIComponent(id)}`,
-      ),
+    (id: string) => {
+      const sheet = SHEET_VIEWS.has(view) ? `${view}/issue` : 'issue'
+      navigate(`/${encodeURIComponent(currentProject)}/${sheet}/${encodeURIComponent(id)}`)
+    },
     [currentProject, navigate, view],
   )
 
@@ -191,6 +191,7 @@ function Shell() {
     'palette.open': () => setPalette((v) => !v),
     ...integrationShortcuts,
     'view.now': () => navigate('/now'),
+    'view.work': () => currentProject && go(currentProject, 'work'),
     'view.initiatives': () => currentProject && go(currentProject, 'initiatives'),
     'view.graph': () => currentProject && go(currentProject, 'graph'),
     'view.memories': () => currentProject && go(currentProject, 'memories'),
@@ -219,6 +220,8 @@ function Shell() {
         ) : (
           <Routes>
             <Route path="/" element={<Landing hasProjects={list.length > 0} loading={projects.isLoading} />} />
+            <Route path="/:project/work" element={<WorkView projects={list} />} />
+            <Route path="/:project/work/issue/:id" element={<WorkView projects={list} />} />
             <Route path="/:project/backlog" element={<BacklogView projects={list} />} />
             <Route path="/:project/issue/:id" element={<BacklogView projects={list} />} />
             <Route path="/:project/initiatives" element={<InitiativesView projects={list} />} />

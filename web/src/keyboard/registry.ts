@@ -18,10 +18,11 @@ export type ShortcutGroup = 'Navigation' | 'Issue' | 'View' | 'Global'
  * list makes them guess. `'*'` means everywhere. Integration views add their
  * own sections through their `views` slot.
  */
-export type Surface = '*' | 'initiatives' | 'backlog' | 'board' | 'graph' | 'memories' | 'now' | 'detail'
+export type Surface = '*' | 'work' | 'initiatives' | 'backlog' | 'board' | 'graph' | 'memories' | 'now' | 'detail'
 
 export const SURFACE_LABEL: Record<Surface, string> = {
   '*': 'Everywhere',
+  work: 'Work',
   initiatives: 'Initiatives',
   backlog: 'Backlog',
   board: 'Board',
@@ -56,7 +57,7 @@ export interface Shortcut {
 export const SHORTCUTS: Shortcut[] = [
   {
     id: 'row.next',
-    surfaces: ['initiatives', 'backlog', 'board', 'now'],
+    surfaces: ['work', 'initiatives', 'backlog', 'board', 'now'],
     keys: ['j'],
     aliases: [['ArrowDown']],
     display: ['j', '↓'],
@@ -66,7 +67,7 @@ export const SHORTCUTS: Shortcut[] = [
   },
   {
     id: 'row.prev',
-    surfaces: ['initiatives', 'backlog', 'board', 'now'],
+    surfaces: ['work', 'initiatives', 'backlog', 'board', 'now'],
     keys: ['k'],
     aliases: [['ArrowUp']],
     display: ['k', '↑'],
@@ -76,21 +77,21 @@ export const SHORTCUTS: Shortcut[] = [
   },
   {
     id: 'row.first',
-    surfaces: ['initiatives', 'backlog', 'board'],
+    surfaces: ['work', 'initiatives', 'backlog', 'board'],
     keys: ['g', 'g'],
     label: 'Jump to the first row',
     group: 'Navigation',
   },
   {
     id: 'row.last',
-    surfaces: ['initiatives', 'backlog', 'board'],
+    surfaces: ['work', 'initiatives', 'backlog', 'board'],
     keys: ['G'],
     label: 'Jump to the last row',
     group: 'Navigation',
   },
   {
     id: 'issue.open',
-    surfaces: ['initiatives', 'backlog', 'board', 'graph', 'now'],
+    surfaces: ['work', 'initiatives', 'backlog', 'board', 'graph', 'now'],
     keys: ['Enter'],
     label: 'Open the focused issue',
     group: 'Issue',
@@ -98,7 +99,7 @@ export const SHORTCUTS: Shortcut[] = [
   },
   {
     id: 'issue.close',
-    surfaces: ['initiatives', 'backlog', 'board', 'graph'],
+    surfaces: ['work', 'initiatives', 'backlog', 'board', 'graph'],
     keys: ['Escape'],
     label: 'Close the detail panel · clear search',
     group: 'Issue',
@@ -209,6 +210,13 @@ export const SHORTCUTS: Shortcut[] = [
     label: 'New memory',
     group: 'Issue',
     alsoBy: 'Click New memory in the top bar',
+  },
+  {
+    id: 'view.work',
+    keys: ['g', 'w'],
+    label: "Go to the project's work: in work, ready next, waiting on",
+    group: 'View',
+    alsoBy: 'Click the Work tab',
   },
   {
     id: 'view.initiatives',

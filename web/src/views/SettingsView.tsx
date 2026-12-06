@@ -21,7 +21,7 @@ import { absoluteTime } from '@/lib/time'
  * What belongs here is only what is genuinely *this browser's* preference, plus
  * an honest pointer at where everything else actually lives.
  */
-const SURFACE_ORDER: Surface[] = ['*', 'backlog', 'board', 'graph', 'now', 'detail']
+const SURFACE_ORDER: Surface[] = ['*', 'work', 'backlog', 'board', 'graph', 'now', 'detail']
 
 export function SettingsView({
   projects,

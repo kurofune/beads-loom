@@ -10,6 +10,7 @@ import { ReadOnlyBadge } from './ReadOnlyBadge'
 
 /** Core's views. Integrations add theirs through their `views` slot. */
 const CORE_TABS = [
+  { id: 'work', label: 'Work', path: 'work', chord: 'g w' },
   { id: 'initiatives', label: 'Initiatives', path: 'initiatives', chord: 'g i' },
   { id: 'backlog', label: 'Backlog', path: 'backlog', chord: 'g l' },
   { id: 'board', label: 'Board', path: 'board', chord: 'g b' },

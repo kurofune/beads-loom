@@ -52,6 +52,7 @@ export interface PaletteContext {
 }
 
 const NEEDS_A_PROJECT = new Set([
+  'view:work',
   'view:initiatives',
   'view:backlog',
   'view:board',
@@ -80,6 +81,14 @@ export function buildActions(ctx: PaletteContext): PaletteAction[] {
   }
 
   const shared: PaletteAction[] = [
+    {
+      id: 'view:work',
+      group: 'Views',
+      label: 'Go to work',
+      hint: 'g w',
+      keywords: 'in progress ready next waiting blocked epics queue',
+      run: () => ctx.goView('work'),
+    },
     {
       id: 'view:initiatives',
       group: 'Views',

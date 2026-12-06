@@ -1,0 +1,370 @@
+import { describe, expect, it } from 'vitest'
+import { BUILTIN_SCHEMA, type Issue } from '@/api/types'
+import { sortFor } from './ordering'
+import { workingStatuses } from './stale'
+import {
+  assignBlocks,
+  buildWorkBlocks,
+  isFolded,
+  NO_EPIC,
+  readyNext,
+  startsCollapsed,
+  stepWork,
+  topEpic,
+  waitingOn,
+  walkOrder,
+  type WorkBlock,
+  type WorkDisplay,
+} from './work'
+
+const issue = (values: Partial<Issue> & { id: string }): Issue => ({
+  title: values.id,
+  type: 'task',
+  status: 'open',
+  priority: 2,
+  assignee: '',
+  labels: [],
+  estimate: null,
+  created: '2026-08-01T00:00:00Z',
+  updated: '2026-08-02T00:00:00Z',
+  closed: null,
+  due: null,
+  deferUntil: null,
+  statusSince: null,
+  ready: true,
+  missingAcceptance: false,
+  missingCloseReason: false,
+  pinned: false,
+  depCounts: { blockedBy: 0, blocks: 0 },
+  blockedBy: [],
+  parent: null,
+  childStats: null,
+  ...values,
+})
+
+const under = (parent: string) => ({ parent: { id: parent, title: parent } })
+const blockedBy = (...ids: string[]) => ({
+  ready: false,
+  notReady: 'deps' as const,
+  depCounts: { blockedBy: ids.length, blocks: 0 },
+  blockedBy: ids.map((id) => ({ id, title: `title of ${id}` })),
+})
+const parentOf = (total: number) => ({ childStats: { total, closed: 0, started: 0 } })
+
+const WORKING = workingStatuses(BUILTIN_SCHEMA)
+const ids = (list: { id: string }[]) => list.map((i) => i.id)
+
+describe('assignBlocks', () => {
+  const list = [
+    issue({ id: 'e1', type: 'epic', ...parentOf(2) }),
+    issue({ id: 'e1.1', type: 'epic', ...under('e1'), ...parentOf(1) }),
+    issue({ id: 'e1.1.1', ...under('e1.1') }),
+    issue({ id: 'e1.2', ...under('e1') }),
+    issue({ id: 'e2', type: 'epic' }),
+    issue({ id: 'loose' }),
+    issue({ id: 'feat', type: 'feature', ...parentOf(1) }),
+    issue({ id: 'feat.1', ...under('feat') }),
+  ]
+
+  it('gives each open top-level epic a block and puts No epic last', () => {
+    expect([...assignBlocks(list).keys()]).toEqual(['e1', 'e2', NO_EPIC])
+  })
+
+  it('puts a ticket in the block of its topmost ancestor epic, a nested epic included', () => {
+    const blocks = assignBlocks(list)
+    expect(ids(blocks.get('e1') ?? [])).toEqual(['e1.1', 'e1.1.1', 'e1.2'])
+    expect(blocks.has('e1.1')).toBe(false)
+    expect(blocks.get('e2')).toEqual([])
+  })
+
+  it('puts tickets with no epic above them in No epic, whatever else parents them', () => {
+    expect(ids(assignBlocks(list).get(NO_EPIC) ?? [])).toEqual(['loose', 'feat', 'feat.1'])
+  })
+
+  it('gives a closed epic no block, and never lets its open nested epic head one', () => {
+    const blocks = assignBlocks([
+      issue({ id: 'old', type: 'epic', status: 'closed' }),
+      issue({ id: 'old.1', type: 'epic', ...under('old') }),
+      issue({ id: 'old.1.1', ...under('old.1') }),
+      issue({ id: 'live', type: 'epic' }),
+      issue({ id: 'live.1', type: 'epic', status: 'closed', ...under('live') }),
+      issue({ id: 'live.1.1', ...under('live.1') }),
+    ])
+    expect([...blocks.keys()]).toEqual(['live', NO_EPIC])
+    expect(ids(blocks.get('live') ?? [])).toEqual(['live.1', 'live.1.1'])
+    expect(ids(blocks.get(NO_EPIC) ?? [])).toEqual(['old', 'old.1', 'old.1.1'])
+  })
+
+  it('stops at a parent outside the list and survives a parent cycle', () => {
+    const byId = new Map(
+      [
+        issue({ id: 'e', type: 'epic' }),
+        issue({ id: 'a', ...under('e') }),
+        issue({ id: 'gone', ...under('not-in-page') }),
+        issue({ id: 'x', ...under('y') }),
+        issue({ id: 'y', ...under('x') }),
+      ].map((i) => [i.id, i]),
+    )
+    expect(topEpic(byId.get('a') as Issue, byId)).toBe('e')
+    expect(topEpic(byId.get('gone') as Issue, byId)).toBeNull()
+    expect(topEpic(byId.get('x') as Issue, byId)).toBeNull()
+  })
+})
+
+describe('readyNext', () => {
+  it('orders exactly as the board orders its Open column', () => {
+    const members = [
+      issue({ id: 'low', priority: 3 }),
+      issue({ id: 'old', priority: 1, created: '2026-01-01T00:00:00Z' }),
+      issue({ id: 'lever', priority: 1, created: '2026-06-01T00:00:00Z', depCounts: { blockedBy: 0, blocks: 4 } }),
+      issue({ id: 'new', priority: 1, created: '2026-07-01T00:00:00Z' }),
+      issue({ id: 'urgent', priority: 0 }),
+    ]
+    const board = [...members].sort(sortFor('open'))
+    expect(ids(readyNext(members, new Set()))).toEqual(ids(board))
+    expect(ids(readyNext(members, new Set()))).toEqual(['urgent', 'lever', 'old', 'new', 'low'])
+  })
+
+  it('leaves out parents, dependency-blocked, deferred, working and closed tickets', () => {
+    const members = [
+      issue({ id: 'leaf' }),
+      issue({ id: 'parent', ...parentOf(2) }),
+      issue({ id: 'parent-by-list' }),
+      issue({ id: 'blocked', ...blockedBy('leaf') }),
+      issue({ id: 'deferred', ready: false, notReady: 'deferred' }),
+      issue({ id: 'held', status: 'blocked', ready: false }),
+      issue({ id: 'going', status: 'in_progress', ready: false }),
+      issue({ id: 'done', status: 'closed', ready: false }),
+    ]
+    expect(ids(readyNext(members, new Set(['parent-by-list'])))).toEqual(['leaf'])
+  })
+})
+
+describe('waitingOn', () => {
+  const blockers = [issue({ id: 'b-one', title: 'One', status: 'in_progress' }), issue({ id: 'b-two', title: 'Two' })]
+  const byId = new Map(blockers.map((i) => [i.id, i]))
+
+  it('groups by blocker, counts who waits, and orders most-blocking first', () => {
+    const members = [
+      issue({ id: 'w1', ...blockedBy('b-two') }),
+      issue({ id: 'w2', ...blockedBy('b-two', 'b-one') }),
+      issue({ id: 'w3', ...blockedBy('b-two', 'outside') }),
+      issue({ id: 'w4', ...blockedBy('outside') }),
+      issue({ id: 'ready' }),
+    ]
+    expect(waitingOn(members, byId)).toEqual([
+      { id: 'b-two', title: 'Two', status: 'open', waiting: 3 },
+      { id: 'outside', title: 'title of outside', status: null, waiting: 2 },
+      { id: 'b-one', title: 'One', status: 'in_progress', waiting: 1 },
+    ])
+  })
+
+  it('names a blocker held by an ancestor, which the server passes down to the children', () => {
+    const list = [
+      issue({ id: 'E', type: 'epic', ...blockedBy('gate') }),
+      issue({ id: 'gate', title: 'Gate' }),
+      issue({ id: 'E.1', type: 'feature', ...under('E'), ...blockedBy() }),
+      issue({ id: 'E.1.1', ...under('E.1'), ...blockedBy('own') }),
+      issue({ id: 'E.2', ...under('E'), ...blockedBy() }),
+      issue({ id: 'E.3', ...under('E'), ...blockedBy('gate') }),
+    ]
+    const index = new Map(list.map((i) => [i.id, i]))
+    const members = list.filter((i) => i.parent)
+    expect(waitingOn(members, index)).toEqual([
+      { id: 'gate', title: 'Gate', status: 'open', waiting: 4 },
+      { id: 'own', title: 'title of own', status: null, waiting: 1 },
+    ])
+    const [block] = buildWorkBlocks(list, WORKING)
+    expect(block?.key).toBe('E')
+    expect(ids(block?.waitingOn ?? [])).toEqual(['gate', 'own'])
+  })
+
+  it('names a blocker of the epic itself after all its children have closed', () => {
+    const list = [
+      issue({ id: 'R', type: 'epic', ...blockedBy('approval') }),
+      issue({ id: 'R.1', ...under('R'), status: 'closed', ready: false }),
+      issue({ id: 'approval', title: 'Approval' }),
+    ]
+    const [block] = buildWorkBlocks(list, WORKING)
+    expect(block?.key).toBe('R')
+    expect(block?.progress).toEqual({ closed: 1, total: 1 })
+    expect(block?.blocked).toBe(1)
+    expect(block?.waitingOn).toEqual([{ id: 'approval', title: 'Approval', status: 'open', waiting: 1 }])
+    expect(block && startsCollapsed(block)).toBe(true)
+  })
+
+  it('counts only open tickets waiting on a dependency', () => {
+    const members = [
+      issue({ id: 'held', status: 'blocked', blockedBy: [{ id: 'b-one', title: 'One' }] }),
+      issue({ id: 'deferred', ready: false, notReady: 'deferred', blockedBy: [{ id: 'b-one', title: 'One' }] }),
+    ]
+    expect(waitingOn(members, byId)).toEqual([])
+  })
+
+  it('caps the block at three named blockers, the rest behind +N more', () => {
+    const names = ['a', 'b', 'c', 'd', 'e']
+    const members = names.map((_, n) => issue({ id: `w${n}`, ...blockedBy(...names.slice(0, n + 1)) }))
+    const [block] = buildWorkBlocks([issue({ id: 'E', type: 'epic' }), ...members.map((m) => ({ ...m, ...under('E') }))], WORKING)
+    expect(ids(block?.waitingOn ?? [])).toEqual(['a', 'b', 'c', 'd', 'e'])
+    const rows = walkOrder(block ? [block] : [], display({ E: false }))
+    expect(rows.filter((r) => r.section === 'waiting').map((r) => r.id)).toEqual(['a', 'b', 'c'])
+    const all = walkOrder(block ? [block] : [], display({ E: false }, [], ['E']))
+    expect(all.filter((r) => r.section === 'waiting')).toHaveLength(5)
+  })
+})
+
+function display(choices: Record<string, boolean> = {}, allReady: string[] = [], allWaiting: string[] = []): WorkDisplay {
+  return {
+    folded: (b: WorkBlock) => isFolded(b, choices),
+    allReady: new Set(allReady),
+    allWaiting: new Set(allWaiting),
+  }
+}
+
+describe('buildWorkBlocks', () => {
+  const list = [
+    issue({ id: 'quiet', type: 'epic', priority: 0, ...parentOf(2) }),
+    issue({ id: 'q.1', ...under('quiet'), ...blockedBy('busy.2') }),
+    issue({ id: 'q.2', ...under('quiet'), status: 'closed', ready: false }),
+    issue({ id: 'busy', type: 'epic', priority: 1, ...parentOf(3) }),
+    issue({ id: 'busy.1', ...under('busy'), status: 'in_progress', ready: false }),
+    issue({ id: 'busy.2', ...under('busy'), depCounts: { blockedBy: 0, blocks: 1 } }),
+    issue({ id: 'busy.3', ...under('busy'), status: 'closed', ready: false }),
+    issue({ id: 'stray', status: 'blocked', ready: false }),
+  ]
+  const blocks = buildWorkBlocks(list, WORKING)
+  const block = (key: string) => blocks.find((b) => b.key === key) as WorkBlock
+
+  it('counts progress over descendants and the in work, ready and blocked figures', () => {
+    expect(block('busy').progress).toEqual({ closed: 1, total: 3 })
+    expect(ids(block('busy').inWork)).toEqual(['busy.1'])
+    expect(ids(block('busy').ready)).toEqual(['busy.2'])
+    expect(block('busy').blocked).toBe(0)
+    expect(block('quiet').progress).toEqual({ closed: 1, total: 2 })
+    expect(block('quiet').blocked).toBe(1)
+    expect(block(NO_EPIC).progress).toBeNull()
+    expect(block(NO_EPIC).blocked).toBe(1)
+  })
+
+  it('puts active blocks before quiet ones, No epic last', () => {
+    expect(blocks.map((b) => b.key)).toEqual(['busy', 'quiet', NO_EPIC])
+  })
+
+  it('takes in-work statuses from the project schema', () => {
+    const schema = { ...BUILTIN_SCHEMA, statuses: [...BUILTIN_SCHEMA.statuses, { name: 'reviewing', category: 'wip' }] }
+    const custom = buildWorkBlocks([issue({ id: 'r', status: 'reviewing', ready: false })], workingStatuses(schema))
+    expect(ids(custom[0]?.inWork ?? [])).toEqual(['r'])
+  })
+
+  it('lists a claimed epic with no children under its own In work, and keeps the block open', () => {
+    const [block] = buildWorkBlocks([issue({ id: 'E', type: 'epic', status: 'in_progress', ready: false })], WORKING)
+    expect(block?.key).toBe('E')
+    expect(ids(block?.inWork ?? [])).toEqual(['E'])
+    expect(block?.ready).toEqual([])
+    expect(block?.progress).toEqual({ closed: 0, total: 0 })
+    expect(block && startsCollapsed(block)).toBe(false)
+  })
+
+  it('lists an open, ready epic with no children under its own Ready next, and keeps the block open', () => {
+    const [block] = buildWorkBlocks([issue({ id: 'E', type: 'epic', depCounts: { blockedBy: 0, blocks: 2 } })], WORKING)
+    expect(block?.key).toBe('E')
+    expect(ids(block?.ready ?? [])).toEqual(['E'])
+    expect(block?.inWork).toEqual([])
+    expect(block && startsCollapsed(block)).toBe(false)
+  })
+
+  it('leaves an epic with children out of its own Ready next', () => {
+    const list = [issue({ id: 'E', type: 'epic', ...parentOf(1) }), issue({ id: 'E.1', ...under('E') })]
+    expect(ids(buildWorkBlocks(list, WORKING)[0]?.ready ?? [])).toEqual(['E.1'])
+    const childless = [issue({ id: 'F', type: 'epic' }), issue({ id: 'F.1', ...under('F'), status: 'closed', ready: false })]
+    expect(ids(buildWorkBlocks(childless, WORKING)[0]?.ready ?? [])).toEqual([])
+  })
+
+  it('shows only No epic, with no progress, when the project has no open epic', () => {
+    const only = buildWorkBlocks([issue({ id: 'a' }), issue({ id: 'b', status: 'in_progress' })], WORKING)
+    expect(only.map((b) => b.key)).toEqual([NO_EPIC])
+    expect(only[0]?.progress).toBeNull()
+  })
+})
+
+describe('the collapsed rule', () => {
+  it('folds a block with nothing in work and nothing ready, whatever waits', () => {
+    expect(startsCollapsed({ inWork: [], ready: [] })).toBe(true)
+    expect(startsCollapsed({ inWork: [issue({ id: 'a' })], ready: [] })).toBe(false)
+    expect(startsCollapsed({ inWork: [], ready: [issue({ id: 'a' })] })).toBe(false)
+  })
+
+  it("lets the owner's choice override the default either way", () => {
+    const [quiet, active] = buildWorkBlocks(
+      [
+        issue({ id: 'q', type: 'epic', priority: 0, ...parentOf(1) }),
+        issue({ id: 'q.1', ...under('q'), status: 'closed', ready: false }),
+        issue({ id: 'a', type: 'epic', priority: 1 }),
+        issue({ id: 'a.1', ...under('a') }),
+      ],
+      WORKING,
+    ).sort((x, y) => x.key.localeCompare(y.key)).reverse()
+    expect(quiet?.key).toBe('q')
+    expect(isFolded(quiet as WorkBlock, {})).toBe(true)
+    expect(isFolded(quiet as WorkBlock, { q: false })).toBe(false)
+    expect(isFolded(active as WorkBlock, {})).toBe(false)
+    expect(isFolded(active as WorkBlock, { a: true })).toBe(true)
+  })
+})
+
+describe('the keyboard walk', () => {
+  const list = [
+    issue({ id: 'A', type: 'epic', priority: 0 }),
+    issue({ id: 'A.1', ...under('A'), status: 'in_progress', ready: false }),
+    issue({ id: 'A.2', ...under('A'), ...blockedBy('B.1') }),
+    issue({ id: 'B', type: 'epic', priority: 1 }),
+    issue({ id: 'B.1', ...under('B') }),
+    ...['1', '2', '3', '4', '5', '6'].map((n) => issue({ id: `B.r${n}`, ...under('B'), priority: 3 })),
+    issue({ id: 'Q', type: 'epic', priority: 2 }),
+    issue({ id: 'Q.1', ...under('Q'), ...blockedBy('B.1') }),
+    issue({ id: 'loose' }),
+  ]
+  const blocks = buildWorkBlocks(list, WORKING)
+
+  it('walks in work, ready next and waiting on, block after block, skipping folded blocks', () => {
+    const rows = walkOrder(blocks, display())
+    expect(rows.map((r) => `${r.block}/${r.section}/${r.id}`)).toEqual([
+      'A/work/A.1',
+      'A/waiting/B.1',
+      'B/ready/B.1',
+      'B/ready/B.r1',
+      'B/ready/B.r2',
+      'B/ready/B.r3',
+      'B/ready/B.r4',
+      '/ready/loose',
+    ])
+  })
+
+  it('walks every ready row once show all is on, and a block the owner unfolded', () => {
+    const rows = walkOrder(blocks, display({ Q: false }, ['B']))
+    expect(rows.filter((r) => r.block === 'B')).toHaveLength(7)
+    expect(rows.some((r) => r.block === 'Q' && r.id === 'B.1')).toBe(true)
+  })
+
+  it('steps down and up across blocks and stops at either end', () => {
+    const rows = walkOrder(blocks, display())
+    let at = stepWork(rows, null, 1)
+    expect(at).toBe(rows[0]?.key)
+    at = stepWork(rows, at, 1)
+    at = stepWork(rows, at, 1)
+    expect(rows.find((r) => r.key === at)?.block).toBe('B')
+    at = stepWork(rows, at, -1)
+    expect(rows.find((r) => r.key === at)?.block).toBe('A')
+    expect(stepWork(rows, rows[0]?.key ?? null, -1)).toBe(rows[0]?.key)
+    expect(stepWork(rows, rows[rows.length - 1]?.key ?? null, 1)).toBe(rows[rows.length - 1]?.key)
+    expect(stepWork(rows, null, -1)).toBe(rows[rows.length - 1]?.key)
+    expect(stepWork([], null, 1)).toBeNull()
+  })
+
+  it('keys a ticket shown in two places as two rows', () => {
+    const rows = walkOrder(blocks, display())
+    const b1 = rows.filter((r) => r.id === 'B.1')
+    expect(b1).toHaveLength(2)
+    expect(new Set(b1.map((r) => r.key)).size).toBe(2)
+  })
+})
