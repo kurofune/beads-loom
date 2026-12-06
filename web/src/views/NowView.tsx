@@ -1,10 +1,12 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, ApiError } from '@/api/client'
-import { qk } from '@/api/hooks'
+import { qk, useWriteBlock } from '@/api/hooks'
 import type { NeedsYouEntry, NeedsYouReason, NowEntry, NowIssue, NowResponse, Project } from '@/api/types'
 import { BacklogSkeleton, EmptyState, ErrorState } from '@/components/states'
+import { CloseDialog } from '@/components/CloseDialog'
+import { useInteractionLock } from '@/components/Live'
 import { Assignee, PriorityBadge, StatusDot } from '@/components/primitives'
 import { ProjectBadges } from '@/components/ProjectBadges'
 import { ReleaseDialog, type StaleClaim } from '@/components/ReleaseDialog'
@@ -33,19 +35,35 @@ import { absoluteTime } from '@/lib/time'
 export function NowView({ projects }: { projects: Project[] }) {
   const navigate = useNavigate()
   const now = useTicker()
+  const qc = useQueryClient()
   const [releasing, setReleasing] = useState<StaleClaim[] | null>(null)
+  const [closing, setClosing] = useState<StaleClaim | null>(null)
+  useInteractionLock(closing !== null)
+  const stopReleasing = useCallback(() => setReleasing(null), [])
+  const stopClosing = useCallback(() => setClosing(null), [])
 
   const query = useQuery<NowResponse, ApiError>({
     queryKey: qk.now,
     queryFn: () => api.now(),
     // Cross-project, so no single db-invalidated covers it; a slow poll is the
-    // honest mechanism here. Held while a release is being confirmed, so the
-    // rows do not move under the dialog.
-    refetchInterval: releasing ? false : 20_000,
+    // honest mechanism here. Held while a release or close is being confirmed,
+    // so the rows do not move under the dialog.
+    refetchInterval: releasing || closing ? false : 20_000,
     staleTime: 10_000,
   })
 
-  const dialog = releasing && <ReleaseDialog claims={releasing} onClose={() => setReleasing(null)} />
+  const dialog = releasing ? (
+    <ReleaseDialog claims={releasing} onClose={stopReleasing} />
+  ) : (
+    closing && (
+      <CloseDialog
+        project={closing.project}
+        ids={[closing.id]}
+        onClose={stopClosing}
+        onClosed={() => void qc.invalidateQueries({ queryKey: qk.now })}
+      />
+    )
+  )
 
   if (query.isLoading) {
     return (
@@ -103,7 +121,13 @@ export function NowView({ projects }: { projects: Project[] }) {
             />
           ))
         )}
-        <StaleClaims list={staleClaims} now={now} onOpenIssue={openIssue} onRelease={setReleasing} />
+        <StaleClaims
+          list={staleClaims}
+          now={now}
+          onOpenIssue={openIssue}
+          onRelease={setReleasing}
+          onCloseIssue={setClosing}
+        />
       </div>
       {dialog}
     </Frame>
@@ -183,11 +207,13 @@ function StaleClaims({
   now,
   onOpenIssue,
   onRelease,
+  onCloseIssue,
 }: {
   list: NeedsYouEntry[]
   now: number
   onOpenIssue: (project: string, id: string) => void
   onRelease: (claims: StaleClaim[]) => void
+  onCloseIssue: (claim: StaleClaim) => void
 }) {
   return (
     <section className="mt-2 mb-5" aria-labelledby="now-stale-claims">
@@ -211,24 +237,62 @@ function StaleClaims({
       ) : (
         <ul className="space-y-0.5">
           {list.map((entry) => (
-            <li key={`${entry.project}/${entry.issue.id}`} className="flex items-center gap-1">
-              <div className="min-w-0 flex-1">
-                <NeedsYouRow entry={entry} now={now} onOpen={() => onOpenIssue(entry.project, entry.issue.id)} />
-              </div>
-              <button
-                type="button"
-                className="btn h-6 shrink-0 text-[11.5px]"
-                aria-label={`Release ${entry.issue.id}`}
-                title={`Release ${entry.issue.id}: set it back to open and clear the assignee`}
-                onClick={() => onRelease([claimOf(entry)])}
-              >
-                release
-              </button>
-            </li>
+            <StaleClaimRow
+              key={`${entry.project}/${entry.issue.id}`}
+              entry={entry}
+              now={now}
+              onOpen={() => onOpenIssue(entry.project, entry.issue.id)}
+              onRelease={() => onRelease([claimOf(entry)])}
+              onCloseIssue={() => onCloseIssue(claimOf(entry))}
+            />
           ))}
         </ul>
       )}
     </section>
+  )
+}
+
+function StaleClaimRow({
+  entry,
+  now,
+  onOpen,
+  onRelease,
+  onCloseIssue,
+}: {
+  entry: NeedsYouEntry
+  now: number
+  onOpen: () => void
+  onRelease: () => void
+  onCloseIssue: () => void
+}) {
+  const { id } = entry.issue
+  const writeBlock = useWriteBlock(entry.project)
+  return (
+    <li className="flex items-center gap-1">
+      <div className="min-w-0 flex-1">
+        <NeedsYouRow entry={entry} now={now} onOpen={onOpen} />
+      </div>
+      <button
+        type="button"
+        className="btn h-6 shrink-0 text-[11.5px]"
+        aria-label={`Release ${id}`}
+        title={`Release ${id}: set it back to open and clear the assignee`}
+        onClick={onRelease}
+      >
+        release
+      </button>
+      <button
+        type="button"
+        className="btn h-6 shrink-0 text-[11.5px]"
+        aria-label={`Close ${id}`}
+        aria-disabled={writeBlock ? true : undefined}
+        title={writeBlock ?? `Close ${id} with a reason`}
+        style={writeBlock ? { opacity: 0.5, cursor: 'not-allowed' } : undefined}
+        onClick={writeBlock ? undefined : onCloseIssue}
+      >
+        close
+      </button>
+    </li>
   )
 }
 

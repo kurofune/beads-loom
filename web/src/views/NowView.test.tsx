@@ -2,7 +2,7 @@ import { act } from 'react'
 import { Route, Routes, useParams } from 'react-router-dom'
 import { onlineManager } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { NeedsYouEntry, NowEntry, NowIssue, NowResponse } from '@/api/types'
+import type { IssueDetail, NeedsYouEntry, NowEntry, NowIssue, NowResponse, Project } from '@/api/types'
 import { testProject } from '@/test/projects'
 import { renderWithProjects, until, type Rendered } from '@/test/render'
 import { NowView } from './NowView'
@@ -52,14 +52,14 @@ afterEach(() => {
 
 type Routes = Record<string, () => { status: number; body: unknown } | 'pending'>
 
-async function renderNow(body: NowResponse, routes: Routes = {}) {
+async function renderNow(body: NowResponse, routes: Routes = {}, projects: Project[] = [forge, loom]) {
   view = await renderWithProjects(
     <Routes>
-      <Route path="/now" element={<NowView projects={[forge, loom]} />} />
+      <Route path="/now" element={<NowView projects={projects} />} />
       <Route path="/:project/issue/:id" element={<Opened />} />
     </Routes>,
     {
-      projects: [forge, loom],
+      projects,
       path: '/now',
       routes: { '/api/now': () => ({ status: 200, body }), ...routes },
     },
@@ -92,6 +92,28 @@ function releaseCalls(): { path: string; body: unknown }[] {
     .mock.calls.filter(([input, init]) => String(input).endsWith('/release') && init?.method === 'POST')
     .map(([input, init]) => ({ path: String(input), body: JSON.parse(String(init?.body)) as unknown }))
 }
+
+/** POSTs fetch saw to a close endpoint, as path and decoded body. */
+function closeCalls(): { path: string; body: unknown }[] {
+  return vi
+    .mocked(fetch)
+    .mock.calls.filter(([input, init]) => String(input).endsWith('/close') && init?.method === 'POST')
+    .map(([input, init]) => ({ path: String(input), body: JSON.parse(String(init?.body)) as unknown }))
+}
+
+const closed = (id: string) => ({ status: 200, body: { id, status: 'closed' } as IssueDetail })
+
+/** Types into the dialog's reason field the way React sees a keystroke. */
+function typeReason(text: string) {
+  const field = dialog()!.querySelector<HTMLInputElement>('input')!
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+  act(() => {
+    setter.call(field, text)
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
+
+const staleRow = (id: string) => [...staleSection()!.querySelectorAll('li')].find((li) => li.textContent?.includes(id))
 
 const released = (id: string) => ({ status: 200, body: { id, status: 'open', assignee: '' } })
 /** What the server answers when bd released the ticket but reading it back failed. */
@@ -475,6 +497,160 @@ describe('NowView', () => {
         window.dispatchEvent(new Event('online'))
       })
     }
+  })
+
+  it('closes a stale claim from its row through the close dialog, in the row’s own project', async () => {
+    const before: NowResponse = {
+      entries: [],
+      needsYou: [
+        need('loom', 'loom-3', 'in_progress', ['stale'], minutesAgo(3000)),
+        need('forge', 'forge-7', 'implementing', ['stale'], minutesAgo(2000)),
+      ],
+      skipped: [],
+    }
+    const after: NowResponse = { ...before, needsYou: [before.needsYou[0]!] }
+    let isClosed = false
+    await renderNow(before, {
+      '/api/now': () => ({ status: 200, body: isClosed ? after : before }),
+      '/api/projects/forge/issues/forge-7/close': () => {
+        isClosed = true
+        return closed('forge-7')
+      },
+    })
+
+    const row = staleRow('forge-7')!
+    const release = buttonIn(row, 'release')!
+    const close = buttonIn(row, 'close')!
+    expect(close.previousElementSibling).toBe(release)
+    await click(close)
+
+    const box = dialog()!
+    expect(box.querySelector('h2')?.textContent).toBe('Close forge-7')
+    expect(box.textContent).toContain('Reason')
+    expect(closeCalls()).toHaveLength(0)
+    expect(view!.container.querySelector('[data-opened]')).toBeNull()
+
+    typeReason('superseded by forge-9')
+    await click(buttonIn(box, 'Close issue'))
+    await until(() => dialog() === null)
+    expect(closeCalls()).toEqual([
+      { path: '/api/projects/forge/issues/forge-7/close', body: { reason: 'superseded by forge-9' } },
+    ])
+    expect(releaseCalls()).toHaveLength(0)
+
+    await until(() => !staleSection()!.textContent?.includes('forge-7'))
+    expect(staleSection()!.textContent).toContain('loom-3')
+    expect(staleSection()!.querySelector('[data-count]')?.textContent).toBe('1')
+    expect(view!.container.querySelector('[data-opened]')).toBeNull()
+  })
+
+  it('sends no close when the close dialog is cancelled', async () => {
+    await renderNow({
+      entries: [],
+      needsYou: [need('loom', 'loom-3', 'in_progress', ['stale'], minutesAgo(2000))],
+      skipped: [],
+    })
+    await click(buttonIn(staleSection(), 'close'))
+    await click(buttonIn(dialog(), 'Cancel'))
+    expect(dialog()).toBeNull()
+    expect(closeCalls()).toHaveLength(0)
+    expect(staleSection()!.textContent).toContain('loom-3')
+  })
+
+  it('disables close on a read-only project’s stale row, naming why, and leaves other projects’ rows alone', async () => {
+    const reason = 'Loom and bd disagree on this project’s database'
+    const readOnlyForge: Project = { ...forge, writable: false, writeReason: reason }
+    await renderNow(
+      {
+        entries: [],
+        needsYou: [
+          need('forge', 'forge-7', 'implementing', ['stale'], minutesAgo(2500)),
+          need('loom', 'loom-3', 'in_progress', ['stale'], minutesAgo(2000)),
+        ],
+        skipped: [],
+      },
+      {},
+      [readOnlyForge, loom],
+    )
+    const blocked = buttonIn(staleRow('forge-7'), 'close')!
+    expect(blocked.getAttribute('aria-disabled')).toBe('true')
+    expect(blocked.title).toBe(reason)
+    expect(blocked.getAttribute('aria-label')).toBe('Close forge-7')
+    // Still in the tab order, so a keyboard user can reach it and hear why.
+    expect(blocked.disabled).toBe(false)
+    expect(blocked.tabIndex).toBe(0)
+    act(() => blocked.focus())
+    expect(document.activeElement).toBe(blocked)
+    await click(blocked)
+    expect(dialog()).toBeNull()
+    expect(closeCalls()).toHaveLength(0)
+    expect(view!.container.querySelector('[data-opened]')).toBeNull()
+
+    const open = buttonIn(staleRow('loom-3'), 'close')!
+    expect(open.hasAttribute('aria-disabled')).toBe(false)
+    expect(open.title).toContain('loom-3')
+  })
+
+  it('opens neither ticket from the close or release button, and names both by the ticket id', async () => {
+    await renderNow({
+      entries: [],
+      needsYou: [need('forge', 'forge-2', 'in_progress', ['stale'], minutesAgo(2000))],
+      skipped: [],
+    })
+    const row = staleRow('forge-2')!
+    const close = buttonIn(row, 'close')!
+    const release = buttonIn(row, 'release')!
+    for (const b of [close, release]) {
+      expect(b.tagName).toBe('BUTTON')
+      expect(b.disabled).toBe(false)
+      expect(b.tabIndex).toBe(0)
+      expect(b.getAttribute('aria-label')).toContain('forge-2')
+    }
+    expect(close.getAttribute('aria-label')).toBe('Close forge-2')
+    expect(release.getAttribute('aria-label')).toBe('Release forge-2')
+
+    await click(close)
+    expect(dialog()?.querySelector('h2')?.textContent).toBe('Close forge-2')
+    await click(buttonIn(dialog(), 'Cancel'))
+    await click(release)
+    expect(dialog()?.querySelector('h2')?.textContent).toBe('Release forge-2?')
+    await click(buttonIn(dialog(), 'Cancel'))
+
+    expect(view!.container.querySelector('[data-opened]')).toBeNull()
+    expect(staleSection()).toBeTruthy()
+  })
+
+  it('keeps focus where the user put it in the close and release dialogs while the clock ticks', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    vi.setSystemTime(T0)
+    await renderNow({
+      entries: [],
+      needsYou: [need('forge', 'forge-2', 'in_progress', ['stale'], minutesAgo(5))],
+      skipped: [],
+    })
+    const row = staleRow('forge-2')!
+    const tick = async () => {
+      await act(async () => {
+        vi.advanceTimersByTime(3_000)
+      })
+    }
+
+    await click(buttonIn(row, 'close'))
+    for (const label of ['wontfix', 'Cancel']) {
+      const target = buttonIn(dialog(), label)!
+      act(() => target.focus())
+      const before = row.textContent
+      await tick()
+      expect(row.textContent).not.toBe(before)
+      expect(document.activeElement).toBe(target)
+    }
+    await click(buttonIn(dialog(), 'Cancel'))
+
+    await click(buttonIn(row, 'release'))
+    const cancel = buttonIn(dialog(), 'Cancel')!
+    act(() => cancel.focus())
+    await tick()
+    expect(document.activeElement).toBe(cancel)
   })
 
   it('names a step status on a project row, but not in_progress', async () => {
