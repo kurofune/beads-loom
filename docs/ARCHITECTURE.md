@@ -335,6 +335,7 @@ POST /api/projects/{p}/memories             → {content, key?} via bd remember 
 PUT  /api/projects/{p}/memories/{key}       → {content} via bd remember --key (create or replace) → {key, content}
 DELETE /api/projects/{p}/memories/{key}     → bd forget → {deleted, key}; 404 if no such memory
 GET  /api/now                               → cross-project {entries: working beads (in_progress, hooked, custom wip) [{project, issue, inStatusSince, stale}], needsYou: [{project, issue, reasons: human|blocked|stale, since}], skipped}
+GET  /api/shipped?since=<RFC 3339>         → cross-project {tickets: closed at/after since, at most 7 days before the db clock (the default), newest first, max 300 [{project, id, title, type, priority, closedAt, closeReason, parent {id,title}|null, commits (count by the /commits rule, one git log per project; null when git finds no repository, or when it could not read one), followUps [{id,title,status}] (discovered-from)}], since, more, skipped, commitsFailed (projects whose history could not be read: git missing, a repository git refuses such as a worktree whose main checkout moved, or a timeout)}
 GET  /api/events                            → SSE stream (db-invalidated | project-health | projects-changed | run-* | bead-state)
 
 # discovery (POSTs 404 when discovery is disabled; GET always answers)

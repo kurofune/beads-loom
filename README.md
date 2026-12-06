@@ -294,7 +294,7 @@ no body — that requirement is what forces a CORS preflight and is the backbone
 of the CSRF defence.
 
 ```
-GET    /api/health · /api/projects · /api/now · /api/events (SSE)
+GET    /api/health · /api/projects · /api/now · /api/shipped · /api/events (SSE)
 GET    /api/projects/{p}/issues · /issues/{id} · /issues/{id}/commits · /commits/{sha} · /stats · /dolt · /graph · /stale · /query
 POST   /api/projects/{p}/issues · /issues/bulk · /issues/close · /deps · /dolt/{push,pull}
 PATCH  /api/projects/{p}/issues/{id}

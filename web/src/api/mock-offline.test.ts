@@ -56,6 +56,7 @@ describe('mock mode', () => {
       doltStatus: () => api.doltStatus(project),
       doltSync: () => api.doltSync(project, 'push'),
       now: () => api.now(),
+      shipped: () => api.shipped(),
       runs: () => api.runs(project),
       run: () => api.run(project, 'run-1'),
       runLog: () => api.runLog(project, 'run-1'),

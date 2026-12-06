@@ -421,6 +421,18 @@ func TestCommitChangesAre404ForWhatIsNotACommitOfTheProject(t *testing.T) {
 	}
 }
 
+func TestCommitChangesAre404WithoutGitInstalled(t *testing.T) {
+	repo := newGitRepo(t)
+	repo.write("a.txt", "a\n")
+	sha := repo.commit("root")
+	s := newCommitsServer(t, repo.dir)
+	t.Setenv("PATH", t.TempDir())
+	code, raw, _ := getChanges(t, s, changesPath(sha))
+	if code != http.StatusNotFound {
+		t.Fatalf("status %d, body %s; want 404", code, raw)
+	}
+}
+
 func TestCommitChangesInASHA256Repository(t *testing.T) {
 	isolateGit(t)
 	repo := &gitRepo{t: t, dir: t.TempDir(), at: time.Date(2026, 7, 1, 9, 0, 0, 0, time.UTC)}

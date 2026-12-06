@@ -10,9 +10,11 @@ import { useInteractionLock } from '@/components/Live'
 import { Assignee, PriorityBadge, StatusDot } from '@/components/primitives'
 import { ProjectBadges } from '@/components/ProjectBadges'
 import { ReleaseDialog, type StaleClaim } from '@/components/ReleaseDialog'
+import { SectionHeading } from '@/components/SectionHeading'
 import { splitNeedsYou } from '@/lib/stale'
 import { formatDuration } from '@/lib/time'
 import { absoluteTime } from '@/lib/time'
+import { NowShipped } from './NowShipped'
 
 /**
  * Now — what was asked of you, what the agents are doing, and which claims went
@@ -25,7 +27,8 @@ import { absoluteTime } from '@/lib/time'
  * identical otherwise and mean opposite things.
  *
  * "Asked of you" leads and never disappears: an empty list is itself the answer
- * to "is anything waiting on me?". Stale claims sit apart, after the working
+ * to "is anything waiting on me?". "Shipped" follows it: what closed since the
+ * owner last reviewed, which is what the owner opens Loom for. Stale claims sit apart, after the working
  * list: an agent's session ending is housekeeping, and two dozen of them must
  * not bury the one ticket that asks for a person.
  *
@@ -98,6 +101,7 @@ export function NowView({ projects }: { projects: Project[] }) {
     <Frame skipped={data?.skipped ?? []}>
       <div className="h-full overflow-y-auto px-4 py-3">
         <AskedOfYou list={askedOfYou} now={now} onOpenIssue={openIssue} />
+        <NowShipped now={now} onOpenIssue={openIssue} />
         {entries.length === 0 ? (
           <EmptyState
             title="No agents working right now"
@@ -293,31 +297,6 @@ function StaleClaimRow({
         close
       </button>
     </li>
-  )
-}
-
-function SectionHeading({
-  id,
-  title,
-  count,
-  children,
-}: {
-  id: string
-  title: string
-  count: number
-  children?: React.ReactNode
-}) {
-  return (
-    <header className="mb-1.5 flex items-center gap-2">
-      <h2 id={id} className="text-[11.5px] font-semibold text-ink">
-        {title}
-      </h2>
-      <span className="mono text-[10.5px] text-faint" data-count="">
-        {count}
-      </span>
-      <span className="hairline ml-1 flex-1 opacity-60" aria-hidden="true" />
-      {children}
-    </header>
   )
 }
 

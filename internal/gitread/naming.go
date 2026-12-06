@@ -17,9 +17,13 @@ import (
 // data: empty, flag-shaped, or holding whitespace or control characters.
 var ErrInvalidID = errors.New("invalid bead id")
 
-// ErrNoRepository means the workdir is not inside a git repository, or git is
-// not installed, so there is no history to read.
+// ErrNoRepository means git looked for a repository at and above the workdir
+// and found none, or the workdir is gone, so there is no history to read.
 var ErrNoRepository = errors.New("no git repository")
+
+// ErrGitUnavailable means the git executable could not be started, so whether
+// the workdir has a repository is unknown.
+var ErrGitUnavailable = errors.New("git executable unavailable")
 
 // ValidBeadID reports whether id may be searched for in commit messages.
 func ValidBeadID(id string) bool {
@@ -51,7 +55,7 @@ func (c *Client) CommitsNaming(ctx context.Context, workdir, id string, limit in
 	if err != nil {
 		return nil, err
 	}
-	records, err := splitNamingLog(stdout)
+	records, err := splitLog(stdout, namingLogFields)
 	if err != nil {
 		return nil, err
 	}
@@ -84,20 +88,21 @@ func (c *Client) CommitsNaming(ctx context.Context, workdir, id string, limit in
 // commit for CommitsNaming: sha, author date, author name and raw message.
 const namingLogFields = 4
 
-// splitNamingLog splits `git log -z` output whose format separates fields with
-// NUL. Git prints a commit message only up to its first NUL byte, so NUL never
-// occurs inside a field and every NUL is a field or record boundary.
-func splitNamingLog(stdout string) ([][]string, error) {
+// splitLog splits `git log -z` output whose format separates each commit's
+// perCommit fields with NUL. Git prints a commit message only up to its first
+// NUL byte, so NUL never occurs inside a field and every NUL is a field or
+// record boundary.
+func splitLog(stdout string, perCommit int) ([][]string, error) {
 	if stdout == "" {
 		return nil, nil
 	}
 	fields := strings.Split(stdout, "\x00")
-	if len(fields)%namingLogFields != 0 {
+	if len(fields)%perCommit != 0 {
 		return nil, fmt.Errorf("parse git log: %d fields is not a whole number of commits", len(fields))
 	}
-	records := make([][]string, 0, len(fields)/namingLogFields)
-	for i := 0; i < len(fields); i += namingLogFields {
-		records = append(records, fields[i:i+namingLogFields])
+	records := make([][]string, 0, len(fields)/perCommit)
+	for i := 0; i < len(fields); i += perCommit {
+		records = append(records, fields[i:i+perCommit])
 	}
 	return records, nil
 }
@@ -115,35 +120,64 @@ func hexObjectID(sha string) bool {
 }
 
 // requireRepository fails with ErrNoRepository when the workdir alone selects
-// no git repository, and with the git failure when git cannot read it.
+// no git repository, with ErrGitUnavailable when git cannot be started, and
+// with the git failure when git cannot read the repository it found.
 func (c *Client) requireRepository(ctx context.Context, workdir string) error {
 	_, stderr, err := c.runInWorkdirRepository(ctx, workdir, "rev-parse", "--git-dir")
-	if err == nil {
+	switch {
+	case err == nil:
 		return nil
-	}
-	if ctx.Err() == nil && noRepository(workdir, stderr, err) {
+	case ctx.Err() != nil:
+		return err
+	case gitNotStarted(err):
+		return fmt.Errorf("%w: %w", ErrGitUnavailable, err)
+	case noRepository(workdir, stderr, err):
 		return fmt.Errorf("%w: %w", ErrNoRepository, err)
 	}
 	return err
 }
 
-// noRepository reports whether a failed git read means there is no repository
-// to read: git is missing, the workdir is gone, or git found no repository at
-// or above the workdir. Any other refusal, such as a malformed configuration,
-// is a read failure.
-func noRepository(workdir, stderr string, err error) bool {
-	if errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist) {
-		return true
+// gitNotStarted reports whether err is the git executable failing to start
+// because it is not on PATH or not at its configured path.
+func gitNotStarted(err error) bool {
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		return false
 	}
+	return errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist)
+}
+
+// noRepository reports whether a git that ran and failed means there is no
+// repository to read: the workdir is gone, or git's discovery found no
+// repository at or above the workdir. A .git file whose pointer is broken, as
+// in a linked worktree whose main checkout moved, is a repository git cannot
+// read, not an absent one: git names the bad path after a colon ("not a git
+// repository: /old/.git/worktrees/wt", or "(null)") or reports the gitfile.
+// Any other refusal, such as a malformed configuration, is a read failure.
+func noRepository(workdir, stderr string, err error) bool {
 	var exitErr *exec.ExitError
 	if !errors.As(err, &exitErr) {
 		return false
 	}
-	if strings.Contains(stderr, "not a git repository") {
+	if discoveryFoundNone(stderr) {
 		return true
 	}
 	_, statErr := os.Stat(workdir)
 	return errors.Is(statErr, fs.ErrNotExist)
+}
+
+// discoveryFoundNone reports whether git's diagnostic is the one discovery
+// prints when no directory at or above the workdir holds a repository:
+// "fatal: not a git repository (or any of the parent directories): .git".
+func discoveryFoundNone(stderr string) bool {
+	const notARepository = "not a git repository"
+	for line := range strings.Lines(stderr) {
+		_, rest, found := strings.Cut(line, notARepository)
+		if found && !strings.HasPrefix(rest, ":") {
+			return true
+		}
+	}
+	return false
 }
 
 // NamesID reports whether message names id as a whole id: the rune before it
@@ -195,3 +229,56 @@ func wholeIDAfter(after string) bool {
 	next, _ := utf8.DecodeRuneInString(after[size:])
 	return !(unicode.IsLetter(next) || unicode.IsDigit(next))
 }
+
+// CountCommitsNaming counts, for each of ids, the commits CommitsNaming would
+// list for it, uncapped: non-merge commits on any ref whose message names the
+// id as a whole id. It reads git once for the whole set, so the cost does not
+// grow with the number of ids. Every id is a key of the answer, at 0 when no
+// commit names it.
+func (c *Client) CountCommitsNaming(ctx context.Context, workdir string, ids []string) (map[string]int, error) {
+	counts := make(map[string]int, len(ids))
+	for _, id := range ids {
+		if !ValidBeadID(id) {
+			return nil, fmt.Errorf("%w: %q", ErrInvalidID, id)
+		}
+		counts[id] = 0
+	}
+	if err := c.requireRepository(ctx, workdir); err != nil {
+		return nil, err
+	}
+	if len(ids) == 0 {
+		return counts, nil
+	}
+	args := []string{
+		"log", "--all", "--no-merges", "-z", "--encoding=UTF-8", "--no-show-signature",
+		"--fixed-strings",
+	}
+	for id := range counts {
+		args = append(args, "--grep="+id)
+	}
+	args = append(args, "--pretty=format:%H%x00%B")
+	stdout, _, err := c.runInWorkdirRepository(ctx, workdir, args...)
+	if err != nil {
+		return nil, err
+	}
+	records, err := splitLog(stdout, countLogFields)
+	if err != nil {
+		return nil, err
+	}
+	for _, record := range records {
+		if !hexObjectID(record[0]) {
+			return nil, fmt.Errorf("parse git log: commit id %q is not hexadecimal", record[0])
+		}
+		message := record[1]
+		for id := range counts {
+			if NamesID(message, id) {
+				counts[id]++
+			}
+		}
+	}
+	return counts, nil
+}
+
+// countLogFields is the number of NUL-separated fields git log writes per
+// commit for CountCommitsNaming: sha and raw message.
+const countLogFields = 2

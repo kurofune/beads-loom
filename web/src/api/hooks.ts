@@ -57,6 +57,7 @@ export const qk = {
   sweep: (project: string) => ['sweep', project] as const,
   memories: (project: string) => ['memories', project] as const,
   now: ['now'] as const,
+  shipped: (window: string, marker: number | null) => ['shipped', window, marker] as const,
 }
 
 /**

@@ -153,6 +153,30 @@ describe('issueCommits', () => {
   })
 })
 
+describe('shipped', () => {
+  it('answers in mock mode with what the ticket and its commits fixtures say', async () => {
+    const { mockClient } = await import('./fixtures')
+    const { tickets } = await mockClient.shipped()
+    expect(tickets.length).toBeGreaterThan(0)
+    const counts = new Set(tickets.map((t) => t.commits))
+    expect(counts).toContain(0)
+    expect(counts).toContain(null)
+    expect(tickets.some((t) => t.followUps.length > 0)).toBe(true)
+    for (const t of tickets) {
+      const listed = await mockClient.issueCommits(t.project, t.id)
+      expect([t.id, t.commits]).toEqual([t.id, listed.available ? listed.commits.length : null])
+      const detail = await mockClient.issue(t.project, t.id)
+      expect([t.id, t.closeReason]).toEqual([t.id, detail.closeReason])
+      const closing = detail.events.find((e) => e.type === 'closed')
+      expect([t.id, closing?.comment]).toEqual([t.id, t.closeReason])
+      for (const f of t.followUps) {
+        const follow = await mockClient.issue(t.project, f.id)
+        expect(follow.deps.discoveredFrom.map((d) => d.id)).toContain(t.id)
+      }
+    }
+  })
+})
+
 describe('commitChanges', () => {
   it("reads a commit's changes from the project's commits route", async () => {
     const sha = 'b'.repeat(40)

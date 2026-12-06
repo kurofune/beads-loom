@@ -61,7 +61,7 @@ func (s *Server) handleIssueCommits(w http.ResponseWriter, r *http.Request) {
 
 	found, err := s.commits.CommitsNaming(r.Context(), workdir, id, MaxIssueCommits)
 	switch {
-	case errors.Is(err, gitread.ErrNoRepository):
+	case errors.Is(err, gitread.ErrNoRepository), errors.Is(err, gitread.ErrGitUnavailable):
 		writeJSON(w, http.StatusOK, issueCommitsResponse{Commits: []issueCommit{}})
 		return
 	case err != nil:
@@ -134,6 +134,9 @@ func (s *Server) handleCommitChanges(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, gitread.ErrNoRepository):
 		writeError(w, http.StatusNotFound, "project has no git repository: "+project)
+		return
+	case errors.Is(err, gitread.ErrGitUnavailable):
+		writeError(w, http.StatusNotFound, "git is not available to read project: "+project)
 		return
 	case errors.Is(err, gitread.ErrNoCommit):
 		writeError(w, http.StatusNotFound, "no such commit: "+sha)

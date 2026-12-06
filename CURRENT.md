@@ -2,7 +2,7 @@
 
 **Mode:** post-launch.
 **Goal:** keep Loom working for any beads user: public CI green, review follow-ups worked down.
-**Last change:** loom-fxfo: the djinn harness files left the repo (AGENTS.md block, `.djinn/` seats and lead files, generated skills and agents, the needs-you hook); `docs/SCARS.md` holds the UI scars.
+**Last change:** lm-85b: Now has a Shipped section under Asked of you, fed by `GET /api/shipped` (closed tickets since a review marker kept in the browser, with close reason, parent, commit count and follow-ups).
 
 ## State
 

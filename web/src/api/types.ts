@@ -887,6 +887,50 @@ export interface NowResponse {
   skipped: string[]
 }
 
+/* --- shipped --------------------------------------------------------------- */
+
+/** A ticket that has a discovered-from dependency on a shipped one. */
+export interface ShippedFollowUp {
+  id: string
+  title: string
+  status: IssueStatus
+}
+
+/** One ticket closed inside the Shipped window. */
+export interface ShippedTicket {
+  project: string
+  id: string
+  title: string
+  type: IssueType
+  priority: Priority
+  closedAt: string
+  closeReason: string
+  /** The parent-child parent, usually the epic; null when it has none. */
+  parent: { id: string; title: string } | null
+  /** Commits whose message names the id, by the rule /issues/{id}/commits
+   *  uses; null when the project has no git repository, or when its history
+   *  could not be read (the project is then in `commitsFailed`). */
+  commits: number | null
+  followUps: ShippedFollowUp[]
+}
+
+/** GET /api/shipped?since=<RFC 3339>. */
+export interface ShippedResponse {
+  /** Newest closed first, at most 300. */
+  tickets: ShippedTicket[]
+  /** The window start as the server applied it: the requested time, raised to
+   *  seven days before the database clock. Null when no project was read. */
+  since: string | null
+  /** True when the window held more than the 300 listed. */
+  more: boolean
+  /** Projects this answer excludes because they could not be read. */
+  skipped: string[]
+  /** Projects with a git repository that could not be read for this answer
+   *  (git refused it or the deadline ran out): their tickets' `commits` is
+   *  null for that reason, not for want of a repository. */
+  commitsFailed: string[]
+}
+
 /* ===========================================================================
  * Graph, query, stale — phase 5
  * ========================================================================= */

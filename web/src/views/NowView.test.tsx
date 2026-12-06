@@ -61,7 +61,11 @@ async function renderNow(body: NowResponse, routes: Routes = {}, projects: Proje
     {
       projects,
       path: '/now',
-      routes: { '/api/now': () => ({ status: 200, body }), ...routes },
+      routes: {
+        '/api/now': () => ({ status: 200, body }),
+        '/api/shipped': () => ({ status: 200, body: { tickets: [], since: null, more: false, skipped: [] } }),
+        ...routes,
+      },
     },
   )
   await until(() => Boolean(askedSection()))

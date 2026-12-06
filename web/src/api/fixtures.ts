@@ -31,6 +31,8 @@ import type {
   NowEntry,
   NowIssue,
   NowResponse,
+  ShippedResponse,
+  ShippedTicket,
   Priority,
   Project,
   ProjectSchema,
@@ -715,14 +717,14 @@ function detail(project: string, id: string): IssueDetail | undefined {
     acceptanceCriteria: '',
     design: '',
     notes: '',
-    closeReason: base.status === 'closed' ? 'fixed' : '',
+    closeReason: mockCloseReason(base),
     owner: 'Nate Gross',
     ...MARKDOWN_BLURB[id],
     deps: {
       blocks,
       blockedBy,
       children: children.map(ref),
-      discoveredFrom: id === 'loom-y1y' ? [ref(all.find((i) => i.id === 'loom-3ft.2')!)] : [],
+      discoveredFrom: all.filter((i) => MOCK_DISCOVERED_FROM[id] === i.id).map(ref),
       parent: parent ? ref(parent) : null,
     },
     comments:
@@ -820,7 +822,7 @@ function mockEvents(base: Issue): IssueEvent[] {
             actor: 'djinn-worker-2',
             oldValue: 'in_progress',
             newValue: 'closed',
-            comment: 'fixed',
+            comment: mockCloseReason(base),
             created: base.closed,
           },
         ]
@@ -1007,6 +1009,76 @@ function mockNow(): NowResponse {
   return { entries, needsYou, skipped: PROJECTS.filter((p) => !p.reachable).map((p) => p.name) }
 }
 
+const SHIPPED_REACH_MS = 7 * 24 * 60 * 60_000
+
+/** Each fixture ticket's discovered-from target, the one table the detail and Shipped both read. */
+const MOCK_DISCOVERED_FROM: Record<string, string> = { 'loom-y1y': 'loom-3ft.2', 'loom-323': 'loom-3ft.2' }
+
+/** Close reasons longer than the default, for fixtures that show one off. */
+const MOCK_CLOSE_REASONS: Record<string, string> = {
+  'loom-3ft.1':
+    'Shipped in 4c1e9a2: the registry resolves each project from its port file and metadata, pings the server, and reports an unreachable project with a reason instead of failing the request.\nFollow-ups filed for the stale-port case and the refetch race.',
+}
+
+/**
+ * A fixture ticket's close reason: what closeIssue stored, else its entry in
+ * MOCK_CLOSE_REASONS, else 'fixed'; empty while open or when the fixture is
+ * one closed with no reason.
+ */
+function mockCloseReason(issue: Issue): string {
+  if (issue.status !== 'closed' || issue.missingCloseReason) return ''
+  const stored = (issue as Issue & { closeReason?: string }).closeReason
+  return stored || MOCK_CLOSE_REASONS[issue.id] || 'fixed'
+}
+
+/**
+ * GET /api/shipped over the fixture projects: closed issues inside the window,
+ * newest first. Each ticket's reason, follow-ups and commit count come from
+ * what the detail and the commits fixtures answer for it, so Shipped and the
+ * ticket it opens agree.
+ */
+function mockShipped(since?: string): ShippedResponse {
+  const floor = Date.now() - SHIPPED_REACH_MS
+  const from = Math.max(floor, since ? Date.parse(since) : floor)
+  const tickets: ShippedTicket[] = []
+  for (const project of PROJECTS) {
+    if (!project.reachable) continue
+    const all = BY_PROJECT[project.name] ?? []
+    for (const issue of all) {
+      if (issue.status !== 'closed' || !issue.closed || Date.parse(issue.closed) < from) continue
+      const followUps = all
+        .filter((candidate) => MOCK_DISCOVERED_FROM[candidate.id] === issue.id)
+        .map(({ id, title, status }) => ({ id, title, status }))
+      const commits = mockIssueCommits(project.name, issue.id)
+      tickets.push({
+        project: project.name,
+        id: issue.id,
+        title: issue.title,
+        type: issue.type,
+        priority: issue.priority,
+        closedAt: issue.closed,
+        closeReason: mockCloseReason(issue),
+        parent: issue.parent ? { id: issue.parent.id, title: issue.parent.title } : null,
+        commits: commits?.available ? commits.commits.length : null,
+        followUps,
+      })
+    }
+  }
+  tickets.sort(
+    (a, b) =>
+      Date.parse(b.closedAt) - Date.parse(a.closedAt) ||
+      a.project.localeCompare(b.project) ||
+      a.id.localeCompare(b.id),
+  )
+  return {
+    tickets: tickets.slice(0, 300),
+    since: new Date(from).toISOString(),
+    more: tickets.length > 300,
+    skipped: PROJECTS.filter((p) => !p.reachable).map((p) => p.name),
+    commitsFailed: [],
+  }
+}
+
 const delay = <T,>(value: T): Promise<T> =>
   new Promise((resolve) => setTimeout(() => resolve(value), LATENCY_MS))
 
@@ -1145,14 +1217,21 @@ function mockSha(seed: string): string {
   return out.slice(0, 40)
 }
 
+/** Fixture projects whose workdir is not a git repository. */
+const MOCK_NO_GIT = new Set(['forge'])
+
+/** Finished fixture work no commit names, so the 'no commits' warning has a case. */
+const MOCK_UNCOMMITTED = new Set(['loom-w4d'])
+
 /**
  * Commits naming an issue. Open work has none yet; started and finished work
  * has the commits an agent would have left, the newest first.
  */
 function mockIssueCommits(project: string, id: string): IssueCommits | undefined {
   if (!PROJECTS.some((candidate) => candidate.name === project)) return undefined
+  if (MOCK_NO_GIT.has(project)) return { available: false, commits: [] }
   const found = (BY_PROJECT[project] ?? []).find((candidate) => candidate.id === id)
-  if (!found || found.status === 'open') return { available: true, commits: [] }
+  if (!found || found.status === 'open' || MOCK_UNCOMMITTED.has(id)) return { available: true, commits: [] }
   return {
     available: true,
     commits: [
@@ -1523,6 +1602,7 @@ export const mockClient: LoomClient = {
    * --------------------------------------------------------------------- */
 
   now: () => delay(mockNow()),
+  shipped: (since?: string) => delay(mockShipped(since)),
 
   runs: (project) =>
     delay({ runs: project === 'loom' ? [] : [MOCK_RUN, MOCK_EXTERNAL_RUN] }),

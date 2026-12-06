@@ -92,6 +92,7 @@ type Server struct {
 	deps     integration.Deps
 	git      sweep.GitReader
 	commits  CommitSearcher
+	counter  CommitCounter
 	changes  CommitChangesReader
 	sweepRun func(context.Context, string, string, string, int, bool) (sweep.Report, error)
 	// queryDB is the registry's per-project SQL accessor, held as a field so a
@@ -149,6 +150,11 @@ func New(opts Options) *Server {
 	} else {
 		s.commits = gitread.New(&gitread.ExecRunner{})
 	}
+	if counter, ok := s.git.(CommitCounter); ok {
+		s.counter = counter
+	} else {
+		s.counter = gitread.New(&gitread.ExecRunner{})
+	}
 	if reader, ok := s.git.(CommitChangesReader); ok {
 		s.changes = reader
 	} else {
@@ -191,6 +197,7 @@ func (s *Server) routes() chi.Router {
 		r.Get("/health", s.handleHealth)
 		r.Get("/projects", s.handleProjects)
 		r.Get("/now", s.handleNow)
+		r.Get("/shipped", s.handleShipped)
 		s.discoveryRoutes(r)
 		if s.hub != nil {
 			r.Get("/events", s.handleEvents)
