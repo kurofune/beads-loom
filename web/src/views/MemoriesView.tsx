@@ -17,6 +17,13 @@ import { filterMemories, memoryTotal } from '@/lib/memories'
 
 export const MEMORIES_INTRO = 'bd gives every agent session these notes at its start (bd prime).'
 
+const MEMORY_GRID =
+  'grid items-start gap-3 grid-cols-1 @min-[1100px]:grid-cols-2 @min-[1800px]:grid-cols-3'
+
+const MEMORY_CARD = 'min-w-0 rounded-md border border-line bg-raised px-3 py-2.5'
+
+const READING_WIDTH = 'max-w-[75ch] text-[12.5px] [overflow-wrap:anywhere]'
+
 /**
  * The project's bd memories: read every one, edit its content, delete it, or
  * add a new one. Every write goes through bd (`remember`, `forget`).
@@ -152,7 +159,7 @@ function ProjectMemories({ projectName, projects }: { projectName: string; proje
 
     return (
       <div className="h-full overflow-y-auto">
-        <div className="mx-auto max-w-[920px] px-5 py-4">
+        <div className="@container px-4 py-3">
           <p className="mb-3 text-[12px] leading-relaxed text-muted">{MEMORIES_INTRO}</p>
           <div className="mb-3 flex flex-wrap items-center gap-3">
             <label className="flex items-center">
@@ -189,7 +196,7 @@ function ProjectMemories({ projectName, projects }: { projectName: string; proje
               }
             />
           ) : (
-            <ul className="divide-y divide-line border-y border-line" aria-label="Memories">
+            <ul className={MEMORY_GRID} aria-label="Memories">
               {shown.map((memory) => (
                 <MemoryRow
                   key={memory.key}
@@ -307,7 +314,7 @@ function MemoryRow({
 }) {
   const editing = draft !== undefined
   return (
-    <li className="px-1 py-3" data-memory={memory.key}>
+    <li className={MEMORY_CARD} data-memory={memory.key}>
       <div className="mb-1.5 flex items-start gap-3">
         <h3 className="mono min-w-0 flex-1 text-[12px] font-medium text-ink [overflow-wrap:anywhere]">
           {memory.key}
@@ -352,7 +359,7 @@ function MemoryRow({
           onCancel={onCancel}
         />
       ) : (
-        <div className="text-[12.5px]">
+        <div className={READING_WIDTH} data-memory-prose>
           <FoldedProse value={memory.content} />
         </div>
       )}
@@ -402,16 +409,16 @@ function MemoryEditor({
     >
       <textarea
         ref={textareaRef}
-        className="field w-full resize-y py-1.5"
-        style={{ minHeight: 120 }}
+        className="field w-full resize-y py-1.5 [overflow-wrap:anywhere]"
+        style={{ minHeight: '10em', paddingInlineEnd: 'max(8px, calc(100% - 80ch))' }}
         aria-label={`Content of memory ${memoryKey}`}
         aria-invalid={blank || undefined}
         readOnly={saving}
         value={value}
         onChange={(event) => onChange(event.target.value)}
       />
-      <div className="mt-2 flex items-center justify-end gap-1.5">
-        <span className="mr-auto text-[11px] text-faint">
+      <div className="mt-2 flex flex-wrap items-center justify-end gap-1.5">
+        <span className="mr-auto min-w-0 text-[11px] text-faint [overflow-wrap:anywhere]">
           {blank ? (
             <span className="text-danger">A memory cannot be empty; delete it instead</span>
           ) : (
@@ -540,16 +547,22 @@ function WriteRefusal({ error }: { error: ApiError }) {
 
 function MemoriesSkeleton() {
   return (
-    <div aria-busy="true" aria-label="Loading memories" className="mx-auto max-w-[920px] space-y-5 px-5 py-4">
-      <div className="shimmer h-2.5 w-72 rounded-xs" />
-      {[3, 2, 4].map((lines, i) => (
-        <div key={i} className="space-y-2">
-          <div className="shimmer h-2.5 w-32 rounded-xs" />
-          {Array.from({ length: lines }).map((_, j) => (
-            <div key={j} className="shimmer h-2.5 rounded-xs" style={{ width: `${92 - j * 13}%` }} />
-          ))}
-        </div>
-      ))}
+    <div aria-busy="true" aria-label="Loading memories" className="@container h-full overflow-hidden px-4 py-3">
+      <div className="shimmer mb-3 h-2.5 w-72 max-w-full rounded-xs" />
+      <div className="mb-3 flex items-center gap-3">
+        <div className="shimmer h-7 w-[260px] max-w-full rounded-md" />
+        <div className="shimmer h-2.5 w-20 rounded-xs" />
+      </div>
+      <div className={MEMORY_GRID}>
+        {[3, 2, 4, 2, 3, 4].map((lines, i) => (
+          <div key={i} className={`${MEMORY_CARD} space-y-2`}>
+            <div className="shimmer h-2.5 w-32 max-w-full rounded-xs" />
+            {Array.from({ length: lines }).map((_, j) => (
+              <div key={j} className="shimmer h-2.5 rounded-xs" style={{ width: `${92 - j * 13}%` }} />
+            ))}
+          </div>
+        ))}
+      </div>
     </div>
   )
 }

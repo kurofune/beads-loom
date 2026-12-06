@@ -47,3 +47,21 @@ set (tinted ground and accent underline), which the owner turned down.
 | `controls-focus-toggle-<theme>.png` | The same controls with the pressed Closed toggle keyboard-focused |
 | `closed-chips-<theme>.png` | The Closed column's Today/7d/All chips with Today active |
 | `closed-chips-hover-focus-<theme>.png` | The same chips with Today keyboard-focused and 7d hovered |
+
+## `lm-e7s/` — the Memories view uses the window's width
+
+Captured with Playwright (headless Chromium, @1x) against a live `loom` binary
+serving a scratch beads project whose 13 memories were written with
+`bd remember`, two of them carrying a long unbroken hash and base64 payload.
+The sidebar takes 232 px, so a window's content width is its width less 264 px.
+The columns share the content width; the prose inside each card stops at 75ch
+(about 100 characters) and the editor's text at 80ch of its smaller font.
+
+| File | Shows |
+|---|---|
+| `memories-1000.png` | 736 px of content: one column of cards, aligned left with the intro, filter and count |
+| `memories-1500.png` | 1236 px: two columns, `dolt-phantoms` open in its editor, growing only its card |
+| `memories-2000.png` | 1736 px: still two columns, each card 862 px wide to the right edge, `clock-windows` being edited |
+| `memories-2200.png` | 1936 px: three columns, `release-runbook` folded and `tx-hash`, `webhook-signature` wrapped inside their cards |
+| `memories-1500-large-text.png` | The 1500 px view with every text size raised to 15–18 px and an editor open |
+| `memories-loading-2200.png` | The loading skeleton in the same three-column grid |

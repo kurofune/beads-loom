@@ -537,6 +537,73 @@ describe('MemoriesView', () => {
     expect(container.querySelector('[aria-busy="true"][aria-label="Loading memories"]')).not.toBeNull()
   })
 
+  it('lays the memories out as top-aligned cards, one to three columns by the content’s width', async () => {
+    const { container } = await renderMemories()
+    expect(container.innerHTML).not.toContain('920px')
+    expect(container.querySelector('.mx-auto')).toBeNull()
+
+    const list = container.querySelector<HTMLElement>('ul[aria-label="Memories"]')!
+    const classes = list.className.split(/\s+/)
+    expect(classes).toEqual(expect.arrayContaining(['grid', 'items-start']))
+    expect(classes).toEqual(
+      expect.arrayContaining(['grid-cols-1', '@min-[1100px]:grid-cols-2', '@min-[1800px]:grid-cols-3']),
+    )
+    expect(list.className).not.toMatch(/\d+ch/)
+
+    const content = list.closest('.\\@container')!
+    expect(content).not.toBeNull()
+    expect(content.contains(filterBox(container))).toBe(true)
+    expect(content.contains(container.querySelector('[data-total]'))).toBe(true)
+    expect(content.textContent).toContain(MEMORIES_INTRO)
+  })
+
+  it('reads and tabs through the cards in key order, each with its own edit and delete', async () => {
+    const { container } = await renderMemories()
+    expect(keys(container)).toEqual(['auth-jwt', 'dolt-phantoms', 'race-flag'])
+    expect(container.querySelector('[tabindex]:not([tabindex="0"]):not([tabindex="-1"])')).toBeNull()
+    const editButtons = [...container.querySelectorAll<HTMLButtonElement>('button[aria-label^="Edit memory"]')]
+    expect(editButtons.map((b) => b.closest<HTMLElement>('[data-memory]')?.dataset.memory)).toEqual(keys(container))
+    for (const card of rows(container)) {
+      expect(card.tagName).toBe('LI')
+      expect(button(card, `Delete memory ${card.dataset.memory}`)).toBeTruthy()
+    }
+  })
+
+  it('caps each card’s prose at a reading width and breaks an unbroken token inside the card', async () => {
+    const { container } = await renderMemories()
+    for (const card of rows(container)) {
+      const prose = card.querySelector<HTMLElement>('[data-memory-prose]')!
+      const classes = prose.className.split(/\s+/)
+      expect(classes.find((c) => c.startsWith('max-w-'))).toMatch(/^max-w-\[\d+ch\]$/)
+      expect(classes).toContain('[overflow-wrap:anywhere]')
+      expect(card.className.split(/\s+/)).toContain('min-w-0')
+    }
+  })
+
+  it('opens the editor inside its card, at the card’s full width', async () => {
+    const { container } = await renderMemories()
+    await click(button(container, 'Edit memory dolt-phantoms'))
+    const card = rows(container).find((r) => r.dataset.memory === 'dolt-phantoms')!
+    const textarea = card.querySelector('textarea')!
+    expect(textarea.className.split(/\s+/)).toEqual(expect.arrayContaining(['w-full', '[overflow-wrap:anywhere]']))
+    expect(textarea.style.paddingInlineEnd).toMatch(/\d+ch/)
+    expect(button(card, 'Save memory dolt-phantoms')).toBeTruthy()
+    expect(card.parentElement?.className.split(/\s+/)).toContain('items-start')
+  })
+
+  it('lays the loading skeleton out in the same grid as the cards', async () => {
+    const loading = await renderMemories({ onList: () => 'pending' })
+    const skeleton = loading.container.querySelector<HTMLElement>('[aria-busy="true"]')!
+    const skeletonGrid = [...skeleton.querySelectorAll<HTMLElement>('div')].find((d) => d.className.includes('@min-[1100px]:'))
+    expect(skeleton.innerHTML).not.toContain('920px')
+    act(() => root?.unmount())
+    root = undefined
+    document.body.replaceChildren()
+
+    const { container } = await renderMemories()
+    expect(skeletonGrid?.className).toBe(container.querySelector('ul[aria-label="Memories"]')?.className)
+  })
+
   it('shows bd’s error with a retry when the read fails', { timeout: 10_000 }, async () => {
     let fail = true
     const { container } = await renderMemories({
