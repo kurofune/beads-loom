@@ -273,7 +273,7 @@ describe('BoardView', () => {
         (header) => header.querySelector('.dot + span')?.textContent,
       )
 
-    it('shows a project\'s wip steps between In progress and Blocked, empty ones included', async () => {
+    it('shows a project\'s wip steps between In progress and Closed, empty ones included', async () => {
       const steps: ProjectSchema = {
         ...BUILTIN_SCHEMA,
         statuses: [
@@ -302,7 +302,6 @@ describe('BoardView', () => {
         'Checking',
         'Reviewing',
         'Landing',
-        'Blocked',
         'Closed',
       ])
       expect(container.querySelector('div[data-status="implementing"] [data-card="building"]')).not.toBeNull()
@@ -310,10 +309,151 @@ describe('BoardView', () => {
       expect(columnHeader(container, 'checking')).toContain('0')
     })
 
-    it('keeps the four built-in columns for a project with no custom statuses', async () => {
+    it('keeps the three built-in columns for a project with no custom statuses', async () => {
       const container = await renderBoard([issue({ id: 'todo' }), issue({ id: 'wip', status: 'in_progress' })])
 
+      expect(columnOrder(container)).toEqual(['Open', 'In progress', 'Closed'])
+    })
+  })
+
+  /**
+   * lm-2lh: a ticket waiting on a dependency keeps status `open`, so the Blocked
+   * column was permanent and always empty while the blocked tickets sat in Open
+   * among the ones that could start.
+   */
+  describe('blocked tickets wait at the foot of Open (lm-2lh)', () => {
+    const waiting = (id: string, priority: Issue['priority'], ...blockers: string[]) =>
+      issue({
+        id,
+        title: `Waiting ${id}`,
+        priority,
+        ready: false,
+        notReady: 'deps',
+        depCounts: { blockedBy: blockers.length, blocks: 0 },
+        blockedBy: blockers.map((b) => ({ id: b, title: `Blocker ${b}` })),
+      })
+    const mixed = () => [
+      waiting('wait-1', 0, 'lm-x'),
+      issue({ id: 'go-1', priority: 1 }),
+      waiting('wait-2', 2, 'lm-y', 'lm-z', 'lm-w'),
+      issue({ id: 'parked-1', priority: 0, ready: false, notReady: 'deferred' }),
+      issue({ id: 'go-2', priority: 3 }),
+      issue({ id: 'work-1', status: 'in_progress', ready: false }),
+    ]
+
+    /** The Open column's list, top to bottom: card ids and the divider's text. */
+    const openRows = (container: HTMLElement) =>
+      [
+        ...container.querySelectorAll<HTMLElement>(
+          'div[data-status="open"] [data-scroll="column"] > [data-card], div[data-status="open"] [data-scroll="column"] > [data-divider]',
+        ),
+      ].map((el) => el.dataset.card ?? `-- ${el.textContent} --`)
+
+    const columnOrder = (container: HTMLElement) =>
+      [...container.querySelectorAll<HTMLElement>('div[data-status] > header')].map(
+        (header) => header.querySelector('.dot + span')?.textContent,
+      )
+
+    function press(key: string) {
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key }))
+      })
+    }
+    const focused = (container: HTMLElement) =>
+      container.querySelector<HTMLElement>('[data-card][data-focused="true"]')?.dataset.card
+
+    it('lists the waiting cards last, under a divider that reads Blocked with their count', async () => {
+      const container = await renderBoard(mixed())
+
+      expect(openRows(container)).toEqual([
+        'parked-1',
+        'go-1',
+        'go-2',
+        '-- Blocked 2 --',
+        'wait-1',
+        'wait-2',
+      ])
+      // Not folded: every waiting card is on the board.
+      expect(container.querySelector('[data-card="wait-2"]')).not.toBeNull()
+      // The column still counts all its cards, and "ready" only the ones that can start.
+      expect(columnHeader(container, 'open')).toContain('5')
+      expect(columnHeader(container, 'open')).toContain('2 ready')
+    })
+
+    it('draws no divider when nothing waits on a dependency', async () => {
+      const container = await renderBoard(mixed().filter((i) => i.notReady !== 'deps'))
+
+      expect(openRows(container)).toEqual(['parked-1', 'go-1', 'go-2'])
+      expect(container.querySelector('[data-divider]')).toBeNull()
+    })
+
+    it('divides Open in every swimlane lane', async () => {
+      const container = await renderBoard(
+        mixed().map((i) => ({ ...i, labels: ['phase-1'] })),
+      )
+      act(() => buttonByText(container, 'Phase').click())
+
+      expect(laneByTitle(container, 'phase-1').querySelector('[data-divider]')?.textContent).toBe(
+        'Blocked 2',
+      )
+      expect(openRows(container)).toEqual([
+        'parked-1',
+        'go-1',
+        'go-2',
+        '-- Blocked 2 --',
+        'wait-1',
+        'wait-2',
+      ])
+    })
+
+    it('walks j down the column in the order on screen, across the divider', async () => {
+      const container = await renderBoard(mixed())
+
+      const landed: (string | undefined)[] = []
+      press('j')
+      for (let n = 0; n < 5; n++) {
+        landed.push(focused(container))
+        press('j')
+      }
+      expect(landed).toEqual(['parked-1', 'go-1', 'go-2', 'wait-1', 'wait-2'])
+
+      press('ArrowRight')
+      expect(focused(container)).toBe('work-1')
+      press('ArrowLeft')
+      expect(focused(container)).toBe('parked-1')
+    })
+
+    it('names the blocker on each waiting card', async () => {
+      const container = await renderBoard(mixed())
+
+      const chip = (id: string) =>
+        container.querySelector<HTMLElement>(`[data-card="${id}"] [data-chip="blocked-by"]`)
+      expect(chip('wait-1')?.textContent).toBe('blocked by lm-x')
+      expect(chip('wait-2')?.textContent).toBe('blocked by lm-y +2')
+      expect(chip('wait-2')?.title).toBe('lm-y Blocker lm-y\nlm-z Blocker lm-z\nlm-w Blocker lm-w')
+      expect(chip('go-1')).toBeNull()
+      expect(chip('parked-1')).toBeNull()
+    })
+
+    it('shows no Blocked column while no card has the status blocked', async () => {
+      const container = await renderBoard(mixed())
+
+      expect(columnOrder(container)).toEqual(['Open', 'In progress', 'Closed'])
+      expect(container.querySelector('div[data-status="blocked"]')).toBeNull()
+    })
+
+    it('shows the Blocked column while a card has the status blocked, and lists it there', async () => {
+      const container = await renderBoard([
+        ...mixed(),
+        issue({ id: 'flagged-1', status: 'blocked', ready: false }),
+      ])
+
       expect(columnOrder(container)).toEqual(['Open', 'In progress', 'Blocked', 'Closed'])
+      expect(
+        container.querySelector('div[data-status="blocked"] [data-card="flagged-1"]'),
+      ).not.toBeNull()
+      // The manual flag is not a dependency: the Open divider still counts two.
+      expect(container.querySelector('[data-divider]')?.textContent).toBe('Blocked 2')
     })
   })
 
@@ -594,10 +734,10 @@ describe('BoardView', () => {
 
     it('touches nothing but the Closed column', async () => {
       const container = await renderBoard(spread())
-      const before = ['open', 'in_progress', 'blocked'].map((s) => columnHeader(container, s))
+      const before = ['open', 'in_progress'].map((s) => columnHeader(container, s))
 
       act(() => chip(container, 'All').click())
-      expect(['open', 'in_progress', 'blocked'].map((s) => columnHeader(container, s))).toEqual(
+      expect(['open', 'in_progress'].map((s) => columnHeader(container, s))).toEqual(
         before,
       )
       expect(container.querySelector('[data-card="open-1"]')).not.toBeNull()

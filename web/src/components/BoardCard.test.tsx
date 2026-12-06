@@ -123,3 +123,58 @@ describe('BoardCard time in status', () => {
     expect(inStatus(container)).toBeNull()
   })
 })
+
+describe('BoardCard blocker chip', () => {
+  const waiting = (values: Partial<Issue>) =>
+    issue({ status: 'open', ready: false, notReady: 'deps', ...values })
+  const chip = (container: HTMLElement) =>
+    container.querySelector<HTMLElement>('[data-chip="blocked-by"]')
+
+  it('names a single blocker, with its id and title in the tooltip', () => {
+    const container = render(
+      waiting({
+        depCounts: { blockedBy: 1, blocks: 0 },
+        blockedBy: [{ id: 'lm-9', title: 'Ship the schema' }],
+      }),
+    )
+
+    expect(chip(container)?.textContent).toBe('blocked by lm-9')
+    expect(chip(container)?.title).toBe('lm-9 Ship the schema')
+  })
+
+  it('names the first of three and counts the other two, listing all three in the tooltip', () => {
+    const container = render(
+      waiting({
+        depCounts: { blockedBy: 3, blocks: 0 },
+        blockedBy: [
+          { id: 'lm-b', title: 'Second' },
+          { id: 'lm-a', title: 'First' },
+          { id: 'lm-c', title: 'Third' },
+        ],
+      }),
+    )
+
+    expect(chip(container)?.textContent).toBe('blocked by lm-b +2')
+    expect(chip(container)?.title.split('\n')).toEqual(['lm-b Second', 'lm-a First', 'lm-c Third'])
+  })
+
+  it('falls back to the count when the list is empty', () => {
+    const container = render(waiting({ depCounts: { blockedBy: 2, blocks: 0 }, blockedBy: [] }))
+
+    expect(chip(container)?.textContent).toBe('blocked by 2')
+  })
+
+  it('falls back to the count when the list is absent from the row', () => {
+    const row = waiting({ depCounts: { blockedBy: 3, blocks: 0 } }) as Partial<Issue>
+    delete row.blockedBy
+    const container = render(row as Issue)
+
+    expect(chip(container)?.textContent).toBe('blocked by 3')
+  })
+
+  it('shows no chip on a deferred card or a ready one', () => {
+    expect(chip(render(issue({ status: 'open', ready: false, notReady: 'deferred' })))).toBeNull()
+    act(() => root?.unmount())
+    expect(chip(render(issue({ status: 'open', ready: true })))).toBeNull()
+  })
+})

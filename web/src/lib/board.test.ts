@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { BUILTIN_SCHEMA, type Issue, type IssueStatus, type Priority, type StatusDef } from '@/api/types'
 import {
   BOARD_COLUMNS,
+  blockerChip,
+  boardStatuses,
   boardOrder,
   boardScope,
   buildLanes,
@@ -18,6 +20,7 @@ import {
   stepColumn,
   stepRow,
   visibleStatuses,
+  waitsOnDependency,
 } from './board'
 
 let n = 0
@@ -265,6 +268,26 @@ describe('visibleStatuses with a project schema', () => {
       'closed',
     ])
     expect(visibleStatuses([], steps)).not.toContain('hooked')
+  })
+
+  // lm-2lh: bd's `blocked` is a manual flag; a ticket waiting on a dependency
+  // stays `open`. The flow keeps Blocked, but the board draws it only in use.
+  it('draws Blocked only while a card has the status blocked, in its flow slot', () => {
+    const waiting = mk({ status: 'open', ready: false, notReady: 'deps' })
+    expect(boardStatuses([])).toEqual(['open', 'in_progress', 'closed'])
+    expect(boardStatuses([waiting], steps)).toEqual([
+      'open',
+      'in_progress',
+      'implementing',
+      'checking',
+      'reviewing',
+      'landing',
+      'closed',
+    ])
+    expect(boardStatuses([waiting, mk({ status: 'blocked' })], steps)).toEqual(
+      visibleStatuses([], steps),
+    )
+    expect(boardStatuses([mk({ status: 'hooked' })])).toEqual(['open', 'in_progress', 'hooked', 'closed'])
   })
 
   it('gives a custom status outside the flow a column only when a card uses it', () => {
@@ -785,5 +808,124 @@ describe('keyboard navigation', () => {
     const none = buildLanes([], 'none', BOARD_COLUMNS)
     expect(stepRow(none, null, 1)).toBeNull()
     expect(stepColumn(none, null, 1)).toBeNull()
+  })
+})
+
+/**
+ * lm-2lh: a ticket waiting on a dependency keeps status `open`, so it stays in
+ * Open — but under the tickets that can start, behind a "Blocked" divider.
+ */
+describe('the Open column separates what can start from what waits', () => {
+  // Priorities are interleaved on purpose: in today's order the waiting P0
+  // would lead the column, so a split that did nothing would fail.
+  const cards = () => [
+    mk({ id: 'wait-p0', priority: 0, ready: false, notReady: 'deps', depCounts: { blockedBy: 1, blocks: 0 } }),
+    mk({ id: 'go-p1', priority: 1, ready: true }),
+    mk({ id: 'wait-p2', priority: 2, ready: false, notReady: 'deps', depCounts: { blockedBy: 1, blocks: 0 } }),
+    mk({ id: 'parked-p0', priority: 0, ready: false, notReady: 'deferred' }),
+    mk({ id: 'go-p3', priority: 3, ready: true }),
+    mk({ id: 'work', status: 'in_progress', ready: false }),
+  ]
+  const ids = (issues: Issue[]) => issues.map((i) => i.id)
+
+  it('knows a dependency-blocked open card from a deferred, ready or started one', () => {
+    const [waiting, ready, , parked, , started] = cards()
+    expect(waitsOnDependency(waiting!)).toBe(true)
+    expect(waitsOnDependency(ready!)).toBe(false)
+    expect(waitsOnDependency(parked!)).toBe(false)
+    expect(waitsOnDependency(started!)).toBe(false)
+    expect(waitsOnDependency(mk({ status: 'blocked', ready: false }))).toBe(false)
+  })
+
+  it('puts the waiting cards after every other open card, each group in today\'s order', () => {
+    const open = buildLanes(cards(), 'none', BOARD_COLUMNS)[0]!.columns[0]!
+    expect(open.status).toBe('open')
+    // Deferred stays with the cards that can start, where it always was.
+    expect(ids(open.issues)).toEqual(['parked-p0', 'go-p1', 'go-p3', 'wait-p0', 'wait-p2'])
+    expect(open.depBlocked).toBe(2)
+    expect(open.ready).toBe(2)
+  })
+
+  it('has nothing to divide when no open card waits on a dependency', () => {
+    const open = buildLanes(
+      cards().filter((i) => !waitsOnDependency(i)),
+      'none',
+      BOARD_COLUMNS,
+    )[0]!.columns[0]!
+    expect(ids(open.issues)).toEqual(['parked-p0', 'go-p1', 'go-p3'])
+    expect(open.depBlocked).toBe(0)
+  })
+
+  it('divides only Open: every other column reports no waiting cards', () => {
+    const lanes = buildLanes(cards(), 'none', BOARD_COLUMNS)
+    expect(lanes[0]!.columns.slice(1).map((c) => c.depBlocked)).toEqual(
+      BOARD_COLUMNS.slice(1).map(() => 0),
+    )
+  })
+
+  it('holds in every swimlane mode', () => {
+    const laned = cards().map((i) => ({
+      ...i,
+      labels: ['phase-1'],
+      parent: { id: 'ep', title: 'Epic' },
+    }))
+    for (const mode of ['none', 'epic', 'phase'] as const) {
+      const lanes = buildLanes(laned, mode, BOARD_COLUMNS)
+      expect(lanes, mode).toHaveLength(1)
+      const open = lanes[0]!.columns[0]!
+      expect(ids(open.issues), mode).toEqual(['parked-p0', 'go-p1', 'go-p3', 'wait-p0', 'wait-p2'])
+      expect(open.depBlocked, mode).toBe(2)
+    }
+  })
+
+  it('walks the keyboard in the order on screen', () => {
+    const lanes = buildLanes(cards(), 'none', BOARD_COLUMNS)
+    expect(boardOrder(lanes)).toEqual(['parked-p0', 'go-p1', 'go-p3', 'wait-p0', 'wait-p2', 'work'])
+
+    // j crosses the divider downward and k back up, a row at a time.
+    expect(stepRow(lanes, 'go-p3', 1)).toBe('wait-p0')
+    expect(stepRow(lanes, 'wait-p0', -1)).toBe('go-p3')
+    expect(stepRow(lanes, 'wait-p2', 1)).toBe('wait-p2')
+    expect(stepRow(lanes, null, 1)).toBe('parked-p0')
+    expect(locate(lanes, 'wait-p0')).toEqual({ lane: 0, column: 0, row: 3 })
+
+    // An arrow back from In progress lands at the top of Open, which is the
+    // first card that can start rather than the urgent one that cannot.
+    expect(stepColumn(lanes, 'work', -1)).toBe('parked-p0')
+    expect(stepColumn(lanes, 'wait-p0', 1)).toBe('work')
+  })
+})
+
+describe('blockerChip', () => {
+  const blockers = (...ids: string[]) => ids.map((id) => ({ id, title: `Title of ${id}` }))
+
+  it('names the one blocker, and gives its id and title in the tooltip', () => {
+    const chip = blockerChip({ blockedBy: blockers('lm-a'), depCounts: { blockedBy: 1, blocks: 0 } })
+    expect(chip).toEqual({ text: 'blocked by lm-a', title: 'lm-a Title of lm-a' })
+  })
+
+  it('names the first of several and counts the rest, listing all of them one per line', () => {
+    const chip = blockerChip({
+      blockedBy: blockers('lm-c', 'lm-a', 'lm-b'),
+      depCounts: { blockedBy: 3, blocks: 0 },
+    })
+    // The list's own order, not a resort.
+    expect(chip.text).toBe('blocked by lm-c +2')
+    expect(chip.title).toBe('lm-c Title of lm-c\nlm-a Title of lm-a\nlm-b Title of lm-b')
+  })
+
+  it('falls back to the count when the list is empty or absent', () => {
+    expect(blockerChip({ blockedBy: [], depCounts: { blockedBy: 2, blocks: 0 } }).text).toBe(
+      'blocked by 2',
+    )
+    expect(blockerChip({ depCounts: { blockedBy: 4, blocks: 0 } }).text).toBe('blocked by 4')
+  })
+
+  it('keeps today\'s question mark when neither the list nor the count says who', () => {
+    // A child blocked through its parent: ready_issues propagates the block
+    // down parent-child edges, but the ticket has no blocker of its own.
+    expect(blockerChip({ blockedBy: [], depCounts: { blockedBy: 0, blocks: 0 } }).text).toBe(
+      'blocked by ?',
+    )
   })
 })

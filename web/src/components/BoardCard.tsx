@@ -2,6 +2,7 @@ import clsx from 'clsx'
 import { useDraggable } from '@dnd-kit/core'
 import type { Issue } from '@/api/types'
 import { notReadyReason, sortLabels } from '@/lib/beads'
+import { blockerChip } from '@/lib/board'
 import { relativeTime, absoluteTime } from '@/lib/time'
 import {
   Assignee,
@@ -22,8 +23,8 @@ import { TypeGlyph, typeColor } from './TypeGlyph'
  * violet before its title is read.
  *
  * Readiness stays distinct: a dependency-blocked `open` card gets a red wash
- * over the whole card and a red "blocked by" chip; a ready one keeps its
- * chartreuse `ready` chip.
+ * over the whole card and a red chip naming what it waits on; a ready one keeps
+ * its chartreuse `ready` chip.
  */
 export function BoardCard({
   issue,
@@ -61,6 +62,7 @@ export function BoardCard({
   const reason = open && !issue.ready ? notReadyReason(issue) : null
   const blocked = reason === 'deps'
   const deferred = reason === 'deferred'
+  const chip = blocked ? blockerChip(issue) : null
   const inStatus = timeInStatus(issue, Date.now())
 
   return (
@@ -143,14 +145,15 @@ export function BoardCard({
 
         <p className="line-clamp-2 text-[12.5px] leading-[1.35] text-ink">{issue.title}</p>
 
-        {blocked && (
+        {chip && (
           <span
-            className="chip self-start"
+            className="chip max-w-full self-start truncate"
             data-tone="danger"
             data-solid="true"
-            title="Dependencies are unmet — stored status is still open"
+            data-chip="blocked-by"
+            title={chip.title}
           >
-            blocked by {issue.depCounts.blockedBy || '?'}
+            {chip.text}
           </span>
         )}
 

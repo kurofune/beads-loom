@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import {
   DndContext,
@@ -35,6 +35,7 @@ import {
   boardOrder,
   BOARD_PAGE_SIZE,
   boardScope,
+  boardStatuses,
   countLabel,
   DEFAULT_HIERARCHY_MODE,
   filterByHierarchy,
@@ -45,7 +46,6 @@ import {
   stepColumn,
   stepRow,
   SWIMLANE_MODES,
-  visibleStatuses,
   type BoardScope,
   type HierarchyMode,
   type SwimlaneMode,
@@ -137,7 +137,7 @@ export function BoardView({ projects }: { projects: Project[] }) {
     [scoped, closedWindow],
   )
   const schema = useProjectSchema(projectName).statuses
-  const statuses = useMemo(() => visibleStatuses(windowed, schema), [windowed, schema])
+  const statuses = useMemo(() => boardStatuses(windowed, schema), [windowed, schema])
   const lanes = useMemo(
     () => buildLanes(windowed, lanesMode, statuses),
     [windowed, lanesMode, statuses],
@@ -478,6 +478,7 @@ export function BoardView({ projects }: { projects: Project[] }) {
                         status={column.status}
                         label={column.label}
                         ready={column.ready}
+                        depBlocked={column.depBlocked}
                         scope={scope}
                         closedWindow={closedWindow}
                         onClosedWindow={setClosedWindow}
@@ -626,6 +627,7 @@ function Column({
   status,
   label,
   ready,
+  depBlocked,
   scope,
   closedWindow,
   onClosedWindow,
@@ -645,6 +647,9 @@ function Column({
   status: IssueStatus
   label: string
   ready: number
+  /** How many cards at the foot of `issues` wait on a dependency; they sit
+   *  under a divider of their own. */
+  depBlocked: number
   /** Whether the board's rows are the project or a page of it — the column's
    *  count and its "N ready" figure are both derived from `issues`. */
   scope: BoardScope
@@ -744,19 +749,34 @@ function Column({
         data-scroll="column"
         className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto px-1.5 pb-2"
       >
-        {issues.map((issue) => (
-          <BoardCard
-            key={issue.id}
-            issue={issue}
-            focused={issue.id === focusId}
-            selected={isSelected(issue.id)}
-            staged={isStaged(issue.id)}
-            dragging={issue.id === dragId}
-            onOpen={() => onOpen(issue.id)}
-            onFocus={() => onFocus(issue.id)}
-            onToggleSelect={(shift) => onToggleSelect(issue.id, shift)}
-            onOpenMenu={(kind, anchor) => onOpenMenu(kind, anchor, issue.id)}
-          />
+        {issues.map((issue, row) => (
+          <Fragment key={issue.id}>
+            {row === issues.length - depBlocked && (
+              <div
+                className="flex shrink-0 items-center gap-2 px-1 pt-1.5"
+                data-divider="blocked"
+                role="separator"
+                aria-label={`Blocked ${countLabel(depBlocked, scope)}`}
+              >
+                <span className="text-[10.5px] font-semibold tracking-[0.04em]" style={{ color: 'var(--danger)' }}>
+                  Blocked
+                </span>{' '}
+                <span className="mono text-[10.5px] text-faint">{countLabel(depBlocked, scope)}</span>
+                <span className="hairline flex-1 opacity-60" aria-hidden="true" />
+              </div>
+            )}
+            <BoardCard
+              issue={issue}
+              focused={issue.id === focusId}
+              selected={isSelected(issue.id)}
+              staged={isStaged(issue.id)}
+              dragging={issue.id === dragId}
+              onOpen={() => onOpen(issue.id)}
+              onFocus={() => onFocus(issue.id)}
+              onToggleSelect={(shift) => onToggleSelect(issue.id, shift)}
+              onOpenMenu={(kind, anchor) => onOpenMenu(kind, anchor, issue.id)}
+            />
+          </Fragment>
         ))}
 
         {issues.length === 0 && (

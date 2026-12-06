@@ -1,5 +1,5 @@
 import { BUILTIN_SCHEMA, type Issue, type IssueStatus, type StatusDef } from '@/api/types'
-import { statusLabel } from './beads'
+import { notReadyReason, statusLabel } from './beads'
 // Column order is the shared issue-ordering rule, not a board-local one: the
 // Backlog's status groups ask the same question and must get the same answer.
 import { sortFor } from './ordering'
@@ -167,9 +167,22 @@ export function filterByHierarchy(issues: Issue[], mode: HierarchyMode): Issue[]
 export interface BoardColumn {
   status: IssueStatus
   label: string
+  /** Top to bottom, exactly as drawn — the keyboard walks this list. */
   issues: Issue[]
   /** Open issues here that can actually be started. */
   ready: number
+  /** How many of `issues`, at the end of the list, wait on a dependency. Only
+   *  the Open column has any: they sit under a "Blocked" divider. */
+  depBlocked: number
+}
+
+/**
+ * An open ticket that cannot start because a dependency is unmet. Not one that
+ * is deferred: parked work is not blocked work, and stays among the cards that
+ * can start, as it always has.
+ */
+export function waitsOnDependency(issue: Issue): boolean {
+  return issue.status === 'open' && notReadyReason(issue) === 'deps'
 }
 
 export interface Swimlane {
@@ -215,6 +228,21 @@ export function visibleStatuses(
   return [...placed, ...extra.sort()]
 }
 
+/**
+ * The columns the board draws: the project's flow (see visibleStatuses), less
+ * Blocked while no card has that status. bd's `blocked` is a manual flag almost
+ * nobody sets — a ticket waiting on a dependency keeps status `open` and waits
+ * at the foot of Open (see `waitsOnDependency`) — so a Blocked column that is
+ * always there is always empty, and sits right of work that has started.
+ */
+export function boardStatuses(
+  issues: Issue[],
+  schema: StatusDef[] = BUILTIN_SCHEMA.statuses,
+): IssueStatus[] {
+  const flagged = issues.some((i) => i.status === 'blocked')
+  return visibleStatuses(issues, schema).filter((s) => flagged || s !== 'blocked')
+}
+
 function toColumns(issues: Issue[], statuses: IssueStatus[]): BoardColumn[] {
   const buckets = new Map<string, Issue[]>(statuses.map((s) => [s, []]))
   for (const issue of issues) {
@@ -222,14 +250,45 @@ function toColumns(issues: Issue[], statuses: IssueStatus[]): BoardColumn[] {
     if (bucket) bucket.push(issue)
   }
   return statuses.map((status) => {
-    const list = (buckets.get(status) ?? []).sort(sortFor(status))
+    const sorted = (buckets.get(status) ?? []).sort(sortFor(status))
+    // A ticket that has not started stays in Open even when it cannot start;
+    // the column separates what can start from what waits, each group keeping
+    // the column's own order.
+    const waiting = status === 'open' ? sorted.filter(waitsOnDependency) : []
+    const list = waiting.length > 0 ? [...sorted.filter((i) => !waitsOnDependency(i)), ...waiting] : sorted
     return {
       status,
       label: statusLabel(status),
       issues: list,
       ready: list.filter((i) => i.ready).length,
+      depBlocked: waiting.length,
     }
   })
+}
+
+/**
+ * The red chip on a dependency-blocked card: which ticket it waits on, and in
+ * the tooltip every one of them. Names the first blocker in the order the list
+ * gives; falls back to the bare count when the list did not come with the row.
+ */
+export function blockerChip(
+  issue: Pick<Issue, 'depCounts'> & { blockedBy?: Issue['blockedBy'] },
+): {
+  text: string
+  title: string
+} {
+  const blockers = issue.blockedBy ?? []
+  const [first, ...rest] = blockers
+  if (!first) {
+    return {
+      text: `blocked by ${issue.depCounts.blockedBy || '?'}`,
+      title: 'Dependencies are unmet — stored status is still open',
+    }
+  }
+  return {
+    text: rest.length > 0 ? `blocked by ${first.id} +${rest.length}` : `blocked by ${first.id}`,
+    title: blockers.map((b) => `${b.id} ${b.title}`).join('\n'),
+  }
 }
 
 /** The `phase-*` label, which ARCHITECTURE.md names as the grouping dimension. */
