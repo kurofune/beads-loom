@@ -3,7 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import clsx from 'clsx'
 import type { Initiative, InitiativeUpdateSummary, Issue, Project } from '@/api/types'
-import { useInitiatives, useInitiativeUpdateSummaries } from '@/api/hooks'
+import { useInitiatives, useInitiativeUpdateSummaries, useWriteBlock } from '@/api/hooks'
 import { TopBar } from '@/components/TopBar'
 import { BacklogSkeleton, EmptyState, ErrorState, UnreachableState } from '@/components/states'
 import { StaleBanner } from '@/components/StaleBanner'
@@ -12,11 +12,13 @@ import { EpicTargetBadge, EpicTargetPanel } from '@/components/EpicTargetNudge'
 import { useWorkspace } from '@/components/workspace'
 import { useShortcuts } from '@/keyboard/useShortcuts'
 import {
+  effectiveSort,
+  hasTargets,
   loadSort,
   progressOf,
   saveSort,
-  SORT_KEYS,
   sortInitiatives,
+  sortKeysFor,
   type InitiativeSort,
   type SortKey,
 } from '@/lib/initiatives'
@@ -55,12 +57,23 @@ export const INITIATIVE_COLUMNS = [
 
 type InitiativeColumn = (typeof INITIATIVE_COLUMNS)[number]
 
+/** The columns that only mean something once an epic has a due date. */
+const TARGET_COLUMNS: ReadonlySet<InitiativeColumn['id']> = new Set(['health', 'due'])
+
 /** The grid's columns for one load. Updates appears only when the project
  *  stores at least one weekly update: a plain beads project, or a summaries
- *  read that failed, gets no column it could never fill. */
-export function initiativeColumns(withUpdates: boolean): readonly InitiativeColumn[] {
-  return withUpdates ? INITIATIVE_COLUMNS : INITIATIVE_COLUMNS.filter((column) => column.id !== 'updates')
+ *  read that failed, gets no column it could never fill. Health and Due appear
+ *  only when a listed epic has a due date; with none, every health is "no
+ *  target" and every due cell blank. */
+export function initiativeColumns(withUpdates: boolean, withTargets = true): readonly InitiativeColumn[] {
+  return INITIATIVE_COLUMNS.filter(
+    (column) => (withUpdates || column.id !== 'updates') && (withTargets || !TARGET_COLUMNS.has(column.id)),
+  )
 }
+
+/** Static class names, so Tailwind sees both: the header and the row track
+ *  share one min width, and dropping Health and Due gives their 238px back. */
+const gridMinWidth = (withTargets: boolean) => (withTargets ? 'min-w-[1402px]' : 'min-w-[1164px]')
 
 const gridTemplate = (columns: readonly InitiativeColumn[]) => columns.map((column) => column.width).join(' ')
 
@@ -80,6 +93,7 @@ export function InitiativesView({ projects }: { projects: Project[] }) {
   const openId = params.id
   const openUpdatesFor = params.updatesId
   const reachable = project?.reachable ?? true
+  const writeBlock = useWriteBlock(projectName)
 
   const [includeClosed, setIncludeClosed] = useState(false)
   const [sort, setSort] = useState<InitiativeSort>(() => loadSort(projectName))
@@ -121,11 +135,14 @@ export function InitiativesView({ projects }: { projects: Project[] }) {
   // A failed refetch keeps the last good data, so the error state decides:
   // chips from a read that just failed would show updates nobody can open.
   const showUpdates = !updateSummaries.isError && updatesByEpic.size > 0
-  const columns = initiativeColumns(showUpdates)
+  const showTargets = useMemo(() => hasTargets(query.data?.initiatives ?? []), [query.data?.initiatives])
+  const columns = initiativeColumns(showUpdates, showTargets)
   const grid = gridTemplate(columns)
+  const minWidth = gridMinWidth(showTargets)
+  const activeSort = effectiveSort(sort, showTargets)
   const initiatives = useMemo(
-    () => sortInitiatives(query.data?.initiatives ?? [], sort),
-    [query.data?.initiatives, sort],
+    () => sortInitiatives(query.data?.initiatives ?? [], activeSort),
+    [query.data?.initiatives, activeSort],
   )
   const staleProject = !reachable && initiatives.length > 0
 
@@ -264,8 +281,8 @@ export function InitiativesView({ projects }: { projects: Project[] }) {
   )
 
   const changeSort = (key: SortKey) => {
-    const next: InitiativeSort = sort.key === key
-      ? { key, dir: sort.dir === 'asc' ? 'desc' : 'asc' }
+    const next: InitiativeSort = activeSort.key === key
+      ? { key, dir: activeSort.dir === 'asc' ? 'desc' : 'asc' }
       : { key, dir: key === 'activity' ? 'desc' : 'asc' }
     setSort(next)
     saveSort(projectName, next)
@@ -274,15 +291,15 @@ export function InitiativesView({ projects }: { projects: Project[] }) {
   const controls = (
     <>
       <div className="seg" role="group" aria-label="Sort initiatives">
-        {SORT_KEYS.map((key) => (
+        {sortKeysFor(showTargets).map((key) => (
           <button
             key={key.id}
             type="button"
-            aria-current={sort.key === key.id ? 'true' : undefined}
+            aria-current={activeSort.key === key.id ? 'true' : undefined}
             onClick={() => changeSort(key.id)}
-            title={sort.key === key.id ? `Reverse ${key.label.toLowerCase()} order` : `Sort by ${key.label.toLowerCase()}`}
+            title={activeSort.key === key.id ? `Reverse ${key.label.toLowerCase()} order` : `Sort by ${key.label.toLowerCase()}`}
           >
-            {key.label}{sort.key === key.id ? (sort.dir === 'asc' ? ' ↑' : ' ↓') : ''}
+            {key.label}{activeSort.key === key.id ? (activeSort.dir === 'asc' ? ' ↑' : ' ↓') : ''}
           </button>
         ))}
       </div>
@@ -315,7 +332,7 @@ export function InitiativesView({ projects }: { projects: Project[] }) {
 
     return (
       <div ref={scrollRef} className="h-full overflow-auto" role="grid" aria-label={`${projectName} initiatives`} aria-rowcount={initiatives.length}>
-        <div className="sticky top-0 z-10 grid min-w-[1402px] border-b border-line bg-surface px-4" style={{ gridTemplateColumns: grid }} role="row">
+        <div className={clsx('sticky top-0 z-10 grid border-b border-line bg-surface px-4', minWidth)} style={{ gridTemplateColumns: grid }} role="row">
           {columns.map((column) => (
             <span key={column.id} className="legend flex h-7 items-center" role="columnheader">
               {column.id === 'noReceipt' ? (
@@ -328,7 +345,7 @@ export function InitiativesView({ projects }: { projects: Project[] }) {
             </span>
           ))}
         </div>
-        <div className="relative min-w-[1402px]" style={{ height: virtualizer.getTotalSize() }}>
+        <div className={clsx('relative', minWidth)} style={{ height: virtualizer.getTotalSize() }}>
           {virtualizer.getVirtualItems().map((item) => {
             const initiative = initiatives[item.index]
             if (!initiative) return null
@@ -347,6 +364,7 @@ export function InitiativesView({ projects }: { projects: Project[] }) {
                 onNoReceiptDrillDown={() => toBacklog(initiative.id, true)}
                 onChainedDrillDown={() => toBlockers(initiative.id)}
                 grid={grid}
+                showTargets={showTargets}
                 showUpdates={showUpdates}
                 updates={updatesByEpic.get(initiative.id)}
                 onOpenUpdates={() => {
@@ -355,6 +373,7 @@ export function InitiativesView({ projects }: { projects: Project[] }) {
                 }}
                 targetDismissed={isTargetNudgeDismissed(dismissedTargets.ids, initiative.id)}
                 readOnly={!reachable}
+                writeBlock={writeBlock}
                 onOpenTarget={() => {
                   setFocusIndex(item.index)
                   setTargetPanelFor(initiative.id)
@@ -389,6 +408,7 @@ export function InitiativesView({ projects }: { projects: Project[] }) {
         <EpicTargetPanel
           project={projectName}
           initiative={targetPanel}
+          dismissed={isTargetNudgeDismissed(dismissedTargets.ids, targetPanel.id)}
           onClose={() => setTargetPanelFor(null)}
           onDismiss={dismissTarget}
         />
@@ -426,11 +446,13 @@ function InitiativeRow({
   onNoReceiptDrillDown,
   onChainedDrillDown,
   grid,
+  showTargets,
   showUpdates,
   updates,
   onOpenUpdates,
   targetDismissed,
   readOnly,
+  writeBlock,
   onOpenTarget,
 }: {
   initiative: Initiative
@@ -442,12 +464,15 @@ function InitiativeRow({
   onNoReceiptDrillDown: () => void
   onChainedDrillDown: () => void
   grid: string
+  /** Health and Due are columns; without them the title cell offers "set date" on every open epic. */
+  showTargets: boolean
   showUpdates: boolean
   /** Absent when this epic has no stored weekly updates. */
   updates?: InitiativeUpdateSummary
   onOpenUpdates: () => void
   targetDismissed: boolean
   readOnly: boolean
+  writeBlock: string | null
   onOpenTarget: () => void
 }) {
   const hasChildren = initiative.subtree.total > 0
@@ -471,6 +496,16 @@ function InitiativeRow({
   const chained = initiative.subtree.chained
   const receiptBreakdown = `${noReceipt.noAcceptance} closed with no acceptance criteria; ${noReceipt.noCloseReason} closed with no close reason; ${NO_RECEIPT_COUNTED_ONCE}.`
   const receiptTooltipID = `no-receipt-${initiative.id}`
+  const targetBadge = (
+    <EpicTargetBadge
+      initiative={initiative}
+      dismissed={targetDismissed}
+      readOnly={readOnly}
+      writeBlock={writeBlock}
+      onOpen={onOpenTarget}
+      offerAlways={!showTargets}
+    />
+  )
 
   return (
     <div
@@ -486,17 +521,15 @@ function InitiativeRow({
           {initiative.title}
         </button>
         <span className="mono shrink-0 text-[10px] text-faint">{initiative.id}</span>
+        {!showTargets && <span className="shrink-0 self-center">{targetBadge}</span>}
       </span>
 
-      <span className="flex min-w-0 items-center gap-1.5 pr-3" role="gridcell">
-        <InitiativeHealth health={initiative.health} onClick={onOpen} />
-        <EpicTargetBadge
-          initiative={initiative}
-          dismissed={targetDismissed}
-          readOnly={readOnly}
-          onOpen={onOpenTarget}
-        />
-      </span>
+      {showTargets && (
+        <span className="flex min-w-0 items-center gap-1.5 pr-3" role="gridcell">
+          <InitiativeHealth health={initiative.health} onClick={onOpen} />
+          {targetBadge}
+        </span>
+      )}
 
       <span role="gridcell">
         {noReceipt.total > 0 && (
@@ -561,9 +594,11 @@ function InitiativeRow({
           </button>
         )}
       </span>
-      <span className="text-[11px]" role="gridcell" title={absoluteTime(initiative.due)} style={overdue ? { color: 'var(--danger)' } : undefined}>
-        {relativeTime(initiative.due)}
-      </span>
+      {showTargets && (
+        <span className="text-[11px]" role="gridcell" title={absoluteTime(initiative.due)} style={overdue ? { color: 'var(--danger)' } : undefined}>
+          {relativeTime(initiative.due)}
+        </span>
+      )}
       <span className="truncate pr-3 text-muted" role="gridcell" title={initiative.assignee || 'Unassigned'}>{initiative.assignee || '—'}</span>
       <span className="text-[11px] text-muted" role="gridcell" title={absoluteTime(initiative.lastActivity)}>{relativeTime(initiative.lastActivity)}</span>
       {showUpdates && <span role="gridcell">

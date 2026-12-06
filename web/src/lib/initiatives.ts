@@ -24,6 +24,27 @@ export const SORT_KEYS: { id: SortKey; label: string }[] = [
 
 export const DEFAULT_SORT: InitiativeSort = { key: 'due', dir: 'asc' }
 
+/** The order a list with no dated epic falls back to when Due is the stored sort. */
+const UNDATED_SORT: InitiativeSort = { key: 'activity', dir: 'desc' }
+
+/**
+ * Health and Due only mean something once an epic has a target: with none
+ * dated, every health reads "no target" and every due cell is blank. The view
+ * shows both columns, and the Due sort, only when this is true.
+ */
+export function hasTargets(rows: readonly Initiative[]): boolean {
+  return rows.some((row) => row.due !== null && row.due !== '')
+}
+
+export function sortKeysFor(targets: boolean): { id: SortKey; label: string }[] {
+  return targets ? SORT_KEYS : SORT_KEYS.filter((key) => key.id !== 'due')
+}
+
+/** The sort to apply: a stored Due sort is kept, not overwritten, while no epic is dated. */
+export function effectiveSort(sort: InitiativeSort, targets: boolean): InitiativeSort {
+  return !targets && sort.key === 'due' ? UNDATED_SORT : sort
+}
+
 const SORT_KEY_PREFIX = 'loom.initiatives.'
 
 export function loadSort(project: string): InitiativeSort {

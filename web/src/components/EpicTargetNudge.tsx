@@ -30,25 +30,58 @@ export function EpicTargetBadge({
   initiative,
   dismissed,
   readOnly,
+  writeBlock = null,
   onOpen,
+  offerAlways = false,
 }: {
   initiative: Initiative
   dismissed: boolean
   readOnly: boolean
+  /** Why this project refuses writes (useWriteBlock): the control stays, disabled, saying so. */
+  writeBlock?: string | null
   onOpen: () => void
+  /**
+   * Offer the date on every open epic, not only a flagged one: where no Due
+   * column is drawn this badge is the only way to set a first target, so it
+   * cannot go away with the nudge.
+   */
+  offerAlways?: boolean
 }) {
-  if (!initiative.needsTarget || dismissed || readOnly) return null
+  if (readOnly) return null
+  const nudging = initiative.needsTarget && !dismissed
+  if (!nudging) {
+    if (!offerAlways || initiative.status === 'closed') return null
+    return (
+      <button
+        type="button"
+        className="chip cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
+        data-tone="neutral"
+        data-outline="true"
+        data-testid={`target-set-${initiative.id}`}
+        disabled={Boolean(writeBlock)}
+        title={writeBlock ?? `Set a due date for ${initiative.id}`}
+        aria-label={`Set a due date for ${initiative.id}${writeBlock ? `. ${writeBlock}` : ''}`}
+        onClick={(event) => {
+          event.stopPropagation()
+          onOpen()
+        }}
+      >
+        set date
+      </button>
+    )
+  }
 
   const reason = targetNudgeReason(initiative)
   return (
     <button
       type="button"
-      className="chip cursor-pointer"
+      className="chip cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
       data-tone="warn"
       data-outline="true"
       data-testid={`target-nudge-${initiative.id}`}
-      title={reason}
-      aria-label={`Set a target for ${initiative.id}. ${reason}`}
+      disabled={Boolean(writeBlock)}
+      title={writeBlock ?? reason}
+      aria-label={`Set a target for ${initiative.id}. ${writeBlock ?? reason}`}
       onClick={(event) => {
         event.stopPropagation()
         onOpen()
@@ -80,9 +113,12 @@ export function EpicTargetPanel({
   initiative,
   onClose,
   onDismiss,
+  dismissed = false,
 }: {
   project: string
   initiative: Initiative
+  /** The reminder for this epic was dismissed: the panel only sets a date. */
+  dismissed?: boolean
   onClose: () => void
   /** Persist a per-epic dismissal; the owner decides where it is stored. */
   onDismiss: (epic: string) => void
@@ -96,7 +132,11 @@ export function EpicTargetPanel({
 
   useInteractionLock(true)
 
-  const reason = targetNudgeReason(initiative)
+  const nudging = initiative.needsTarget && !dismissed
+  const reason = initiative.needsTarget
+    ? targetNudgeReason(initiative)
+    : 'No due date yet, so health has no target to assess.'
+  const { closed, total, started } = initiative.subtree
 
   const setTarget = async () => {
     if (!due || pending) return
@@ -128,18 +168,20 @@ export function EpicTargetPanel({
       width={520}
       footer={
         <>
-          <button
-            type="button"
-            className="btn btn-quiet"
-            data-secondary
-            disabled={pending}
-            onClick={() => {
-              onDismiss(initiative.id)
-              onClose()
-            }}
-          >
-            Dismiss
-          </button>
+          {nudging && (
+            <button
+              type="button"
+              className="btn btn-quiet"
+              data-secondary
+              disabled={pending}
+              onClick={() => {
+                onDismiss(initiative.id)
+                onClose()
+              }}
+            >
+              Dismiss
+            </button>
+          )}
           <button
             type="button"
             className="btn btn-quiet"
@@ -165,9 +207,10 @@ export function EpicTargetPanel({
     >
       <p className="mb-3 text-[12px] leading-relaxed text-muted">
         <span className="font-medium text-ink">{initiative.title}</span> —{' '}
-        {initiative.subtree.closed} of {initiative.subtree.total} descendants closed,{' '}
-        {initiative.subtree.started} started. With a date, health projects the trailing close rate
-        against what the remaining work needs.
+        {total > 0
+          ? `${closed} of ${total} descendants closed, ${started} started.`
+          : 'no descendants yet.'}{' '}
+        With a date, health projects the trailing close rate against what the remaining work needs.
       </p>
 
       <Field label="Due date" hint="Written to the bead with bd update --due.">
@@ -206,8 +249,12 @@ export function EpicTargetPanel({
         <span className="font-medium">Not time-boxed</span> tags the epic{' '}
         <span className="mono">{NO_TARGET_LABEL}</span> and stops the prompt for good — the same
         opt-out as <span className="mono">bd tag {initiative.id} {NO_TARGET_LABEL}</span>.{' '}
-        <span className="font-medium">Dismiss</span> only hides it until this epic needs a target
-        again.
+        {nudging && (
+          <>
+            <span className="font-medium">Dismiss</span> only hides it until this epic needs a target
+            again.
+          </>
+        )}
       </p>
     </Dialog>
   )

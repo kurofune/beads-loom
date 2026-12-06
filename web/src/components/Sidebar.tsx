@@ -1,5 +1,14 @@
 import clsx from 'clsx'
-import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core'
+import { useId, useMemo, useState } from 'react'
+import {
+  DndContext,
+  PointerSensor,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+  type SensorDescriptor,
+  type SensorOptions,
+} from '@dnd-kit/core'
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { NavLink, useNavigate } from 'react-router-dom'
@@ -15,6 +24,14 @@ import { useIntegrations } from '@/integrations'
 import { portableView, type ViewKind } from '@/lib/views'
 import type { ThemeId } from '@/lib/theme'
 import { CONFIG_PATH } from '@/lib/settings'
+import {
+  closestRowInGroup,
+  groupProjects,
+  loadCollapsedGroups,
+  saveCollapsedGroups,
+  type ProjectGroup,
+  type ProjectGroupId,
+} from '@/lib/project-groups'
 
 /**
  * Health bar: ready / in-progress / manually-blocked as one 3px stacked rule,
@@ -189,6 +206,79 @@ function ProjectRow({
   )
 }
 
+/**
+ * One sidebar group: a heading that names it and counts it, and its rows. Each
+ * group is its own sortable list, so a drag reorders within the group, a release
+ * over another group does nothing, and the drop lands in the one stored order
+ * every group is cut from.
+ */
+function ProjectGroupSection({
+  group,
+  pinned,
+  collapsed,
+  onToggle,
+  sensors,
+  onReorder,
+  view,
+}: {
+  group: ProjectGroup<Project>
+  pinned: boolean
+  collapsed: boolean
+  onToggle: () => void
+  sensors: SensorDescriptor<SensorOptions>[]
+  onReorder: (from: string, to: string) => void
+  view: ViewKind
+}) {
+  const panelId = useId()
+  const open = pinned || !collapsed
+  const names = group.projects.map((p) => p.name)
+  const lower = group.label.toLowerCase()
+  const onDragEnd = ({ active, over }: DragEndEvent) => {
+    swallowNextClick()
+    if (!over || active.id === over.id || !names.includes(String(over.id))) return
+    onReorder(String(active.id), String(over.id))
+  }
+
+  return (
+    <section className="mt-1 first-of-type:mt-0">
+      <button
+        type="button"
+        className="flex w-full items-center gap-1.5 rounded-sm px-2 py-1 text-left transition-colors duration-[--dur-fast] enabled:hover:bg-hover disabled:cursor-default"
+        aria-expanded={open}
+        aria-controls={open ? panelId : undefined}
+        disabled={pinned}
+        onClick={onToggle}
+        title={
+          pinned
+            ? `${group.label} holds the selected project, so it stays open`
+            : open
+              ? `Hide ${lower} projects`
+              : `Show ${lower} projects`
+        }
+        data-group={group.id}
+      >
+        <span className="w-2.5 shrink-0 text-[10px] text-faint" aria-hidden="true">
+          {open ? '▾' : '▸'}
+        </span>
+        <span className="legend flex-1">{group.label}</span>
+        <span className="mono text-[10px] text-faint">{group.projects.length}</span>
+      </button>
+
+      {open && (
+        <DndContext sensors={sensors} collisionDetection={closestRowInGroup} onDragEnd={onDragEnd}>
+          <SortableContext items={names} strategy={verticalListSortingStrategy}>
+            <nav id={panelId} className="space-y-0.5 pb-1" title="Drag to reorder" aria-label={`${group.label} projects`}>
+              {group.projects.map((p) => (
+                <ProjectRow key={p.name} project={p} view={view} />
+              ))}
+            </nav>
+          </SortableContext>
+        </DndContext>
+      )}
+    </section>
+  )
+}
+
 function Wordmark() {
   return (
     <div className="flex items-baseline gap-2 px-2">
@@ -230,9 +320,12 @@ export function Sidebar({
   const navigate = useNavigate()
   // A small move threshold keeps a plain click a navigation, not a drag.
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }))
-  const onDragEnd = ({ active, over }: DragEndEvent) => {
-    swallowNextClick()
-    if (over && active.id !== over.id) onReorder(String(active.id), String(over.id))
+  const groups = useMemo(() => groupProjects(projects), [projects])
+  const [collapsed, setCollapsed] = useState(loadCollapsedGroups)
+  const toggleGroup = (id: ProjectGroupId) => {
+    const next = { ...collapsed, [id]: !collapsed[id] }
+    saveCollapsedGroups(next)
+    setCollapsed(next)
   }
 
   return (
@@ -295,15 +388,19 @@ export function Sidebar({
           </p>
         )}
 
-        <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
-          <SortableContext items={projects.map((p) => p.name)} strategy={verticalListSortingStrategy}>
-            <nav className="space-y-0.5" title="Drag to reorder">
-              {projects.map((p) => (
-                <ProjectRow key={p.name} project={p} view={view} />
-              ))}
-            </nav>
-          </SortableContext>
-        </DndContext>
+        {groups.map((group) => (
+          <ProjectGroupSection
+            key={group.id}
+            group={group}
+            // The selected project's group always shows it, whatever is stored.
+            pinned={group.projects.some((p) => p.name === currentProject)}
+            collapsed={collapsed[group.id]}
+            onToggle={() => toggleGroup(group.id)}
+            sensors={sensors}
+            onReorder={onReorder}
+            view={view}
+          />
+        ))}
 
         {currentProject && (
           <>

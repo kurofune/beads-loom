@@ -8,7 +8,7 @@ import { qk } from '@/api/hooks'
 import type { Initiative, Project } from '@/api/types'
 import { ToastProvider } from '@/components/Toast'
 import { IntegrationRoots } from '@/integrations'
-import { INITIATIVE_COLUMNS, InitiativesView } from './InitiativesView'
+import { INITIATIVE_COLUMNS, initiativeColumns, InitiativesView } from './InitiativesView'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
@@ -65,7 +65,9 @@ const initiative = (id: string, values: Partial<Initiative> = {}): Initiative =>
   status: 'open',
   priority: 2,
   assignee: '',
-  due: null,
+  // Dated, to match the at-risk health below; a list with no dated epic drops
+  // the Health and Due columns, which the target-columns tests cover.
+  due: '2026-08-12T00:00:00Z',
   updated: '2026-08-01T00:00:00Z',
   lastActivity: '2026-08-02T00:00:00Z',
   subtree: { total: 4, closed: 1, started: 0, ready: 2, depBlocked: 1, deferScheduled: 0, chained: 0 },
@@ -798,6 +800,7 @@ describe('InitiativesView', () => {
     const needsTarget = (id: string, values: Partial<Initiative> = {}) =>
       initiative(id, {
         needsTarget: true,
+        due: null,
         health: { state: 'no-target', explanation: 'No due date — no target to assess' },
         ...values,
       })
@@ -938,5 +941,207 @@ describe('InitiativesView', () => {
     expect(
       row?.querySelector('[aria-label*="descendants closed"]')?.getAttribute('aria-label'),
     ).toBe('2 of 8 descendants closed, 4 started')
+  })
+})
+
+describe('InitiativesView Health and Due columns', () => {
+  const undated = (id: string, values: Partial<Initiative> = {}) =>
+    initiative(id, {
+      due: null,
+      needsTarget: true,
+      health: { state: 'no-target', explanation: 'No due date — no target to assess' },
+      ...values,
+    })
+
+  const sortButtons = (container: HTMLElement) =>
+    [...container.querySelectorAll('[aria-label="Sort initiatives"] button')].map((button) =>
+      button.textContent?.replace(/ [↑↓]$/, ''),
+    )
+
+  const minWidths = (container: HTMLElement) =>
+    [...container.querySelectorAll('div')]
+      .map((element) => /min-w-\[(\d+)px\]/.exec(element.className)?.[1])
+      .filter((width): width is string => width !== undefined)
+      .map(Number)
+
+  it('leaves out Health and Due, their cells and their sort when no listed epic is dated', async () => {
+    const { container } = await renderView([undated('a'), undated('b', { needsTarget: false })])
+
+    const headers = columnHeaders(container)
+    expect(headers).not.toContain('Health')
+    expect(headers).not.toContain('Due')
+    expect(headers).toEqual(
+      INITIATIVE_COLUMNS.filter((column) => !['health', 'due', 'updates'].includes(column.id)).map(
+        (column) => column.label,
+      ),
+    )
+    for (const row of container.querySelectorAll('[data-row]')) {
+      expect(row.querySelectorAll('[role="gridcell"]')).toHaveLength(headers.length)
+      expect(row.textContent).not.toContain('no target')
+    }
+    expect(sortButtons(container)).toEqual(['Progress', 'Activity'])
+    expect(container.textContent).not.toMatch(/\bDue\b/)
+
+    // The freed width goes back: header and rows share a narrower minimum
+    // that still covers every column left.
+    const declared = initiativeColumns(false, false).reduce((total, column) => {
+      const fixed = /^(\d+)px$/.exec(column.width)
+      const flexible = /minmax\((\d+)px/.exec(column.width)
+      return total + Number((fixed ?? flexible)?.[1] ?? 0)
+    }, 0)
+    const widths = minWidths(container)
+    expect(widths).toHaveLength(2)
+    expect(new Set(widths).size).toBe(1)
+    expect(widths[0]).toBeGreaterThanOrEqual(declared)
+    expect(widths[0]).toBeLessThan(1402)
+  })
+
+  it('shows Health and Due, and the Due sort, once one listed epic is dated', async () => {
+    const { container } = await renderView([undated('a'), initiative('dated', { due: '2027-01-15T00:00:00Z' })])
+
+    const headers = columnHeaders(container)
+    expect(headers).toEqual(initiativeColumns(false, true).map((column) => column.label))
+    expect(headers.indexOf('Health')).toBe(1)
+    expect(headers).toContain('Due')
+    expect(sortButtons(container)).toEqual(['Due', 'Progress', 'Activity'])
+    const dueIndex = headers.indexOf('Due')
+    const cell = container.querySelector('[data-row="dated"]')?.querySelectorAll('[role="gridcell"]')[dueIndex]
+    expect(cell?.getAttribute('title')).toContain('2027')
+    expect(container.querySelector('[data-row="a"]')?.textContent).toContain('no target')
+  })
+
+  it('keeps the set-date control in the title cell and it opens the target panel', async () => {
+    const { container } = await renderView([undated('blank')])
+
+    const titleCell = container.querySelector('[data-row="blank"] [role="gridcell"]')
+    const badge = titleCell?.querySelector('[data-testid="target-nudge-blank"]')
+    if (!(badge instanceof HTMLButtonElement)) throw new Error('set-date control not in the title cell')
+    expect(badge.textContent).toBe('set date')
+
+    await act(async () => badge.click())
+
+    expect(document.querySelector('[role="dialog"]')?.getAttribute('aria-label')).toBe('Set a target for blank')
+    expect(document.querySelector('[role="dialog"] input[type="date"]')).not.toBeNull()
+    // The badge opens the panel only; it does not also open the epic.
+    expect(location(container)).toBe('/loom/initiatives')
+  })
+
+  // With no Due column the title cell is the only way to set a date, so it is
+  // there on every open epic, whether or not the reminder is flagging it.
+  const setDateControl = (container: HTMLElement, id: string) =>
+    container
+      .querySelector(`[data-row="${id}"] [role="gridcell"]`)
+      ?.querySelector<HTMLButtonElement>(`[data-testid="target-nudge-${id}"], [data-testid="target-set-${id}"]`)
+
+  it('offers set date on every open epic, after a dismissal and with no descendants', async () => {
+    localStorage.setItem('loom.targetNudge.loom', '["dismissed"]')
+    const { container } = await renderView([
+      undated('flagged'),
+      undated('dismissed'),
+      undated('fresh', {
+        needsTarget: false,
+        health: { state: 'no-scope', explanation: 'No descendants yet' },
+        subtree: { total: 0, closed: 0, started: 0, ready: 0, depBlocked: 0, deferScheduled: 0, chained: 0 },
+      }),
+      undated('shipped', { status: 'closed', needsTarget: false }),
+    ])
+
+    expect(setDateControl(container, 'flagged')?.getAttribute('data-testid')).toBe('target-nudge-flagged')
+    for (const id of ['dismissed', 'fresh']) {
+      const control = setDateControl(container, id)
+      expect(control?.getAttribute('data-testid')).toBe(`target-set-${id}`)
+      expect(control?.textContent).toBe('set date')
+    }
+    expect(setDateControl(container, 'shipped')).toBeNull()
+
+    await act(async () => setDateControl(container, 'fresh')?.click())
+    expect(document.querySelector('[role="dialog"]')?.getAttribute('aria-label')).toBe('Set a target for fresh')
+    expect(document.querySelector('[role="dialog"] input[type="date"]')).not.toBeNull()
+    expect(location(container)).toBe('/loom/initiatives')
+
+    // The dismissed epic opens the same panel, now with nothing to dismiss.
+    await act(async () => setDateControl(container, 'dismissed')?.click())
+    expect([...document.querySelectorAll('[role="dialog"]')].map((d) => d.getAttribute('aria-label'))).toEqual([
+      'Set a target for dismissed',
+    ])
+    const labels = [...document.querySelectorAll('[role="dialog"] button')].map((b) => b.textContent?.trim())
+    expect(labels).toContain('Set target')
+    expect(labels).not.toContain('Dismiss')
+  })
+
+  it('disables set date with the reason on a project Loom cannot write', async () => {
+    const reason = 'bd writes to a different database than Loom reads.'
+    const readOnly: Project = { ...project, writable: false, writeReason: reason }
+    vi.spyOn(api, 'projects').mockResolvedValue([readOnly])
+    vi.spyOn(api, 'initiatives').mockResolvedValue({
+      initiatives: [
+        undated('flagged'),
+        undated('fresh', {
+          needsTarget: false,
+          health: { state: 'no-scope', explanation: 'No descendants yet' },
+          subtree: { total: 0, closed: 0, started: 0, ready: 0, depBlocked: 0, deferScheduled: 0, chained: 0 },
+        }),
+      ],
+    })
+    vi.spyOn(api, 'initiativeUpdateSummaries').mockResolvedValue({ updates: [] })
+    const { container } = await renderInitiatives({ projects: [readOnly] })
+
+    for (const id of ['flagged', 'fresh']) {
+      const control = setDateControl(container, id)
+      if (!(control instanceof HTMLButtonElement)) throw new Error(`no set-date control on ${id}`)
+      expect(control.disabled).toBe(true)
+      expect(control.title).toBe(reason)
+      expect(control.getAttribute('aria-label')).toContain(reason)
+      await act(async () => control.click())
+    }
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    expect(location(container)).toBe('/loom/initiatives')
+  })
+
+  it('adds no extra set-date controls when the Due column is shown', async () => {
+    localStorage.setItem('loom.targetNudge.loom', '["dismissed"]')
+    const { container } = await renderView([
+      undated('dismissed'),
+      initiative('dated', { due: '2027-01-15T00:00:00Z' }),
+    ])
+    expect(container.querySelector('[data-testid^="target-set-"]')).toBeNull()
+  })
+
+  it('sorts an undated list by activity without overwriting a stored Due sort', async () => {
+    localStorage.setItem('loom.initiatives.loom', '{"key":"due","dir":"asc"}')
+    const { container } = await renderView([
+      undated('older', { lastActivity: '2026-08-01T00:00:00Z' }),
+      undated('newer', { lastActivity: '2026-08-09T00:00:00Z' }),
+    ])
+
+    expect(renderedRowIDs(container)).toEqual(['newer', 'older'])
+    const activity = [...container.querySelectorAll('[aria-label="Sort initiatives"] button')].find((button) =>
+      button.textContent?.startsWith('Activity'),
+    )
+    expect(activity?.getAttribute('aria-current')).toBe('true')
+    expect(localStorage.getItem('loom.initiatives.loom')).toBe('{"key":"due","dir":"asc"}')
+  })
+
+  it('decides from the listed epics, so showing a closed dated epic brings the columns', async () => {
+    vi.spyOn(api, 'initiatives').mockImplementation((_project: string, includeClosed?: boolean) =>
+      Promise.resolve({
+        initiatives: includeClosed
+          ? [undated('open'), initiative('shipped', { status: 'closed', due: '2026-07-01T00:00:00Z' })]
+          : [undated('open')],
+      }),
+    )
+    vi.spyOn(api, 'initiativeUpdateSummaries').mockResolvedValue({ updates: [] })
+    const { container } = await renderInitiatives()
+    expect(columnHeaders(container)).not.toContain('Health')
+
+    const closed = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Closed')
+    if (!(closed instanceof HTMLButtonElement)) throw new Error('Closed toggle not found')
+    await act(async () => closed.click())
+    await act(async () => {
+      await new Promise((resolve) => window.setTimeout(resolve, 20))
+    })
+
+    expect(columnHeaders(container)).toContain('Health')
+    expect(columnHeaders(container)).toContain('Due')
   })
 })

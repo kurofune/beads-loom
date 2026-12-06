@@ -54,7 +54,7 @@ afterEach(() => {
   mocks.interactionLock.mockClear()
 })
 
-async function renderPanel(id = 'epic-1'): Promise<HTMLElement> {
+async function renderPanel(id = 'epic-1', values: Partial<Initiative> = {}, isDismissed = false): Promise<HTMLElement> {
   const container = document.createElement('div')
   document.body.append(container)
   root = createRoot(container)
@@ -65,7 +65,8 @@ async function renderPanel(id = 'epic-1'): Promise<HTMLElement> {
         <ToastProvider>
           <EpicTargetPanel
             project="loom"
-            initiative={initiative(id)}
+            initiative={{ ...initiative(id), ...values }}
+            dismissed={isDismissed}
             onClose={() => {
               closed += 1
             }}
@@ -266,6 +267,33 @@ describe('EpicTargetPanel', () => {
     expect(dismissed).toEqual(['epic-7'])
     expect(closed).toBe(1)
     expect(patch).not.toHaveBeenCalled()
+  })
+
+  it('sets a first date on an epic nothing flags, with no reminder to dismiss', async () => {
+    const patch = vi.spyOn(api, 'patchIssue').mockResolvedValue(patched('fresh'))
+    await renderPanel('fresh', {
+      needsTarget: false,
+      subtree: { total: 0, closed: 0, started: 0, ready: 0, depBlocked: 0, deferScheduled: 0, chained: 0 },
+    })
+
+    const dialog = document.querySelector('[role="dialog"]')
+    expect(dialog?.textContent).toContain('no descendants yet')
+    expect(dialog?.textContent).not.toContain('0 of 0')
+    expect(() => button('Dismiss')).toThrow()
+
+    await click('Set target')
+    expect(patch).toHaveBeenCalledExactlyOnceWith('loom', 'fresh', { due: dateInputValue(new Date(), 14) })
+    expect(closed).toBe(1)
+  })
+
+  it('offers no Dismiss when the reminder for the epic is already dismissed', async () => {
+    const patch = vi.spyOn(api, 'patchIssue').mockResolvedValue(patched('quiet'))
+    await renderPanel('quiet', {}, true)
+
+    expect(() => button('Dismiss')).toThrow()
+    await click('Set target')
+    expect(patch).toHaveBeenCalledOnce()
+    expect(closed).toBe(1)
   })
 
   it('refuses to write an empty date', async () => {

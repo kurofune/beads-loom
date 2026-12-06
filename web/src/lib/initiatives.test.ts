@@ -2,11 +2,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { HealthState, Initiative } from '@/api/types'
 import {
   DEFAULT_SORT,
+  effectiveSort,
+  hasTargets,
   HEALTH_META,
   loadSort,
   progressOf,
   saveSort,
   sortInitiatives,
+  sortKeysFor,
 } from './initiatives'
 
 it('defines display metadata for every initiative health state', () => {
@@ -136,5 +139,24 @@ describe('initiative sort persistence', () => {
     })
     expect(() => saveSort('loom', DEFAULT_SORT)).not.toThrow()
     spy.mockRestore()
+  })
+})
+
+describe('target columns', () => {
+  it('counts an epic as dated only when it has a due date', () => {
+    expect(hasTargets([])).toBe(false)
+    expect(hasTargets([initiative('a'), initiative('b')])).toBe(false)
+    expect(hasTargets([initiative('a'), initiative('b', { due: '2026-09-01T00:00:00Z' })])).toBe(true)
+  })
+
+  it('offers the Due sort only with a dated epic', () => {
+    expect(sortKeysFor(true).map((key) => key.id)).toEqual(['due', 'progress', 'activity'])
+    expect(sortKeysFor(false).map((key) => key.id)).toEqual(['progress', 'activity'])
+  })
+
+  it('sorts by activity in place of a Due sort while nothing is dated, and keeps other sorts', () => {
+    expect(effectiveSort({ key: 'due', dir: 'asc' }, false)).toEqual({ key: 'activity', dir: 'desc' })
+    expect(effectiveSort({ key: 'due', dir: 'desc' }, true)).toEqual({ key: 'due', dir: 'desc' })
+    expect(effectiveSort({ key: 'progress', dir: 'asc' }, false)).toEqual({ key: 'progress', dir: 'asc' })
   })
 })

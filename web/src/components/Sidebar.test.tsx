@@ -17,6 +17,26 @@ vi.mock('./Live', () => ({
   useInteractionLock: lock,
 }))
 
+// Each group's DndContext is recorded so a test can drop one row on another
+// without a layout engine; the real context still renders.
+const dnd = vi.hoisted(() => ({
+  contexts: [] as { collide: (args: unknown) => { id: unknown }[]; onDragEnd: (e: unknown) => void }[],
+}))
+vi.mock('@dnd-kit/core', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@dnd-kit/core')>()
+  return {
+    ...actual,
+    DndContext: (props: Parameters<typeof actual.DndContext>[0]) => {
+      const record = {
+        collide: (args: unknown) => props.collisionDetection?.(args as never) ?? [],
+        onDragEnd: (e: unknown) => props.onDragEnd?.(e as never),
+      }
+      dnd.contexts.push(record)
+      return <actual.DndContext {...props} />
+    },
+  }
+})
+
 // jsdom has no layout, so it has no scrollIntoView; Menu keeps its cursor row in view.
 Element.prototype.scrollIntoView ??= () => undefined
 
@@ -267,5 +287,227 @@ describe('Sidebar theme picker', () => {
     expect(lock).toHaveBeenLastCalledWith(true)
     key('Escape')
     expect(lock).toHaveBeenLastCalledWith(false)
+  })
+})
+
+describe('Sidebar project groups', () => {
+  let root: Root | undefined
+  afterEach(() => {
+    if (root) act(() => root?.unmount())
+    root = undefined
+    document.body.replaceChildren()
+    localStorage.clear()
+    dnd.contexts.length = 0
+  })
+
+  const at = (name: string, open: number, inProgress = 0): Project => ({
+    ...project(name, 'config'),
+    health: { ready: open, inProgress, blocked: 0, open, total: open + inProgress + 2 },
+  })
+  const down = (name: string): Project => ({
+    ...project(name, 'config'),
+    reachable: false,
+    reason: 'connection refused',
+    health: null,
+  })
+  const loading = (name: string): Project => ({ ...project(name, 'config'), health: null, pending: true })
+
+  // Stored order: the groups interleave, as they do on a real machine.
+  const PROJECTS = [at('loom', 3), down('game'), at('notes', 0), at('djinn', 0, 2), down('pit'), at('forge', 1), at('old', 0)]
+
+  function render(projects: Project[], currentProject = '', onReorder = vi.fn()) {
+    const container = document.createElement('div')
+    document.body.append(container)
+    root = createRoot(container)
+    const draw = (list: Project[], current: string) =>
+      act(() => {
+        root?.render(
+          <QueryClientProvider client={new QueryClient()}>
+            <MemoryRouter initialEntries={[current ? `/${current}/backlog` : '/now']}>
+              <Sidebar
+                projects={list}
+                loading={false}
+                onReorder={onReorder}
+                view="backlog"
+                currentProject={current}
+                theme={DEFAULT_THEME}
+                onSetTheme={() => undefined}
+                onShowHelp={() => undefined}
+                onOpenPalette={() => undefined}
+                onOpenSettings={() => undefined}
+              />
+            </MemoryRouter>
+          </QueryClientProvider>,
+        )
+      })
+    draw(projects, currentProject)
+    return { container, onReorder, rerender: (list: Project[], current = currentProject) => draw(list, current) }
+  }
+
+  const heading = (container: HTMLElement, id: string) =>
+    container.querySelector<HTMLButtonElement>(`button[data-group="${id}"]`)
+  const headings = (container: HTMLElement) =>
+    [...container.querySelectorAll<HTMLButtonElement>('button[data-group]')].map((b) => [
+      b.querySelector('.legend')?.textContent,
+      b.querySelector('.mono')?.textContent,
+      b.getAttribute('aria-expanded'),
+    ])
+  const rows = (container: HTMLElement, label: string) =>
+    [...container.querySelectorAll(`nav[aria-label="${label} projects"] a`)].map(
+      (a) => a.querySelector('.truncate')?.textContent,
+    )
+
+  it('groups by reachability and open work, in order, with counts; Quiet and Offline start collapsed', () => {
+    const { container } = render(PROJECTS)
+
+    expect(headings(container)).toEqual([
+      ['Active', '3', 'true'],
+      ['Quiet', '2', 'false'],
+      ['Offline', '2', 'false'],
+    ])
+    expect(rows(container, 'Active')).toEqual(['loom', 'djinn', 'forge'])
+    expect(rows(container, 'Quiet')).toEqual([])
+    expect(rows(container, 'Offline')).toEqual([])
+
+    act(() => heading(container, 'quiet')?.click())
+    act(() => heading(container, 'offline')?.click())
+    expect(rows(container, 'Quiet')).toEqual(['notes', 'old'])
+    expect(rows(container, 'Offline')).toEqual(['game', 'pit'])
+  })
+
+  it('shows no heading for an empty group', () => {
+    const { container } = render([at('loom', 3), down('game')])
+    expect(headings(container).map(([label]) => label)).toEqual(['Active', 'Offline'])
+  })
+
+  it('stores a group opened or closed and restores it on the next load', () => {
+    const first = render(PROJECTS)
+    act(() => heading(first.container, 'quiet')?.click())
+    act(() => heading(first.container, 'active')?.click())
+    expect(heading(first.container, 'quiet')?.getAttribute('aria-expanded')).toBe('true')
+    expect(heading(first.container, 'active')?.getAttribute('aria-expanded')).toBe('false')
+    expect(rows(first.container, 'Active')).toEqual([])
+    expect(JSON.parse(localStorage.getItem('loom.sidebarGroups') ?? '{}')).toEqual({
+      active: true,
+      quiet: false,
+      offline: true,
+    })
+
+    act(() => root?.unmount())
+    root = undefined
+    document.body.replaceChildren()
+
+    const second = render(PROJECTS)
+    expect(headings(second.container).map(([label, , expanded]) => [label, expanded])).toEqual([
+      ['Active', 'false'],
+      ['Quiet', 'true'],
+      ['Offline', 'false'],
+    ])
+    expect(rows(second.container, 'Quiet')).toEqual(['notes', 'old'])
+  })
+
+  it('renders its groups at their defaults when storage throws', () => {
+    const get = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('SecurityError')
+    })
+    const set = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('QuotaExceededError')
+    })
+    const { container } = render(PROJECTS)
+    expect(headings(container).map(([, , expanded]) => expanded)).toEqual(['true', 'false', 'false'])
+    act(() => heading(container, 'quiet')?.click())
+    expect(rows(container, 'Quiet')).toEqual(['notes', 'old'])
+    get.mockRestore()
+    set.mockRestore()
+  })
+
+  it("always opens the selected project's group, and returns to the stored state after", () => {
+    const { container, rerender } = render(PROJECTS, 'pit')
+
+    const offline = heading(container, 'offline')
+    expect(offline?.getAttribute('aria-expanded')).toBe('true')
+    expect(offline?.disabled).toBe(true)
+    expect(rows(container, 'Offline')).toEqual(['game', 'pit'])
+    // Its row is the selected one.
+    expect(container.querySelector('nav[aria-label="Offline projects"] a[aria-current="page"]')?.textContent).toContain('pit')
+    expect(heading(container, 'quiet')?.getAttribute('aria-expanded')).toBe('false')
+
+    rerender(PROJECTS, 'loom')
+    expect(heading(container, 'offline')?.getAttribute('aria-expanded')).toBe('false')
+    expect(heading(container, 'active')?.getAttribute('aria-expanded')).toBe('true')
+  })
+
+  it('keeps the selected group open even when it was stored collapsed', () => {
+    localStorage.setItem('loom.sidebarGroups', '{"active":true,"quiet":true,"offline":true}')
+    const { container } = render(PROJECTS, 'notes')
+    expect(heading(container, 'quiet')?.getAttribute('aria-expanded')).toBe('true')
+    expect(rows(container, 'Quiet')).toEqual(['notes', 'old'])
+    expect(heading(container, 'active')?.getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('reorders by dropping one row on another inside a group', () => {
+    localStorage.setItem('loom.sidebarGroups', '{"active":false,"quiet":false,"offline":true}')
+    const { onReorder } = render(PROJECTS)
+
+    // One sortable list per open group.
+    expect(dnd.contexts).toHaveLength(2)
+    const [active, quiet] = dnd.contexts.slice(-2)
+    act(() => active?.onDragEnd({ active: { id: 'forge' }, over: { id: 'loom' } }))
+    expect(onReorder).toHaveBeenLastCalledWith('forge', 'loom')
+    act(() => quiet?.onDragEnd({ active: { id: 'old' }, over: { id: 'notes' } }))
+    expect(onReorder).toHaveBeenLastCalledWith('old', 'notes')
+    expect(onReorder).toHaveBeenCalledTimes(2)
+  })
+
+  it('ignores a drop on a row of another group, or on nothing', () => {
+    localStorage.setItem('loom.sidebarGroups', '{"active":false,"quiet":false,"offline":true}')
+    const { onReorder } = render(PROJECTS)
+    const [active] = dnd.contexts.slice(-2)
+
+    act(() => active?.onDragEnd({ active: { id: 'forge' }, over: { id: 'notes' } }))
+    act(() => active?.onDragEnd({ active: { id: 'forge' }, over: null }))
+    act(() => active?.onDragEnd({ active: { id: 'forge' }, over: { id: 'forge' } }))
+    expect(onReorder).not.toHaveBeenCalled()
+  })
+
+  it('reorders nothing when a row is released over another open group', () => {
+    localStorage.setItem('loom.sidebarGroups', '{"active":false,"quiet":false,"offline":true}')
+    const { onReorder } = render(PROJECTS)
+    const [active] = dnd.contexts.slice(-2)
+
+    // Active's rows (loom, djinn, forge) are laid out at y 0-116; Quiet's open
+    // rows follow below. The drag starts on loom, Active's first row.
+    const rect = (top: number) => ({ top, bottom: top + 36, left: 0, right: 220, width: 220, height: 36 })
+    const names = ['loom', 'djinn', 'forge']
+    const drag = (pointerY: number, pointerX = 100) => {
+      const collisions = active?.collide({
+        active: { id: 'loom' },
+        collisionRect: { ...rect(pointerY - 18), left: pointerX - 110, right: pointerX + 110 },
+        droppableRects: new Map(names.map((name, i) => [name, rect(i * 40)])),
+        droppableContainers: names.map((id) => ({ id })),
+        pointerCoordinates: { x: pointerX, y: pointerY },
+      })
+      const over = collisions?.[0] ? { id: collisions[0].id } : null
+      act(() => active?.onDragEnd({ active: { id: 'loom' }, over }))
+    }
+
+    drag(200) // released over Quiet's rows
+    expect(onReorder).not.toHaveBeenCalled()
+
+    drag(60, 600) // dragged out into the main pane, released level with djinn
+    expect(onReorder).not.toHaveBeenCalled()
+
+    drag(100) // released over forge, inside Active
+    expect(onReorder).toHaveBeenCalledExactlyOnceWith('loom', 'forge')
+  })
+
+  it('keeps a project whose counts are loading in Active, so rows do not jump at start', () => {
+    const { container, rerender } = render([loading('loom'), loading('notes'), down('game')])
+    expect(rows(container, 'Active')).toEqual(['loom', 'notes'])
+    expect(heading(container, 'quiet')).toBeNull()
+
+    rerender([at('loom', 3), at('notes', 0), down('game')])
+    expect(rows(container, 'Active')).toEqual(['loom'])
+    expect(heading(container, 'quiet')?.querySelector('.mono')?.textContent).toBe('1')
   })
 })
