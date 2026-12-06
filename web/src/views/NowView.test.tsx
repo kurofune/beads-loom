@@ -56,7 +56,7 @@ async function renderNow(body: NowResponse, routes: Routes = {}, projects: Proje
   view = await renderWithProjects(
     <Routes>
       <Route path="/now" element={<NowView projects={projects} />} />
-      <Route path="/:project/issue/:id" element={<Opened />} />
+      <Route path="/now/issue/:project/:id" element={<Opened />} />
     </Routes>,
     {
       projects,

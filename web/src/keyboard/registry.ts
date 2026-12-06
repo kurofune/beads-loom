@@ -99,11 +99,19 @@ export const SHORTCUTS: Shortcut[] = [
   },
   {
     id: 'issue.close',
-    surfaces: ['work', 'initiatives', 'backlog', 'board', 'graph'],
+    surfaces: ['work', 'initiatives', 'backlog', 'board', 'graph', 'now'],
     keys: ['Escape'],
     label: 'Close the detail panel · clear search',
     group: 'Issue',
     alsoBy: 'Click the ✕, or the backdrop',
+  },
+  {
+    id: 'shipped.toggle',
+    surfaces: ['now'],
+    keys: ['x'],
+    label: 'Expand / fold the highlighted shipped ticket',
+    group: 'Issue',
+    alsoBy: 'Click the ▸ beside a shipped ticket',
   },
   {
     id: 'card.prevColumn',

@@ -333,7 +333,6 @@ export function Sidebar({
         <nav className="mb-3" aria-label="Across projects">
           <NavLink
             to="/now"
-            end
             title="Agent activity across every project (g n)"
             className={({ isActive }) =>
               clsx(

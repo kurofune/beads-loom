@@ -296,9 +296,10 @@ export function lastShipped(block: Pick<WorkBlock, 'shipped'>): number | null {
 
 /**
  * The Work view's blocks. Those with work shipped in the window come first,
- * the most recent close first; then the active ones (something in work or
- * ready), then the quiet ones, each by the shared work order of its epic;
- * 'No epic' always last. `working` is the project's set of working statuses;
+ * the most recent close first, 'No epic' among them by its own newest close;
+ * then the active epics (something in work or ready), then the quiet ones,
+ * each by the shared work order of its epic; then 'No epic' when nothing in
+ * it shipped. `working` is the project's set of working statuses;
  * `shipped` is the project's tickets closed in the window, each landing in the
  * block of its top-level epic. `outside` is their ancestors read from beyond
  * the list page (see readAncestors), so an epic the page misses still gathers
@@ -337,14 +338,14 @@ export function buildWorkBlocks(
       shipped: (shippedIn.get(key) ?? []).sort(newestFirst),
     })
   }
-  const epics = blocks.filter((b) => b.epic)
-  const rank = (b: WorkBlock) => (b.inWork.length === 0 && b.ready.length === 0 ? 1 : 0)
+  const rank = (b: WorkBlock) => (!b.epic ? 2 : b.inWork.length === 0 && b.ready.length === 0 ? 1 : 0)
   const recency = (b: WorkBlock) => lastShipped(b) ?? -Infinity
-  epics.sort(
+  return blocks.sort(
     (a, b) =>
-      recency(b) - recency(a) || rank(a) - rank(b) || byWorkOrder(a.epic as Issue, b.epic as Issue),
+      recency(b) - recency(a) ||
+      rank(a) - rank(b) ||
+      (a.epic && b.epic ? byWorkOrder(a.epic, b.epic) : 0),
   )
-  return [...epics, ...blocks.filter((b) => !b.epic)]
 }
 
 /** A shipped ticket no commit names. A null count (no repository, or git
@@ -445,7 +446,7 @@ export function walkOrder(blocks: readonly WorkBlock[], display: WorkDisplay): W
  * focused, or focus on a row no longer drawn, down lands on the first row and
  * up on the last.
  */
-export function stepWork(rows: readonly WorkRow[], from: string | null, delta: number): string | null {
+export function stepWork(rows: readonly { key: string }[], from: string | null, delta: number): string | null {
   if (rows.length === 0) return null
   const at = from === null ? -1 : rows.findIndex((r) => r.key === from)
   if (at === -1) return (delta > 0 ? rows[0] : rows[rows.length - 1])?.key ?? null

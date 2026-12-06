@@ -22,3 +22,16 @@ export const projectHome = (project: string) => `/${encodeURIComponent(project)}
 export function portableView(view: string, targetPaths: readonly string[]): ViewKind {
   return isCoreView(view) || targetPaths.includes(view) ? view : HOME_VIEW
 }
+
+/** Now: the one screen that is not about a project. */
+export const NOW_PATH = '/now'
+
+/** A project's bead opened in a sheet over Now, so closing it lands back on Now. */
+export const nowIssuePath = (project: string, id: string) =>
+  `${NOW_PATH}/issue/${encodeURIComponent(project)}/${encodeURIComponent(id)}`
+
+/** Whether a path is a bead's sheet over Now: `/now/issue/:project/:id`. */
+export function isNowSheet(pathname: string): boolean {
+  const [, first, second, project, id, ...rest] = pathname.split('/')
+  return first === 'now' && second === 'issue' && Boolean(project) && Boolean(id) && rest.every((p) => p === '')
+}

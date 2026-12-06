@@ -28,6 +28,7 @@ import { SettingsView } from '@/views/SettingsView'
 import { MemoriesView } from '@/views/MemoriesView'
 import { SweepView } from '@/views/SweepView'
 import { WorkView } from '@/views/WorkView'
+import { OverlayOpen } from '@/keyboard/overlay'
 import { useShortcuts } from '@/keyboard/useShortcuts'
 import { buildActions } from '@/lib/palette'
 import { useSavedViews } from '@/components/SavedViews'
@@ -213,6 +214,7 @@ function Shell() {
       />
 
       <main className="flex min-w-0 flex-1 flex-col">
+        <OverlayOpen.Provider value={help || palette}>
         <LabelRulesProvider rules={mounted.labels}>
         {projects.isError ? (
           <ErrorState error={projects.error as ApiError} onRetry={() => void projects.refetch()} />
@@ -243,6 +245,7 @@ function Shell() {
             <Route path="/:project/sweep" element={<SweepView projects={list} />} />
             <Route path="/:project/memories" element={<MemoriesView projects={list} />} />
             <Route path="/now" element={<NowView projects={list} />} />
+            <Route path="/now/issue/:project/:id" element={<NowView projects={list} />} />
             <Route
               path="/settings"
               element={
@@ -257,6 +260,7 @@ function Shell() {
           </Routes>
         )}
         </LabelRulesProvider>
+        </OverlayOpen.Provider>
       </main>
 
       {palette && (

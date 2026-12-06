@@ -305,6 +305,89 @@ describe('opening on Now (lm-jrg)', () => {
     expect(sidebar().textContent).not.toContain('Reconciliation sweep')
   })
 
+  it('opens a bead over Now on Now’s own route, keeping Now current, and Escape lands back on Now', async () => {
+    await mountApp(
+      {
+        ...withProjects(),
+        '/api/now': () => ({
+          status: 200,
+          body: {
+            entries: [
+              {
+                project: 'alpha',
+                issue: { id: 'alpha-1', title: 'A bead', status: 'in_progress', priority: 1, ready: false, assignee: 'w', startedAt: null },
+                inStatusSince: null,
+                stale: false,
+              },
+            ],
+            needsYou: [],
+            skipped: [],
+          },
+        }),
+      },
+      '/now',
+    )
+    const row = () => container.querySelector<HTMLElement>('[data-row-key="inWork alpha/alpha-1"]')
+    await until(() => row() !== null)
+    await act(async () => row()!.click())
+    await until(() => container.querySelector('[aria-label="Close issue"]') !== null)
+
+    expect(window.location.pathname).toBe('/now/issue/alpha/alpha-1')
+    expect(heading()).toBe('Now')
+    expect(current()).toEqual([nowLink()])
+    expect(projectLink('alpha')?.getAttribute('aria-current')).toBeNull()
+
+    await press('Escape')
+    await until(() => window.location.pathname === '/now')
+    expect(window.location.pathname).toBe('/now')
+    expect(container.querySelector('[aria-label="Close issue"]')).toBeNull()
+    expect(row()).not.toBeNull()
+  })
+
+  it('leaves Now’s rows and its sheet alone while the ? sheet is up', async () => {
+    await mountApp(
+      {
+        ...withProjects(),
+        '/api/now': () => ({
+          status: 200,
+          body: {
+            entries: [
+              {
+                project: 'alpha',
+                issue: { id: 'alpha-1', title: 'A bead', status: 'in_progress', priority: 1, ready: false, assignee: 'w', startedAt: null },
+                inStatusSince: null,
+                stale: false,
+              },
+            ],
+            needsYou: [],
+            skipped: [],
+          },
+        }),
+      },
+      '/now',
+    )
+    const row = () => container.querySelector<HTMLElement>('[data-row-key="inWork alpha/alpha-1"]')
+    const help = () => document.querySelector('[role="dialog"][aria-label="Keyboard shortcuts"]')
+    await until(() => row() !== null)
+
+    await press('?')
+    expect(help()).not.toBeNull()
+    await press('j')
+    expect(row()!.hasAttribute('data-focused')).toBe(false)
+    expect(help()!.contains(document.activeElement)).toBe(true)
+    await press('Escape')
+    expect(help()).toBeNull()
+
+    await act(async () => row()!.click())
+    await until(() => container.querySelector('[aria-label="Close issue"]') !== null)
+    await press('?')
+    expect(help()).not.toBeNull()
+    await press('Escape')
+    expect(help()).toBeNull()
+    expect(window.location.pathname).toBe('/now/issue/alpha/alpha-1')
+    expect(container.querySelector('[aria-label="Close issue"]')).not.toBeNull()
+  })
+
   it('still reaches Now by the g n shortcut', async () => {
     await mountApp(withProjects(), '/alpha/backlog')
     await until(() => projectLink('alpha') !== undefined)

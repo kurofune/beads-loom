@@ -2,7 +2,7 @@
 
 **Mode:** post-launch.
 **Goal:** keep Loom working for any beads user: public CI green, review follow-ups worked down.
-**Last change:** lm-0dt: a project opens on Work (sidebar, palette jump and a bare `/<project>` address), and each Work block leads with what shipped in the window — Now's rows, chips and review marker, a summary line with a no-commits filter; `GET /api/shipped` takes `?project=`.
+**Last change:** lm-bi3: a bead opened from Now opens in a sheet over Now on `/now/issue/<project>/<id>` (closing returns to Now as left); Now walks its rows with j/k, Enter opens and x expands a shipped row; on Work, No epic ranks among blocks by its newest shipped bead, and the summary never says `in 0 epics`.
 
 ## State
 

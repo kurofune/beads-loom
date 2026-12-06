@@ -383,7 +383,12 @@ function ShippedBar({
       )
     }
     const { shipped, epics, noEpic, noCommits } = summary
-    const where = `in ${plural(epics, 'epic', 'epics')}${noEpic > 0 ? `, ${noEpic} with no epic` : ''}`
+    const where =
+      epics > 0
+        ? ` in ${plural(epics, 'epic', 'epics')}${noEpic > 0 ? `, ${noEpic} with no epic` : ''}`
+        : noEpic > 0
+          ? ' with no epic'
+          : ''
     return (
       <>
         <span className="font-semibold text-ink" data-shipped-count={shipped}>
@@ -392,11 +397,10 @@ function ShippedBar({
         </span>
         {more ? (
           <span data-shipped-partial={listed}>
-            , more than this view lists. The {listed} newest listed here:{' '}
-            {where}
+            , more than this view lists. The {listed} newest listed here{where && `:${where}`}
           </span>
         ) : (
-          <> {where}</>
+          where
         )}
         {' · '}
         <button

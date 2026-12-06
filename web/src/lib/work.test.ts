@@ -458,9 +458,32 @@ describe('shipped work in the blocks', () => {
       shippedTicket('d.0', 6, 'd'),
       shippedTicket('c.0', 1, 'c'),
       shippedTicket('d.9', 0.5, 'd'),
-      shippedTicket('loose-done', 0.1, null),
     ])
     expect(keys(blocks)).toEqual(['d', 'c', 'a', 'b', NO_EPIC])
+  })
+
+  it('ranks No epic among the blocks with shipped work by its own newest close', () => {
+    const newest = buildWorkBlocks(list, WORKING, [
+      shippedTicket('d.0', 6, 'd'),
+      shippedTicket('c.0', 1, 'c'),
+      shippedTicket('loose-done', 0.1, null),
+    ])
+    expect(keys(newest)).toEqual([NO_EPIC, 'c', 'd', 'a', 'b'])
+
+    const between = buildWorkBlocks(list, WORKING, [
+      shippedTicket('d.0', 6, 'd'),
+      shippedTicket('c.0', 1, 'c'),
+      shippedTicket('loose-done', 3, null),
+      shippedTicket('x', 8, 'not-listed'),
+    ])
+    expect(keys(between)).toEqual(['c', NO_EPIC, 'd', 'a', 'b'])
+  })
+
+  it('leads with No epic when every shipped ticket has no epic, and keeps it last with nothing shipped', () => {
+    const loose = buildWorkBlocks(list, WORKING, [shippedTicket('loose-done', 2, null), shippedTicket('x', 1, null)])
+    expect(keys(loose)).toEqual([NO_EPIC, 'a', 'b', 'c', 'd'])
+    expect(ids(block(loose, NO_EPIC).shipped)).toEqual(['x', 'loose-done'])
+    expect(keys(buildWorkBlocks(list, WORKING, []))).toEqual(['a', 'b', 'c', 'd', NO_EPIC])
   })
 
   it('gives a closed top-level epic a block for what it shipped, itself included, with its open members', () => {

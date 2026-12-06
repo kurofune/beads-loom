@@ -4,6 +4,7 @@ import { useProjects } from '@/api/hooks'
 import type { IntegrationState, Project } from '@/api/types'
 import type { Shortcut } from '@/keyboard/registry'
 import type { PaletteAction } from '@/lib/palette'
+import { isNowSheet } from '@/lib/views'
 import { registeredIntegrations } from './registry'
 import type {
   BulkActionSlot,
@@ -189,9 +190,10 @@ export function IntegrationRoots({ children }: { children: ReactNode }): ReactNo
  * for a path with no view segment. Every project route has a non-empty view
  * segment, and the router matches a global route with a trailing slash
  * (`/now/`, `/settings/`) as the route itself, so an empty view segment names
- * no project either.
+ * no project either. Neither does a bead's sheet over Now, which is Now's.
  */
 export function routeProject(pathname: string): string {
+  if (isNowSheet(pathname)) return ''
   const [, project = '', view = ''] = pathname.split('/')
   return view === '' ? '' : decodeURIComponent(project)
 }

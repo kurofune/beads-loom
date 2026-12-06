@@ -28,6 +28,7 @@ export function ShippedRow({
   rowKey,
   focused = false,
   onFocus,
+  issueHref = issuePath,
 }: {
   ticket: ShippedTicket
   commitsFailed: boolean
@@ -38,6 +39,8 @@ export function ShippedRow({
   rowKey?: string
   focused?: boolean
   onFocus?: () => void
+  /** Where a follow-up link goes; the backlog's sheet unless the view has its own. */
+  issueHref?: (project: string, id: string) => string
 }) {
   const panelId = useId()
   const reason = ticket.closeReason.trim()
@@ -131,7 +134,7 @@ export function ShippedRow({
                 {ticket.followUps.map((f) => (
                   <li key={f.id}>
                     <Link
-                      to={issuePath(ticket.project, f.id)}
+                      to={issueHref(ticket.project, f.id)}
                       className="flex min-w-0 items-center gap-2 rounded-sm py-0.5 text-[12px] hover:bg-hover"
                       data-follow-up={f.id}
                     >

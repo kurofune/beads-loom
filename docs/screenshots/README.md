@@ -107,3 +107,16 @@ Playwright.
 | `work-epics-beyond-page.png` | `5 shipped in 5 epics`: `scale-xi3.1.1.1` (expanded) in its root epic Payments rewrite's block, not the nested Card vault's, and the closed epic `scale-5bb` heading its own block |
 | `work-ancestor-read-failed.png` | The detail reads answer 503: the summary says it could not read the epics above what shipped, with Retry, and places no shipped ticket |
 | `work-window-reading.png` | Today switched to 7d while the epics 7d newly needs are still being read: `reading what shipped…`, nothing placed until they are |
+
+## `lm-bi3/` — a bead opens over Now, Now walks by keyboard, and No epic ranks by what it shipped
+
+Captured with Playwright (headless Chromium, 1440×760) against the vite dev
+server in mock mode (`npm run dev:mock`). On Now the first shipped ticket was
+expanded, the list scrolled, and `j` pressed three times before each shot.
+
+| File | Shows |
+|---|---|
+| `now-highlight-expanded.png` | Now with `forge-z9a` expanded and highlighted after `j j j`, and the key hint in the header |
+| `now-sheet-open.png` | Enter on the highlighted row: the sheet over Now at `/now/issue/forge/forge-z9a`, Now still current in the sidebar |
+| `now-after-escape.png` | Escape: back on `/now` at the same scroll, `forge-z9a` still expanded and highlighted (✕ and browser back land the same) |
+| `work-no-epic-leads.png` | `/loom/work`, whose one shipped ticket has no epic: No epic leads the blocks, and the summary reads `1 shipped with no epic`, not `in 0 epics` |

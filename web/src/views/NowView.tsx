@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useCallback, useEffect, useLayoutEffect, useState } from 'react'
+import { useNavigate, useParams } from 'react-router-dom'
+import clsx from 'clsx'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, ApiError } from '@/api/client'
 import { qk, useWriteBlock } from '@/api/hooks'
@@ -11,10 +12,18 @@ import { Assignee, PriorityBadge, StatusDot } from '@/components/primitives'
 import { ProjectBadges } from '@/components/ProjectBadges'
 import { ReleaseDialog, type StaleClaim } from '@/components/ReleaseDialog'
 import { SectionHeading } from '@/components/SectionHeading'
+import { useOverlayOpen } from '@/keyboard/overlay'
+import { isTyping, useShortcuts } from '@/keyboard/useShortcuts'
+import { inWorkByProject, nowRowKey, nowRows, type NowRowSection } from '@/lib/now-walk'
+import type { ShippedProjectGroup } from '@/lib/shipped'
+import { reveal } from '@/lib/reveal'
 import { inWork, splitNeedsYou } from '@/lib/stale'
 import { formatDuration } from '@/lib/time'
 import { absoluteTime } from '@/lib/time'
-import { NowShipped } from './NowShipped'
+import { NOW_PATH, nowIssuePath } from '@/lib/views'
+import { stepWork } from '@/lib/work'
+import { IssueDetail } from './IssueDetail'
+import { NowShipped, shippedKey } from './NowShipped'
 import { NOW_SECTION, type NowSectionKey } from './nowSections'
 
 /**
@@ -37,16 +46,29 @@ import { NOW_SECTION, type NowSectionKey } from './nowSections'
  * says how long each list is and jumps to it, so nothing sits unseen below the
  * fold.
  *
+ * A bead opens in a sheet over Now on Now's own route, so closing it (✕,
+ * Escape or back) lands on Now as it was left: same scroll, same tickets
+ * expanded. j and k walk a highlight through every row in page order, Enter
+ * opens it and x expands a shipped one. None of it acts while a field has
+ * focus (Escape included, so an unsent comment is not thrown away), or while
+ * the ? sheet or the palette is up.
+ *
  * Time-in-status ticks live. It is the number that turns a list into a
  * question — a worker eleven hours into one bead is the thing worth noticing.
  */
 export function NowView({ projects }: { projects: Project[] }) {
   const navigate = useNavigate()
+  const params = useParams<{ project?: string; id?: string }>()
+  const sheet = params.project && params.id ? { project: params.project, id: params.id } : null
   const now = useTicker()
   const qc = useQueryClient()
   const [releasing, setReleasing] = useState<StaleClaim[] | null>(null)
   const [closing, setClosing] = useState<StaleClaim | null>(null)
   const [shippedCount, setShippedCount] = useState<string | null>(null)
+  const [shippedGroups, setShippedGroups] = useState<ShippedProjectGroup[]>([])
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
+  const [focusKey, setFocusKey] = useState<string | null>(null)
+  const overlayOpen = useOverlayOpen()
   useInteractionLock(closing !== null)
   const stopReleasing = useCallback(() => setReleasing(null), [])
   const stopClosing = useCallback(() => setClosing(null), [])
@@ -74,11 +96,73 @@ export function NowView({ projects }: { projects: Project[] }) {
     )
   )
 
+  const data = query.data
+  const needsYou = data?.needsYou ?? []
+  const working = inWork(data?.entries ?? [], needsYou)
+  const { askedOfYou, staleClaims } = splitNeedsYou(needsYou)
+  const byProject = inWorkByProject(working)
+  const rows = nowRows({ asked: askedOfYou, shipped: shippedGroups, inWork: byProject, stale: staleClaims })
+  const focused = rows.find((r) => r.key === focusKey) ?? null
+
+  const openIssue = (project: string, id: string) => navigate(nowIssuePath(project, id))
+  const openRow = (section: NowRowSection, project: string, id: string) => {
+    setFocusKey(nowRowKey(section, project, id))
+    openIssue(project, id)
+  }
+  const steer = (key: string | null) => {
+    setFocusKey(key)
+    const row = key === null ? null : rowElement(key)
+    if (!sheet && row instanceof HTMLElement) row.focus({ preventScroll: true })
+  }
+  const toggleShipped = (key: string) =>
+    setExpanded((current) => {
+      const next = new Set(current)
+      if (!next.delete(key)) next.add(key)
+      return next
+    })
+
+  useShortcuts(
+    sheet
+      ? {
+          'issue.close': (event) => {
+            if (!isTyping(event.target)) navigate(NOW_PATH)
+          },
+        }
+      : {
+          'row.next': () => steer(stepWork(rows, focusKey, 1)),
+          'row.prev': () => steer(stepWork(rows, focusKey, -1)),
+          'issue.open': () => {
+            if (focused) openIssue(focused.project, focused.id)
+          },
+          'shipped.toggle': () => {
+            if (focused?.section === 'shipped') toggleShipped(shippedKey(focused.project, focused.id))
+          },
+          'issue.close': (event) => {
+            if (!isTyping(event.target)) setFocusKey(null)
+          },
+        },
+    releasing === null && closing === null && !overlayOpen,
+  )
+
+  useLayoutEffect(() => {
+    if (focusKey) reveal(rowElement(focusKey))
+  }, [focusKey])
+
+  const sheetPanel = sheet && (
+    <IssueDetail
+      project={sheet.project}
+      id={sheet.id}
+      onClose={() => navigate(NOW_PATH)}
+      onNavigate={(id) => openIssue(sheet.project, id)}
+    />
+  )
+
   if (query.isLoading) {
     return (
       <Frame>
         <BacklogSkeleton />
         {dialog}
+        {sheetPanel}
       </Frame>
     )
   }
@@ -87,21 +171,19 @@ export function NowView({ projects }: { projects: Project[] }) {
       <Frame>
         <ErrorState error={query.error} onRetry={() => void query.refetch()} />
         {dialog}
+        {sheetPanel}
       </Frame>
     )
   }
 
-  const data = query.data
-  const needsYou = data?.needsYou ?? []
-  const working = inWork(data?.entries ?? [], needsYou)
-  const { askedOfYou, staleClaims } = splitNeedsYou(needsYou)
-  const openIssue = (project: string, id: string) =>
-    navigate(`/${encodeURIComponent(project)}/issue/${encodeURIComponent(id)}`)
-  const byProject = new Map<string, NowEntry[]>()
-  for (const entry of working) {
-    const list = byProject.get(entry.project) ?? []
-    list.push(entry)
-    byProject.set(entry.project, list)
+  const rowProps = (section: NowRowSection, project: string, id: string) => {
+    const key = nowRowKey(section, project, id)
+    return {
+      rowKey: key,
+      focused: key === focusKey,
+      onOpen: () => openRow(section, project, id),
+      onHover: () => steer(key),
+    }
   }
 
   return (
@@ -115,22 +197,32 @@ export function NowView({ projects }: { projects: Project[] }) {
             { key: 'stale', count: String(staleClaims.length), label: 'stale claims' },
           ]}
         />
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-3">
-          <AskedOfYou list={askedOfYou} now={now} onOpenIssue={openIssue} />
-          <NowShipped now={now} onOpenIssue={openIssue} onCount={setShippedCount} />
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-3" data-scroll="now">
+          <AskedOfYou list={askedOfYou} now={now} rowProps={rowProps} />
+          <NowShipped
+            now={now}
+            onCount={setShippedCount}
+            onGroups={setShippedGroups}
+            expanded={expanded}
+            onToggle={toggleShipped}
+            focusKey={focusKey}
+            onFocus={steer}
+            onOpenIssue={(project, id) => openRow('shipped', project, id)}
+            issueHref={nowIssuePath}
+          />
           <section id={NOW_SECTION.inWork} tabIndex={-1} className="mb-5 outline-none" aria-labelledby="now-in-work">
             <SectionHeading id="now-in-work" title="In work" count={working.length} />
             {working.length === 0 ? (
               <p className="px-2 py-1 text-[12px] text-faint">Nothing is in work</p>
             ) : (
-              [...byProject.entries()].map(([project, rows]) => (
+              byProject.map(([project, entries]) => (
                 <ProjectGroup
                   key={project}
                   project={project}
-                  rows={rows}
+                  rows={entries}
                   now={now}
                   info={projects.find((p) => p.name === project)}
-                  onOpenIssue={(id) => openIssue(project, id)}
+                  rowProps={rowProps}
                 />
               ))
             )}
@@ -138,15 +230,31 @@ export function NowView({ projects }: { projects: Project[] }) {
           <StaleClaims
             list={staleClaims}
             now={now}
-            onOpenIssue={openIssue}
+            rowProps={rowProps}
             onRelease={setReleasing}
             onCloseIssue={setClosing}
           />
         </div>
       </div>
       {dialog}
+      {sheetPanel}
     </Frame>
   )
+}
+
+/** What a row needs to be walked, highlighted and opened. */
+interface RowProps {
+  rowKey: string
+  focused: boolean
+  onOpen: () => void
+  onHover: () => void
+}
+
+type RowPropsFor = (section: NowRowSection, project: string, id: string) => RowProps
+
+function rowElement(key: string): Element | null {
+  for (const el of document.querySelectorAll('[data-row-key]')) if (el.getAttribute('data-row-key') === key) return el
+  return null
 }
 
 function Frame({ children, skipped = [] }: { children: React.ReactNode; skipped?: string[] }) {
@@ -158,12 +266,15 @@ function Frame({ children, skipped = [] }: { children: React.ReactNode; skipped?
       >
         <h1 className="text-[13.5px] font-semibold text-ink">Now</h1>
         <span className="text-[11.5px] text-faint">what agents are working on, and what needs you</span>
+        <span className="ml-auto text-[11.5px] text-faint" data-keys-hint="">
+          j k to move · Enter to open · x to expand
+        </span>
 
         {skipped.length > 0 && (
           // Coverage, stated. "Nothing is running" and "I could not ask" are
           // different answers and must not look the same.
           <span
-            className="chip ml-auto"
+            className="chip"
             data-tone="warn"
             title={`Unreachable, so excluded from this answer: ${skipped.join(', ')}`}
           >
@@ -230,15 +341,7 @@ const REASON_CHIP: Record<NeedsYouReason, { label: string; tone: string; title: 
   stale: { label: 'stale', tone: 'warn', title: 'Working, and nothing has touched it in over 24 hours' },
 }
 
-function AskedOfYou({
-  list,
-  now,
-  onOpenIssue,
-}: {
-  list: NeedsYouEntry[]
-  now: number
-  onOpenIssue: (project: string, id: string) => void
-}) {
+function AskedOfYou({ list, now, rowProps }: { list: NeedsYouEntry[]; now: number; rowProps: RowPropsFor }) {
   return (
     <section id={NOW_SECTION.asked} tabIndex={-1} className="mb-5 outline-none" aria-labelledby="now-asked-of-you">
       <SectionHeading id="now-asked-of-you" title="Asked of you" count={list.length} />
@@ -248,7 +351,7 @@ function AskedOfYou({
         <ul className="space-y-0.5">
           {list.map((entry) => (
             <li key={`${entry.project}/${entry.issue.id}`}>
-              <NeedsYouRow entry={entry} now={now} onOpen={() => onOpenIssue(entry.project, entry.issue.id)} />
+              <NeedsYouRow entry={entry} now={now} {...rowProps('asked', entry.project, entry.issue.id)} />
             </li>
           ))}
         </ul>
@@ -267,13 +370,13 @@ const claimOf = (entry: NeedsYouEntry): StaleClaim => ({
 function StaleClaims({
   list,
   now,
-  onOpenIssue,
+  rowProps,
   onRelease,
   onCloseIssue,
 }: {
   list: NeedsYouEntry[]
   now: number
-  onOpenIssue: (project: string, id: string) => void
+  rowProps: RowPropsFor
   onRelease: (claims: StaleClaim[]) => void
   onCloseIssue: (claim: StaleClaim) => void
 }) {
@@ -303,7 +406,7 @@ function StaleClaims({
               key={`${entry.project}/${entry.issue.id}`}
               entry={entry}
               now={now}
-              onOpen={() => onOpenIssue(entry.project, entry.issue.id)}
+              row={rowProps('stale', entry.project, entry.issue.id)}
               onRelease={() => onRelease([claimOf(entry)])}
               onCloseIssue={() => onCloseIssue(claimOf(entry))}
             />
@@ -317,13 +420,13 @@ function StaleClaims({
 function StaleClaimRow({
   entry,
   now,
-  onOpen,
+  row,
   onRelease,
   onCloseIssue,
 }: {
   entry: NeedsYouEntry
   now: number
-  onOpen: () => void
+  row: RowProps
   onRelease: () => void
   onCloseIssue: () => void
 }) {
@@ -332,7 +435,7 @@ function StaleClaimRow({
   return (
     <li className="flex items-center gap-1">
       <div className="min-w-0 flex-1">
-        <NeedsYouRow entry={entry} now={now} onOpen={onOpen} />
+        <NeedsYouRow entry={entry} now={now} {...row} />
       </div>
       <button
         type="button"
@@ -358,15 +461,10 @@ function StaleClaimRow({
   )
 }
 
-function NeedsYouRow({ entry, now, onOpen }: { entry: NeedsYouEntry; now: number; onOpen: () => void }) {
+function NeedsYouRow({ entry, now, ...row }: RowProps & { entry: NeedsYouEntry; now: number }) {
   const { issue } = entry
   return (
-    <button
-      type="button"
-      onClick={onOpen}
-      className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors duration-[--dur-fast] hover:bg-hover"
-      style={{ height: 'var(--row-h)' }}
-    >
+    <RowButton {...row}>
       <IssueLead issue={issue} />
       {entry.reasons.map((reason) => (
         <span
@@ -384,6 +482,26 @@ function NeedsYouRow({ entry, now, onOpen }: { entry: NeedsYouEntry; now: number
       </span>
       <Elapsed since={entry.since} now={now} title={(at) => `Waiting since ${at}`} />
       <Assignee name={issue.assignee} />
+    </RowButton>
+  )
+}
+
+/** A row's button: opens the bead, and shows the keyboard highlight. */
+function RowButton({ rowKey, focused, onOpen, onHover, children }: RowProps & { children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      onMouseEnter={onHover}
+      className={clsx(
+        'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors duration-[--dur-fast]',
+        focused ? 'bg-hover outline-none' : 'hover:bg-hover',
+      )}
+      style={{ height: 'var(--row-h)', boxShadow: focused ? 'inset 0 0 0 1px var(--accent)' : undefined }}
+      data-row-key={rowKey}
+      data-focused={focused || undefined}
+    >
+      {children}
     </button>
   )
 }
@@ -433,14 +551,14 @@ function ProjectGroup({
   rows,
   now,
   info,
-  onOpenIssue,
+  rowProps,
 }: {
   project: string
   rows: NowEntry[]
   now: number
   /** The project's record, for its integration badges; absent while loading. */
   info: Project | undefined
-  onOpenIssue: (id: string) => void
+  rowProps: RowPropsFor
 }) {
 
   return (
@@ -454,24 +572,19 @@ function ProjectGroup({
 
       <ul className="space-y-0.5">
         {rows.map((entry) => (
-          <NowRow key={entry.issue.id} entry={entry} now={now} onOpen={() => onOpenIssue(entry.issue.id)} />
+          <NowRow key={entry.issue.id} entry={entry} now={now} {...rowProps('inWork', project, entry.issue.id)} />
         ))}
       </ul>
     </section>
   )
 }
 
-function NowRow({ entry, now, onOpen }: { entry: NowEntry; now: number; onOpen: () => void }) {
+function NowRow({ entry, now, ...row }: RowProps & { entry: NowEntry; now: number }) {
   const { issue } = entry
 
   return (
     <li>
-      <button
-        type="button"
-        onClick={onOpen}
-        className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors duration-[--dur-fast] hover:bg-hover"
-        style={{ height: 'var(--row-h)' }}
-      >
+      <RowButton {...row}>
         <IssueLead issue={issue} />
 
         <Elapsed
@@ -481,7 +594,7 @@ function NowRow({ entry, now, onOpen }: { entry: NowEntry; now: number; onOpen: 
         />
 
         <Assignee name={issue.assignee} />
-      </button>
+      </RowButton>
     </li>
   )
 }

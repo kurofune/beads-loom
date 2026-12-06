@@ -59,7 +59,7 @@ async function renderNow(body: ShippedResponse, routes: Record<string, () => Rep
   view = await renderWithProjects(
     <Routes>
       <Route path="/now" element={<NowView projects={[forge, loom]} />} />
-      <Route path="/:project/issue/:id" element={<Opened />} />
+      <Route path="/now/issue/:project/:id" element={<Opened />} />
     </Routes>,
     {
       projects: [forge, loom],
@@ -202,7 +202,7 @@ describe('Now: Shipped', () => {
     const detail = rowOf('loom-1')!.querySelector<HTMLElement>('[data-shipped-detail]')!
     expect(detail.querySelector('[data-full-reason]')?.textContent).toBe('Shipped the thing\nand a second line')
     const link = detail.querySelector<HTMLAnchorElement>('a[data-follow-up="loom-9"]')!
-    expect(link.getAttribute('href')).toBe('/loom/issue/loom-9')
+    expect(link.getAttribute('href')).toBe('/now/issue/loom/loom-9')
     expect(link.textContent).toContain('found one')
     expect(detail.textContent).toContain('Commits')
     expect(detail.textContent).toContain('feat: the thing (loom-1)')

@@ -310,6 +310,24 @@ describe('Work: Shipped', () => {
     expect(summary(container)).toMatch(/^In the last 7 days: 4 shipped in 2 epics · 2 with no commits$/)
   })
 
+  it('leads with No epic when the shipped work has no epic, and never says in 0 epics', async () => {
+    const container = await render([ticket('kas-x', 1, null), ticket('kas-y', 2, null, { commits: 0 })])
+    expect(blockKeys(container)).toEqual(['', 'kas-p', 'kas-d', 'kas-i'])
+    expect(shippedIds(blockEl(container, ''))).toEqual(['kas-x', 'kas-y'])
+    expect(summary(container)).toMatch(/: 2 shipped with no epic · 1 with no commits$/)
+    expect(summary(container)).not.toMatch(/in 0 epics/)
+  })
+
+  it('ranks No epic by its newest shipped ticket among the epics that shipped', async () => {
+    const container = await render([...SHIPPED, ticket('kas-x', 0.75, null)])
+    expect(blockKeys(container)).toEqual(['kas-d', '', 'kas-p', 'kas-i'])
+  })
+
+  it('says how many of the newest have no epic when the window holds more than it lists', async () => {
+    const container = await render(() => Promise.resolve(answer([ticket('kas-x', 1, null)], { more: true })))
+    expect(summary(container)).toMatch(/: 1\+ shipped, more than this view lists\. The 1 newest listed here: with no epic · 0 with no commits$/)
+  })
+
   it('says how much shipped with no epic, and zero of each when nothing did', async () => {
     const container = await render([...SHIPPED, ticket('kas-x', 4, null, { commits: null })])
     expect(summary(container)).toMatch(/: 5 shipped in 2 epics, 1 with no epic · 2 with no commits$/)
@@ -318,7 +336,7 @@ describe('Work: Shipped', () => {
     root = undefined
 
     const empty = await render([])
-    expect(summary(empty)).toMatch(/: 0 shipped in 0 epics · 0 with no commits$/)
+    expect(summary(empty)).toMatch(/: 0 shipped · 0 with no commits$/)
   })
 
   it('marks every count as covering the newest tickets only when the window holds more than the answer lists', async () => {
