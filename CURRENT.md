@@ -2,7 +2,7 @@
 
 **Mode:** post-launch.
 **Goal:** keep Loom working for any beads user: public CI green, review follow-ups worked down.
-**Last change:** lm-bi3: a bead opened from Now opens in a sheet over Now on `/now/issue/<project>/<id>` (closing returns to Now as left); Now walks its rows with j/k, Enter opens and x expands a shipped row; on Work, No epic ranks among blocks by its newest shipped bead, and the summary never says `in 0 epics`.
+**Last change:** lm-wsu: the sweep reads its dismissal rows over SQL inside its database read and runs no bd, so `GET /sweep` answers on an embedded-Dolt project instead of timing out on its own lock, a busy store still answers 503 with Retry-After, and the open, SQL and git reads share one 30s deadline; no other handler runs bd inside `registry.Do`.
 
 ## State
 

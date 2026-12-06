@@ -77,6 +77,10 @@ follow along while they work.
   The SSE prober stats `.dolt/noms/manifest` (bd rewrites it on every write) and
   runs `dolt_hashof_db()` only when the manifest changes. `bd sql` and `bd serve`
   refuse embedded mode, so the driver is the only read path. Writes stay with `bd`.
+  No `bd` command runs inside `registry.Do`: the open holds the store's lock and
+  bd waits for it, so the call never returns. A handler that needs bd and SQL
+  runs bd before or after the read; one that needs bd's kv pairs during the read
+  reads their `config` rows over SQL (the sweep's dismissals, lm-wsu).
 
 ### Dolt schema (tables in each project db; verified via SHOW CREATE)
 
@@ -368,7 +372,9 @@ Loom renders weekly updates that an agent or a person stores in bd's key-value
 store; it drafts none. `internal/updates` is pure logic over values read through
 `bd kv list --json` (`internal/bdexec/kv.go`); `internal/httpapi/updates.go`
 serves them. bd 1.3.2 stores each pair as a `kv.<key>` row in the project's Dolt
-`config` table, but Loom reads and writes only through `bd kv`.
+`config` table. Loom writes only through `bd kv`; it reads through `bd kv list`
+except inside a database read, where the sweep reads its dismissal rows over
+SQL (`queries.KVList`) because bd would wait for the lock that read holds.
 
 - **Key:** `initiative-retro.<epic-id>.<YYYY-Www>` (`updates.KeyPrefix`,
   `updates.Key`). The ISO week is the last dot-segment, so dotted child epic ids

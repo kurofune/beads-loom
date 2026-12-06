@@ -39,6 +39,16 @@ type KVReader interface {
 	KVList(ctx context.Context, workdir string) (map[string]string, error)
 }
 
+// DBDismissals is a KVReader over the dismissal rows bd keeps in the project
+// database. A caller that runs the sweep while it holds that database passes
+// it, so the sweep makes no bd call while the store is held.
+type DBDismissals struct{ DB *sql.DB }
+
+// KVList returns the stored dismissals, keyed as `bd kv list` keys them.
+func (d DBDismissals) KVList(ctx context.Context, _ string) (map[string]string, error) {
+	return queries.KVList(ctx, d.DB, DismissalKeyPrefix)
+}
+
 // Dismissal is the persisted decision attached to one finding fingerprint.
 type Dismissal struct {
 	MaterialDigest string    `json:"materialDigest"`

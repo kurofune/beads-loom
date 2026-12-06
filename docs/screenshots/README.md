@@ -120,3 +120,13 @@ expanded, the list scrolled, and `j` pressed three times before each shot.
 | `now-sheet-open.png` | Enter on the highlighted row: the sheet over Now at `/now/issue/forge/forge-z9a`, Now still current in the sidebar |
 | `now-after-escape.png` | Escape: back on `/now` at the same scroll, `forge-z9a` still expanded and highlighted (✕ and browser back land the same) |
 | `work-no-epic-leads.png` | `/loom/work`, whose one shipped ticket has no epic: No epic leads the blocks, and the summary reads `1 shipped with no epic`, not `in 0 epics` |
+
+## `lm-wsu/` — the sweep answers on an embedded-Dolt project
+
+Captured with Playwright (headless Chromium, 1400×900 @1.5x) against a built
+`loom` binary serving one throwaway `bd init` project (`dolt_mode: embedded`,
+bd 1.3.4) with real git history. One finding had been dismissed through the API first.
+
+| File | Shows |
+|---|---|
+| `sweep-embedded.png` | `/demo/sweep` after Sweep again: three untracked commits, and the empty-ac-close finding dismissed through the API hidden, its dismissal read over SQL. The same sweep while another process held the store's lock answered 503 with `Retry-After: 1` in 1.5s; the first lm-wsu binary answered 500 `bd kv list --json timed out` after 30s |

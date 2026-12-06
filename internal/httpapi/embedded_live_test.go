@@ -454,3 +454,71 @@ func TestRacingMemoryCreatesThroughRealBd(t *testing.T) {
 		t.Fatalf("stored %q, but the 201 went to %q", got, want)
 	}
 }
+
+// A sweep on an embedded workspace answers through real bd: it reads the
+// dismissals bd keeps without waiting on the store lock Loom holds for its SQL
+// read (lm-wsu), and a dismissal written through bd hides its finding.
+func TestEmbeddedSweepAnswersAndReadsDismissals(t *testing.T) {
+	w := embeddedbd.Clone(t)
+	closed := w.Create(t, "Closed without acceptance")
+	w.Run(t, "close", closed, "--reason", "done")
+	reg := registry.New(&config.Config{Projects: []config.Project{{Name: "fx", Workdir: w.Workdir}}})
+	t.Cleanup(func() { _ = reg.Close() })
+	reg.Refresh(context.Background())
+	s := New(Options{Registry: reg, BD: bdexec.New(&bdexec.ExecRunner{Timeout: 20 * time.Second})})
+
+	sweepOnce := func() sweepReportBody {
+		t.Helper()
+		start := time.Now()
+		rec := do(t, s, http.MethodGet, "/api/projects/fx/sweep", "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET /sweep = %d after %s: %s", rec.Code, time.Since(start), rec.Body.String())
+		}
+		var report sweepReportBody
+		if err := json.Unmarshal(rec.Body.Bytes(), &report); err != nil {
+			t.Fatal(err)
+		}
+		return report
+	}
+
+	var finding *sweepFindingBody
+	report := sweepOnce()
+	for i := range report.Findings {
+		if report.Findings[i].Kind == "empty-ac-close" && slicesContain(report.Findings[i].IssueIDs, closed) {
+			finding = &report.Findings[i]
+		}
+	}
+	if finding == nil {
+		t.Fatalf("sweep lacks the empty-ac-close finding for %s: %+v", closed, report.Findings)
+	}
+
+	body := fmt.Sprintf(`{"materialDigest":%q,"note":"known"}`, finding.MaterialDigest)
+	if rec := do(t, s, http.MethodPost, "/api/projects/fx/sweep/findings/"+finding.Fingerprint+"/dismiss", body); rec.Code != http.StatusOK {
+		t.Fatalf("dismiss = %d: %s", rec.Code, rec.Body.String())
+	}
+	for _, f := range sweepOnce().Findings {
+		if f.Fingerprint == finding.Fingerprint {
+			t.Fatalf("dismissed finding %s still listed: %+v", finding.Fingerprint, f)
+		}
+	}
+}
+
+type sweepFindingBody struct {
+	Fingerprint    string   `json:"fingerprint"`
+	MaterialDigest string   `json:"materialDigest"`
+	Kind           string   `json:"kind"`
+	IssueIDs       []string `json:"issueIds"`
+}
+
+type sweepReportBody struct {
+	Findings []sweepFindingBody `json:"findings"`
+}
+
+func slicesContain(values []string, want string) bool {
+	for _, v := range values {
+		if v == want {
+			return true
+		}
+	}
+	return false
+}
