@@ -200,6 +200,7 @@ const LOOM_ISSUES: Issue[] = [
     status: 'open',
     priority: 1,
     labels: ['phase-2'],
+    due: new Date(now + 12 * 86_400_000).toISOString(),
     updated: ago(60 * 44),
     ready: false,
     depCounts: { blockedBy: 1, blocks: 1 },

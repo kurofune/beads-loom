@@ -33,7 +33,7 @@ export function StagedTray({
 
   return (
     <div
-      className="panel-in pointer-events-auto fixed right-4 bottom-4 w-[340px] overflow-hidden rounded-lg bg-overlay"
+      className="panel-in pointer-events-auto fixed right-4 bottom-4 w-[340px] max-w-[calc(100vw-32px)] overflow-hidden rounded-lg bg-overlay"
       style={{ zIndex: 'var(--z-panel)', boxShadow: 'var(--shadow-overlay)' }}
       role="region"
       aria-label="Staged for djinn"

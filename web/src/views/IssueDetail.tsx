@@ -764,8 +764,7 @@ function ProseTextEditor({
     >
       <textarea
         ref={textareaRef}
-        className="field w-full resize-y py-1.5"
-        style={{ minHeight: 92 }}
+        className="field min-h-[92px] w-full resize-y py-1.5"
         aria-label={label}
         value={value}
         onChange={(event) => onChange(event.target.value)}

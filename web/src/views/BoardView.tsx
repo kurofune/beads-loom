@@ -56,6 +56,7 @@ import {
   filterByCloseWindow,
   type ClosedWindow,
 } from '@/lib/closed-window'
+import { useTextScale } from '@/lib/text-size'
 
 /**
  * The narrowest a board column goes — and, below the width where every column
@@ -618,6 +619,7 @@ function Column({
   ) => void
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: `${laneKey}::${status}` })
+  const minWidth = COLUMN_MIN_W * useTextScale()
 
   return (
     <div
@@ -635,8 +637,8 @@ function Column({
         // and the board would stop reading as a grid. Closed is the exception:
         // it is finished work, so it sits at the floor and leaves its share to
         // the columns still in flight.
-        flex: status === 'closed' ? `0 0 ${COLUMN_MIN_W}px` : `1 1 0`,
-        minWidth: COLUMN_MIN_W,
+        flex: status === 'closed' ? `0 0 ${minWidth}px` : `1 1 0`,
+        minWidth,
         boxShadow: isOver ? 'inset 0 0 0 1px var(--accent)' : 'inset 0 0 0 1px var(--border)',
       }}
     >

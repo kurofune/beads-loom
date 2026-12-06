@@ -12,6 +12,7 @@ import {
 import { useRecentIssues } from '@/lib/recent'
 import { useInteractionLock } from './Live'
 import { isSubmitEnter } from '@/lib/enter'
+import { useTextScale } from '@/lib/text-size'
 
 /**
  * `Cmd+K`.
@@ -52,6 +53,7 @@ export function CommandPalette({
 }) {
   const [query, setQuery] = useState('')
   const [cursor, setCursor] = useState(0)
+  const scale = useTextScale()
   const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
 
@@ -124,11 +126,11 @@ export function CommandPalette({
         role="dialog"
         aria-modal="true"
         aria-label="Command palette"
-        className="panel-in w-full max-w-[560px] overflow-hidden rounded-lg bg-overlay"
+        className="panel-in flex max-h-full w-full max-w-[560px] flex-col overflow-hidden rounded-lg bg-overlay"
         style={{ boxShadow: 'var(--shadow-overlay)' }}
         onKeyDown={onKeyDown}
       >
-        <div className="flex items-center gap-2 border-b border-line px-3">
+        <div className="flex shrink-0 items-center gap-2 border-b border-line px-3">
           <SearchGlyph />
           <input
             ref={inputRef}
@@ -148,8 +150,8 @@ export function CommandPalette({
           ref={listRef}
           id="palette-results"
           role="listbox"
-          className="overflow-y-auto py-1"
-          style={{ maxHeight: MAX_HEIGHT }}
+          className="min-h-0 overflow-y-auto py-1"
+          style={{ maxHeight: MAX_HEIGHT * scale }}
         >
           {grouped.map(([group, items]) => (
             <section key={group}>
@@ -170,7 +172,7 @@ export function CommandPalette({
                       'flex w-full items-center gap-3 px-3 text-left',
                       index === cursor ? 'bg-hover text-ink' : 'text-muted',
                     )}
-                    style={{ height: ROW_H }}
+                    style={{ height: ROW_H * scale }}
                   >
                     <span className="min-w-0 flex-1 truncate text-[12.5px]">{action.label}</span>
                     {action.meta && (
@@ -211,7 +213,7 @@ export function CommandPalette({
             ))}
         </div>
 
-        <footer className="flex items-center gap-3 border-t border-line px-3 py-2 text-[10.5px] text-faint">
+        <footer className="flex shrink-0 items-center gap-3 border-t border-line px-3 py-2 text-[10.5px] text-faint">
           <span>
             <kbd className="kbd">↑</kbd> <kbd className="kbd">↓</kbd> move
           </span>

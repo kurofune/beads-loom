@@ -1,12 +1,13 @@
 <!doctype html>
-<html lang="en" data-theme="catppuccin-mocha">
+<html lang="en" data-theme="catppuccin-mocha" data-text-size="comfortable">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="dark light" />
     <title>Loom</title>
     <script>
-      // Pre-paint theme resolution — avoids a flash of the wrong surface.
+      // Pre-paint theme and text-size resolution — avoids a flash of the wrong
+      // surface or size.
       // Mirrors resolveTheme() in src/lib/theme.ts; keep the two in sync:
       // `legacy` is LEGACY_THEME_IDS, and the two fallbacks are
       // DEFAULT_LIGHT_THEME and DEFAULT_THEME. `themes` is THEMES' ids, written
@@ -33,6 +34,18 @@
           : prefersLight
             ? 'catppuccin-latte'
             : 'catppuccin-mocha'
+
+        // Text size, the same way. Mirrors resolveTextSize() in
+        // src/lib/text-size.ts: `sizes` is TEXT_SIZES' ids and the fallback is
+        // DEFAULT_TEXT_SIZE.
+        var sizes = ['compact', 'comfortable', 'large']
+        var size = null
+        try {
+          size = localStorage.getItem('loom.textSize')
+        } catch (_) {
+          // As above.
+        }
+        document.documentElement.dataset.textSize = sizes.indexOf(size) >= 0 ? size : 'comfortable'
       })()
     </script>
   </head>

@@ -96,7 +96,7 @@ export function CheatSheet({ project, onClose }: { project: Project | undefined;
                 <ul className="space-y-1">
                   {section.rows.map((s) => (
                     <li key={s.id} className="flex items-baseline gap-3 py-0.5">
-                      <span className="flex shrink-0 items-center gap-1" style={{ width: 72 }}>
+                      <span className="flex w-[72px] shrink-0 items-center gap-1">
                         {(s.display ?? s.keys).map((k, i) => (
                           <kbd key={i} className="kbd">
                             {k === 'Escape' ? 'esc' : k === 'Enter' ? '↵' : k}

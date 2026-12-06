@@ -13,6 +13,7 @@ import { useLabelRules } from './labels'
 import { useToast } from './Toast'
 import { CriteriaEditor } from './CriteriaEditor'
 import { isSubmitEnter } from '@/lib/enter'
+import { useTextScale } from '@/lib/text-size'
 
 const LABEL_SEEDS = [
   'phase-1',
@@ -56,6 +57,7 @@ export function QuickCreate({
   const writeBlock = useWriteBlock(project)
   const toast = useToast()
 
+  const scale = useTextScale()
   const [title, setTitle] = useState('')
   const [type, setType] = useState<IssueType>('task')
   const [priority, setPriority] = useState<Priority>(2)
@@ -154,7 +156,7 @@ export function QuickCreate({
         >
           <input
             className="field w-full text-[14px]"
-            style={{ height: 34 }}
+            style={{ height: 34 * scale }}
             value={title}
             placeholder="Title — what needs to happen"
             onChange={(e) => setTitle(e.target.value)}
@@ -217,7 +219,7 @@ export function QuickCreate({
           <Field label="Description" hint="What and why. Markdown.">
             <textarea
               className="field w-full resize-y py-1.5"
-              style={{ height: 76 }}
+              style={{ height: 76 * scale }}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
             />
@@ -229,7 +231,7 @@ export function QuickCreate({
             <Field label="Design" hint="Where to look; file paths.">
               <textarea
                 className="field w-full resize-y py-1.5"
-                style={{ height: 60 }}
+                style={{ height: 60 * scale }}
                 value={design}
                 onChange={(e) => setDesign(e.target.value)}
               />
@@ -237,7 +239,7 @@ export function QuickCreate({
             <Field label="Notes" hint="How it fits the larger plan.">
               <textarea
                 className="field w-full resize-y py-1.5"
-                style={{ height: 60 }}
+                style={{ height: 60 * scale }}
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
               />

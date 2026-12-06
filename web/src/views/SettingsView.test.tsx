@@ -7,7 +7,8 @@ import { qk } from '@/api/hooks'
 import type { DiscoveryStatus, Project } from '@/api/types'
 import { CONFIG_PATH } from '@/lib/settings'
 import { DEFAULT_THEME, THEMES, themesByMode } from '@/lib/theme'
-import { ProjectDiscoverySection, ThemeChoice } from './SettingsView'
+import { DEFAULT_TEXT_SIZE, paintTextSize, TEXT_SIZE_STORAGE_KEY, TEXT_SIZES, textSizeOf } from '@/lib/text-size'
+import { ProjectDiscoverySection, TextSizeChoice, ThemeChoice } from './SettingsView'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
@@ -159,5 +160,69 @@ describe('Settings theme choice', () => {
     const other = THEMES.find((t) => t.id !== DEFAULT_THEME)!
     act(() => buttons.find((b) => b.textContent?.startsWith(other.label))?.click())
     expect(onSetTheme).toHaveBeenCalledExactlyOnceWith(other.id)
+  })
+})
+
+describe('Text size setting', () => {
+  afterEach(() => {
+    localStorage.clear()
+    document.documentElement.removeAttribute('data-text-size')
+  })
+
+  function renderTextSize() {
+    const container = document.createElement('div')
+    document.body.append(container)
+    root = createRoot(container)
+    act(() => root?.render(<TextSizeChoice />))
+    return container
+  }
+
+  it('offers the three sizes, with the default pressed on first run', () => {
+    const container = renderTextSize()
+    const group = container.querySelector('[role="group"][aria-label="Text size"]')
+    expect([...(group?.querySelectorAll('button') ?? [])].map((b) => b.textContent)).toEqual(
+      TEXT_SIZES.map((s) => s.label),
+    )
+    expect(container.querySelector('[aria-pressed="true"]')?.textContent).toBe(textSizeOf(DEFAULT_TEXT_SIZE).label)
+  })
+
+  it('shows the stored size as chosen', () => {
+    localStorage.setItem(TEXT_SIZE_STORAGE_KEY, 'compact')
+    const container = renderTextSize()
+    expect(container.querySelector('[aria-pressed="true"]')?.textContent).toBe('Compact')
+  })
+
+  it('applies a pick at once, without a reload, and remembers it', () => {
+    const container = renderTextSize()
+    act(() => button(container, 'Large').click())
+    expect(document.documentElement.dataset.textSize).toBe('large')
+    expect(localStorage.getItem(TEXT_SIZE_STORAGE_KEY)).toBe('large')
+    expect(container.querySelector('[aria-pressed="true"]')?.textContent).toBe('Large')
+    expect(button(container, 'Large').getAttribute('aria-current')).toBe('true')
+  })
+
+  it('still shows the chosen size after leaving and returning when storage is blocked', () => {
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('blocked', 'SecurityError')
+    })
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new DOMException('blocked', 'SecurityError')
+    })
+    document.documentElement.dataset.textSize = DEFAULT_TEXT_SIZE
+    const first = renderTextSize()
+    act(() => button(first, 'Large').click())
+    expect(document.documentElement.dataset.textSize).toBe('large')
+
+    act(() => root?.unmount())
+    first.remove()
+    const again = renderTextSize()
+    expect(again.querySelector('[aria-pressed="true"]')?.textContent).toBe('Large')
+  })
+
+  it('follows a size painted elsewhere while open', () => {
+    document.documentElement.dataset.textSize = 'compact'
+    const container = renderTextSize()
+    act(() => paintTextSize('large'))
+    expect(container.querySelector('[aria-pressed="true"]')?.textContent).toBe('Large')
   })
 })

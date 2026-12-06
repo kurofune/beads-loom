@@ -30,6 +30,10 @@ jobs:
       # vitest) as well as go vet and go test.
       - run: npm ci --prefix web
 
+      # The text-size suite (web/src/e2e) measures the app in headless
+      # Chromium; without the browser it skips.
+      - run: npx --prefix web playwright-core install --with-deps chromium-headless-shell
+
       # internal/queries tests run the dolt CLI (dolt init, dolt sql) against a
       # scratch repo, so the binary must be on PATH. Only the CLI is installed;
       # no Dolt server is started.

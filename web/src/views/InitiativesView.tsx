@@ -32,27 +32,30 @@ import {
 import { absoluteTime, relativeTime } from '@/lib/time'
 import { IssueDetail } from '@/views/IssueDetail'
 import { InitiativeUpdatesSheet } from '@/views/InitiativeUpdatesSheet'
+import { useTextScale } from '@/lib/text-size'
+import { scalePxLengths } from '@/lib/ui-scale-css'
 
 export const INITIATIVE_COLUMNS = [
   { id: 'title', label: 'Title', width: 'minmax(260px, 2.5fr)' },
   // Wide enough for the health chip AND the missing-target badge beside it:
   // "cannot be assessed, and here is the fix" belongs in the attention column.
-  { id: 'health', label: 'Health', width: '150px' },
-  { id: 'noReceipt', label: 'No receipt', width: '88px' },
-  { id: 'progress', label: 'Progress', width: '156px' },
+  // Narrower than `ample`, the badge wraps under the chip.
+  { id: 'health', label: 'Health', width: '150px', min: 62, ample: 128 },
+  { id: 'noReceipt', label: 'No receipt', width: '88px', min: 55, ample: 76 },
+  { id: 'progress', label: 'Progress', width: '156px', min: 70, ample: 88 },
   // Pipeline order: Started → Ready → Blocked → Deferred.
-  { id: 'started', label: 'Started', width: '72px' },
-  { id: 'ready', label: 'Ready', width: '64px' },
-  { id: 'blocked', label: 'Blocked', width: '72px' },
-  { id: 'deferred', label: 'Deferred', width: '76px' },
+  { id: 'started', label: 'Started', width: '72px', min: 58 },
+  { id: 'ready', label: 'Ready', width: '64px', min: 44 },
+  { id: 'blocked', label: 'Blocked', width: '72px', min: 60 },
+  { id: 'deferred', label: 'Deferred', width: '76px', min: 68 },
   // Not a pipeline bucket: it overlaps all four, so it sits after them.
-  { id: 'chained', label: 'In chain', width: '76px' },
-  { id: 'due', label: 'Due', width: '88px' },
+  { id: 'chained', label: 'In chain', width: '76px', min: 41, ample: 60 },
+  { id: 'due', label: 'Due', width: '88px', min: 35 },
   { id: 'assignee', label: 'Assignee', width: '112px' },
-  { id: 'activity', label: 'Activity', width: '72px' },
+  { id: 'activity', label: 'Activity', width: '72px', min: 58 },
   // Weekly updates need a visible way in; a sheet reachable only by URL is a
   // feature nobody finds (SCARS: invisible affordances).
-  { id: 'updates', label: 'Updates', width: '96px' },
+  { id: 'updates', label: 'Updates', width: '96px', min: 59 },
 ] as const
 
 type InitiativeColumn = (typeof INITIATIVE_COLUMNS)[number]
@@ -73,9 +76,61 @@ export function initiativeColumns(withUpdates: boolean, withTargets = true): rea
 
 /** Static class names, so Tailwind sees both: the header and the row track
  *  share one min width, and dropping Health and Due gives their 238px back. */
-const gridMinWidth = (withTargets: boolean) => (withTargets ? 'min-w-[1402px]' : 'min-w-[1164px]')
+const compactMinWidth = (withTargets: boolean) => (withTargets ? 'min-w-[1402px]' : 'min-w-[1164px]')
 
-const gridTemplate = (columns: readonly InitiativeColumn[]) => columns.map((column) => column.width).join(' ')
+/** px-4 on both sides of the header and of every row. */
+const GRID_PAD_X = 32
+
+/**
+ * The header's and every row's column template, and the min width they share.
+ *
+ * Compact is the size the widths were written at, so each column is exactly
+ * that wide. A larger text size scales every width with the text, and when the
+ * window is too narrow for all of them the space is given up in this order:
+ *
+ * 1. blank space beside a count: each column shrinks toward `ample` (or
+ *    `min`), the narrowest its content keeps its full layout in, in Compact px;
+ * 2. that layout: Health's badge wraps under its chip, the two-word headers
+ *    wrap and the progress bar shortens, so those columns may shrink to `min`,
+ *    the narrowest their content fits in at all;
+ * 3. Title, down to its floor: the width it has at Compact, so no title that
+ *    fits at Compact is cut at a larger size.
+ *
+ * Below that the grid scrolls sideways. Step 2 is all or nothing: a wrapped
+ * column given part of its ample width shows nothing more, so Title keeps
+ * that space until every such column can have all of it back.
+ */
+function gridSizing(columns: readonly InitiativeColumn[], withTargets: boolean, scale: number) {
+  if (scale === 1) {
+    return { template: columns.map((column) => column.width).join(' '), minWidthClass: compactMinWidth(withTargets) }
+  }
+  const widthOf = (column: InitiativeColumn) => Number(/(\d+)px/.exec(column.width)?.[1] ?? 0)
+  const minOf = (column: InitiativeColumn) => ('min' in column ? column.min : widthOf(column))
+  const ampleOf = (column: InitiativeColumn) => ('ample' in column ? column.ample : minOf(column))
+  const sum = (list: readonly InitiativeColumn[], of: (column: InitiativeColumn) => number) =>
+    list.reduce((total, column) => total + of(column), 0)
+  const others = columns.filter((column) => column.id !== 'title')
+  const floor = sum(others, minOf)
+  const squeezed = sum(others, (column) => ampleOf(column) - minOf(column))
+  const slack = sum(others, (column) => widthOf(column) - ampleOf(column))
+  const titleFloor = widthOf(INITIATIVE_COLUMNS.find((column) => column.id === 'title')!)
+  // A percentage in a track size is of the grid's content box: the row less its
+  // padding. `room` is a step: 0 until every squeezed column can have its
+  // ample width back while Title keeps its floor, then all of it.
+  const room = (upTo: number) => `clamp(0px, (100% - ${titleFloor + floor + squeezed}px) * 100000, ${upTo}px)`
+  const title = `minmax(max(${titleFloor}px, min(100% - ${floor}px, ${titleFloor + squeezed + slack}px) - ${room(squeezed)}), 2.5fr)`
+  const track = (column: InitiativeColumn) => {
+    if (column.id === 'title') return title
+    const min = minOf(column)
+    const ample = ampleOf(column)
+    const base = ample > min ? `calc(${min}px + ${room(ample - min)})` : `${min}px`
+    return `minmax(${base}, ${column.width})`
+  }
+  return {
+    template: columns.map((column) => scalePxLengths(track(column))).join(' '),
+    minWidth: scalePxLengths(`${titleFloor + floor + GRID_PAD_X}px`),
+  }
+}
 
 /** The receipt rule, shared by the column header and every row's chip so the
  *  two cannot drift apart. */
@@ -137,8 +192,6 @@ export function InitiativesView({ projects }: { projects: Project[] }) {
   const showUpdates = !updateSummaries.isError && updatesByEpic.size > 0
   const showTargets = useMemo(() => hasTargets(query.data?.initiatives ?? []), [query.data?.initiatives])
   const columns = initiativeColumns(showUpdates, showTargets)
-  const grid = gridTemplate(columns)
-  const minWidth = gridMinWidth(showTargets)
   const activeSort = effectiveSort(sort, showTargets)
   const initiatives = useMemo(
     () => sortInitiatives(query.data?.initiatives ?? [], activeSort),
@@ -175,10 +228,13 @@ export function InitiativesView({ projects }: { projects: Project[] }) {
     [dismissedTargets],
   )
 
+  const scale = useTextScale()
+  const sizing = gridSizing(columns, showTargets, scale)
+  const grid = sizing.template
   const virtualizer = useVirtualizer({
     count: initiatives.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => ROW_H,
+    estimateSize: () => ROW_H * scale,
     overscan: 12,
     getItemKey: (index) => initiatives[index]?.id ?? index,
   })
@@ -332,9 +388,9 @@ export function InitiativesView({ projects }: { projects: Project[] }) {
 
     return (
       <div ref={scrollRef} className="h-full overflow-auto" role="grid" aria-label={`${projectName} initiatives`} aria-rowcount={initiatives.length}>
-        <div className={clsx('sticky top-0 z-10 grid border-b border-line bg-surface px-4', minWidth)} style={{ gridTemplateColumns: grid }} role="row">
+        <div className={clsx('sticky top-0 z-10 grid border-b border-line bg-surface px-4', sizing.minWidthClass)} style={{ gridTemplateColumns: grid, minWidth: sizing.minWidth }} role="row">
           {columns.map((column) => (
-            <span key={column.id} className="legend flex h-7 items-center" role="columnheader">
+            <span key={column.id} className="legend flex min-h-7 items-center" role="columnheader">
               {column.id === 'noReceipt' ? (
                 <HintedHeader label={column.label} id="no-receipt-rule" hint={NO_RECEIPT_RULE} />
               ) : column.id === 'chained' ? (
@@ -345,7 +401,7 @@ export function InitiativesView({ projects }: { projects: Project[] }) {
             </span>
           ))}
         </div>
-        <div className={clsx('relative', minWidth)} style={{ height: virtualizer.getTotalSize() }}>
+        <div className={clsx('relative', sizing.minWidthClass)} style={{ height: virtualizer.getTotalSize(), minWidth: sizing.minWidth }}>
           {virtualizer.getVirtualItems().map((item) => {
             const initiative = initiatives[item.index]
             if (!initiative) return null
@@ -525,7 +581,7 @@ function InitiativeRow({
       </span>
 
       {showTargets && (
-        <span className="flex min-w-0 items-center gap-1.5 pr-3" role="gridcell">
+        <span className="flex min-w-0 flex-wrap items-center gap-1.5 pr-3" role="gridcell">
           <InitiativeHealth health={initiative.health} onClick={onOpen} />
           {targetBadge}
         </span>
@@ -557,7 +613,7 @@ function InitiativeRow({
 
       <span role="gridcell">
         {hasChildren ? (
-          <button type="button" className="group flex w-[140px] cursor-pointer items-center gap-2 rounded-sm px-1 py-1 text-left hover:bg-active" onClick={drill} title={`${initiative.subtree.closed} of ${initiative.subtree.total} closed and ${initiative.subtree.started} started across the full subtree (all descendants, not just direct children); open this subtree in Backlog`}>
+          <button type="button" className="group flex w-full max-w-[140px] cursor-pointer items-center gap-2 rounded-sm px-1 py-1 text-left hover:bg-active" onClick={drill} title={`${initiative.subtree.closed} of ${initiative.subtree.total} closed and ${initiative.subtree.started} started across the full subtree (all descendants, not just direct children); open this subtree in Backlog`}>
             <span className="mono w-[38px] shrink-0 text-[10.5px] text-muted">{initiative.subtree.closed}/{initiative.subtree.total}</span>
             <span className="flex h-[4px] flex-1 overflow-hidden rounded-full bg-active" role="img" aria-label={`${initiative.subtree.closed} of ${initiative.subtree.total} descendants closed, ${initiative.subtree.started} started`}>
               <span style={{ width: `${(progress ?? 0) * 100}%`, background: 'var(--accent)' }} data-segment="closed" />

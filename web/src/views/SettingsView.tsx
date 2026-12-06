@@ -7,6 +7,7 @@ import { useHideProject, useRescanDiscovery, useUnhideProject } from '@/api/muta
 import { MOCK_MODE } from '@/api/client'
 import { GROUP_ORDER, SHORTCUTS, SURFACE_LABEL, type Surface } from '@/keyboard/registry'
 import { themesByMode, type ThemeId } from '@/lib/theme'
+import { applyTextSize, TEXT_SIZES, useTextSize } from '@/lib/text-size'
 import { CONFIG_PATH } from '@/lib/settings'
 import { useLive } from '@/components/Live'
 import { ThemeSwatch } from '@/components/ThemeSwatch'
@@ -62,6 +63,13 @@ export function SettingsView({
             </p>
           </Section>
 
+          <Section
+            legend="Text size"
+            note="Scales all text, and the rows and controls around it, together. Remembered here."
+          >
+            <TextSizeChoice />
+          </Section>
+
           <ProjectDiscoverySection projects={projects} />
 
           <Section legend="Connection" note="Where this browser is talking to, and how.">
@@ -102,7 +110,7 @@ export function SettingsView({
                     <ul className="space-y-0.5">
                       {rows.map((s) => (
                         <li key={`${surface}-${s.id}`} className="flex items-baseline gap-3">
-                          <span className="flex shrink-0 items-center gap-1" style={{ width: 76 }}>
+                          <span className="flex w-[76px] shrink-0 items-center gap-1">
                             {(s.display ?? s.keys).map((k, i) => (
                               <kbd key={i} className="kbd">
                                 {k === 'Escape' ? 'esc' : k === 'Enter' ? '↵' : k}
@@ -360,6 +368,26 @@ export function ThemeChoice({
             ))}
           </div>
         </div>
+      ))}
+    </div>
+  )
+}
+
+/** The three text sizes as one segmented control; a pick applies at once and is remembered. */
+export function TextSizeChoice() {
+  const size = useTextSize()
+  return (
+    <div className="seg" role="group" aria-label="Text size">
+      {TEXT_SIZES.map((s) => (
+        <button
+          key={s.id}
+          type="button"
+          aria-pressed={s.id === size}
+          aria-current={s.id === size ? 'true' : undefined}
+          onClick={() => applyTextSize(s.id)}
+        >
+          {s.label}
+        </button>
       ))}
     </div>
   )

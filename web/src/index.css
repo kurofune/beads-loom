@@ -50,6 +50,8 @@
   }
 
   html {
+    /* Tailwind's rem utilities follow the text size through this. */
+    font-size: calc(var(--ui-scale) * 100%);
     font-family: var(--font-sans);
     font-synthesis-weight: none;
     text-rendering: optimizeLegibility;

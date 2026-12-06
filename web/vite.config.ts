@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { fileURLToPath, URL } from 'node:url'
 import { injectThemeIds } from './src/lib/theme'
+import { uiScaleCss } from './src/lib/ui-scale-css'
 
 // Dev: vite on 5173, /api proxied to the Go backend on 127.0.0.1:7333.
 // Prod: `vite build` → web/dist, embedded into the loom binary.
@@ -11,6 +12,8 @@ import { injectThemeIds } from './src/lib/theme'
 export default defineConfig({
   base: process.env.LOOM_BASE || '/',
   plugins: [react(), tailwindcss(), { name: 'loom-theme-ids', transformIndexHtml: injectThemeIds }],
+  // Every px length in the emitted CSS follows the text size (src/lib/ui-scale-css.ts).
+  css: { postcss: { plugins: [uiScaleCss()] } },
   resolve: {
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
   },

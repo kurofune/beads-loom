@@ -410,7 +410,7 @@ function MemoryEditor({
       <textarea
         ref={textareaRef}
         className="field w-full resize-y py-1.5 [overflow-wrap:anywhere]"
-        style={{ minHeight: '10em', paddingInlineEnd: 'max(8px, calc(100% - 80ch))' }}
+        style={{ minHeight: '10em', paddingInlineEnd: 'max(calc(8px * var(--ui-scale)), calc(100% - 80ch))' }}
         aria-label={`Content of memory ${memoryKey}`}
         aria-invalid={blank || undefined}
         readOnly={saving}
@@ -502,8 +502,7 @@ function CreateMemoryDialog({ project, onClose }: { project: string; onClose: ()
         {writeBlock && <ReadOnlyNote reason={writeBlock} />}
         <Field label="Content">
           <textarea
-            className="field w-full resize-y py-1.5"
-            style={{ minHeight: 120 }}
+            className="field min-h-[120px] w-full resize-y py-1.5"
             aria-label="Memory content"
             readOnly={create.isPending}
             value={content}

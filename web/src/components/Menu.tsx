@@ -10,6 +10,8 @@ import {
 } from 'react'
 import clsx from 'clsx'
 import { isSubmitEnter } from '@/lib/enter'
+import { placeAnchored } from '@/lib/anchor'
+import { textScale, useTextScale } from '@/lib/text-size'
 
 /**
  * The one popover in the app.
@@ -78,10 +80,15 @@ export function Menu({
   disabledReason,
 }: MenuProps) {
   const disabled = Boolean(disabledReason)
+  const scale = useTextScale()
+  const rowH = ROW_H * scale
+  const groupH = GROUP_H * scale
   const [query, setQuery] = useState('')
   const [cursor, setCursor] = useState(0)
   const listRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
+  const [naturalHeight, setNaturalHeight] = useState(0)
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -117,11 +124,30 @@ export function Menu({
     setCursor((c) => Math.min(c, Math.max(rowCount - 1, 0)))
   }, [rowCount])
 
+  useEffect(() => {
+    window.addEventListener('resize', onClose)
+    return () => window.removeEventListener('resize', onClose)
+  }, [onClose])
+
   useLayoutEffect(() => {
     listRef.current
       ?.querySelector<HTMLElement>(`[data-index="${cursor}"]`)
       ?.scrollIntoView({ block: 'nearest' })
   }, [cursor])
+
+  const listCap = MAX_VISIBLE * rowH + headings * groupH
+
+  // Every render can change the height (filtering, a footer, a wrapped note),
+  // so re-measure after each one; it settles on the second pass. What is
+  // measured is the height uncut: the panel's other parts, plus the list's
+  // own content up to its cap, however much the window cut the list.
+  useLayoutEffect(() => {
+    const panel = panelRef.current
+    const list = listRef.current
+    if (!panel || !list) return
+    const natural = panel.offsetHeight - list.offsetHeight + Math.min(list.scrollHeight, listCap)
+    if (natural !== naturalHeight) setNaturalHeight(natural)
+  })
 
   const commit = useCallback(
     (index: number) => {
@@ -180,7 +206,7 @@ export function Menu({
         i === cursor ? 'bg-hover text-ink' : 'text-muted',
         disabled && 'cursor-not-allowed opacity-50',
       )}
-      style={{ height: ROW_H }}
+      style={{ height: rowH }}
     >
       {item.render ?? <span className="truncate">{item.label}</span>}
       <span className="ml-auto flex shrink-0 items-center gap-2">
@@ -190,35 +216,45 @@ export function Menu({
     </button>
   )
 
-  // Anchor below the trigger, flipping up and clamping in from the edges.
-  // 40 is the filter row, 8 the list's own vertical padding.
-  const height =
-    Math.min(rowCount, MAX_VISIBLE) * ROW_H + headings * GROUP_H + (title ? 24 : 0) + (disabledReason ? 56 : 0) + 40 + 8
-  const flip = anchor.bottom + height + GAP > window.innerHeight
-  const top = flip ? Math.max(GAP, anchor.top - height - GAP) : anchor.bottom + GAP
-  const left = Math.min(Math.max(GAP, anchor.left), window.innerWidth - WIDTH - GAP)
+  // Anchor below the trigger, or above it, never over it; where neither side
+  // has room the list scrolls in what the roomier side has. The height is the
+  // menu's own, measured before paint; the estimate (40 is the filter row, 8
+  // the list's own vertical padding, 28 the multi footer) only places the
+  // first, unpainted layout pass.
+  const estimatedHeight =
+    Math.min(rowCount, MAX_VISIBLE) * rowH +
+    headings * groupH +
+    ((title ? 24 : 0) + (disabledReason ? 56 : 0) + (multi ? 28 : 0) + 40 + 8) * scale
+  const { top, left, width, maxHeight } = placeAnchored({
+    anchor,
+    width: WIDTH * scale,
+    height: naturalHeight || estimatedHeight,
+    gap: GAP,
+    margin: GAP,
+  })
 
   return (
     <>
       <div className="fixed inset-0" style={{ zIndex: 'var(--z-modal)' }} onClick={onClose} role="presentation" />
       <div
+        ref={panelRef}
         role="dialog"
         aria-label={title ?? 'Menu'}
-        className="panel-in fixed overflow-hidden rounded-md bg-overlay"
-        style={{ top, left, width: WIDTH, zIndex: 'var(--z-modal)', boxShadow: 'var(--shadow-overlay)' }}
+        className="panel-in fixed flex flex-col overflow-hidden rounded-md bg-overlay"
+        style={{ top, left, width, maxHeight, zIndex: 'var(--z-modal)', boxShadow: 'var(--shadow-overlay)' }}
         onKeyDown={onKeyDown}
       >
         {title && (
-          <p className="legend border-b border-line px-2.5 py-1.5">{title}</p>
+          <p className="legend shrink-0 border-b border-line px-2.5 py-1.5">{title}</p>
         )}
 
         {disabledReason && (
-          <p role="note" className="border-b border-line px-2.5 py-1.5 text-[10.5px] leading-snug text-muted [overflow-wrap:anywhere]">
+          <p role="note" className="shrink-0 border-b border-line px-2.5 py-1.5 text-[10.5px] leading-snug text-muted [overflow-wrap:anywhere]">
             <span className="font-semibold text-ink">Read-only.</span> {disabledReason}
           </p>
         )}
 
-        <div className="border-b border-line px-1.5 py-1.5">
+        <div className="shrink-0 border-b border-line px-1.5 py-1.5">
           <input
             ref={inputRef}
             className="field w-full"
@@ -233,12 +269,12 @@ export function Menu({
           ref={listRef}
           role="listbox"
           className="overflow-y-auto py-1"
-          style={{ maxHeight: MAX_VISIBLE * ROW_H + headings * GROUP_H }}
+          style={{ maxHeight: listCap, minHeight: Math.min(rowH, listCap) }}
         >
           {sections.map(({ key, group, rows }) =>
             group ? (
               <div key={key} role="group" aria-label={group}>
-                <p className="legend flex items-end px-2.5 pb-1" style={{ height: GROUP_H }} aria-hidden="true">
+                <p className="legend flex items-end px-2.5 pb-1" style={{ height: groupH }} aria-hidden="true">
                   {group}
                 </p>
                 {rows.map(({ item, index }) => renderOption(item, index))}
@@ -258,7 +294,7 @@ export function Menu({
                 'flex w-full items-center gap-2 px-2.5 text-left text-[12px]',
                 cursor === filtered.length ? 'bg-hover text-ink' : 'text-muted',
               )}
-              style={{ height: ROW_H }}
+              style={{ height: rowH }}
             >
               <span className="truncate">{createLabel(query.trim())}</span>
             </button>
@@ -270,7 +306,7 @@ export function Menu({
         </div>
 
         {multi && (
-          <p className="border-t border-line px-2.5 py-1.5 text-[10.5px] text-faint">
+          <p className="shrink-0 border-t border-line px-2.5 py-1.5 text-[10.5px] text-faint">
             <kbd className="kbd">esc</kbd> when done
           </p>
         )}
@@ -310,5 +346,6 @@ export interface MenuRequest {
 /** A rect for keyboard-opened menus, which have no click coordinates. */
 export function rectOf(el: Element | null | undefined): DOMRect {
   if (el) return el.getBoundingClientRect()
-  return new DOMRect(window.innerWidth / 2 - 118, window.innerHeight / 3, 236, 0)
+  const width = WIDTH * textScale()
+  return new DOMRect(window.innerWidth / 2 - width / 2, window.innerHeight / 3, width, 0)
 }

@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ProseOrDash } from '@/components/Markdown'
 import { linesAsParagraphs } from '@/lib/prose'
+import { useTextScale } from '@/lib/text-size'
 
 /** Twelve lines of `.prose-loom` text: 12 × 12.5px × 1.55 line height. */
 export const FOLD_HEIGHT_PX = 232
@@ -19,6 +20,7 @@ export function FoldedProse({ value }: { value: string | null | undefined }) {
   const rendered = linesAsParagraphs(text)
   const prose = useMemo(() => <ProseOrDash value={rendered} />, [rendered])
   const regionId = useId()
+  const foldHeight = FOLD_HEIGHT_PX * useTextScale()
   const regionRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const [tall, setTall] = useState(false)
@@ -28,13 +30,13 @@ export function FoldedProse({ value }: { value: string | null | undefined }) {
   useLayoutEffect(() => {
     const content = contentRef.current
     if (!content) return
-    const measure = () => setTall(contentHeight(content) > FOLD_HEIGHT_PX)
+    const measure = () => setTall(contentHeight(content) > foldHeight)
     measure()
     if (typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(measure)
     observer.observe(content)
     return () => observer.disconnect()
-  }, [rendered])
+  }, [rendered, foldHeight])
 
   useLayoutEffect(() => {
     const target = focusedOnExpand.current
@@ -50,7 +52,7 @@ export function FoldedProse({ value }: { value: string | null | undefined }) {
         id={regionId}
         ref={regionRef}
         className={folded ? 'prose-fold' : undefined}
-        style={folded ? { maxHeight: FOLD_HEIGHT_PX } : undefined}
+        style={folded ? { maxHeight: foldHeight } : undefined}
         onFocus={(event) => {
           if (!folded) return
           event.currentTarget.scrollTop = 0

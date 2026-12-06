@@ -29,6 +29,16 @@
     'Archivo Variable', 'Archivo', ui-sans-serif, -apple-system, 'Segoe UI', sans-serif;
   --font-mono: 'IBM Plex Mono', ui-monospace, 'SF Mono', 'Menlo', monospace;
 
+  /* — Text size —————————————————————————————————————————————————————————— */
+  /* One root scale for the whole interface. The build rewrites every px length
+     in the CSS to calc(<n>px * var(--ui-scale)) and floors every font-size at
+     --ui-text-floor (src/lib/ui-scale-css.ts); rem lengths follow the root font
+     size index.css sets from it. Compact is the size the source is written at. The sizes and
+     their scales are TEXT_SIZES in src/lib/text-size.ts; keep the two in sync
+     (ui-scale-css.test.ts compares them). */
+  --ui-scale: 1;
+  --ui-text-floor: 0px;
+
   /* — Space / rhythm ————————————————————————————————————————————————————— */
   --space-0: 0px;
   --space-1: 2px;
@@ -73,6 +83,15 @@
   --z-scrim: 40;
   --z-panel: 50;
   --z-modal: 60;
+}
+
+:root[data-text-size='comfortable'] {
+  --ui-scale: calc(15 / 13);
+  --ui-text-floor: 11.5px;
+}
+:root[data-text-size='large'] {
+  --ui-scale: calc(17 / 13);
+  --ui-text-floor: 11.5px;
 }
 
 @media (prefers-reduced-motion: reduce) {

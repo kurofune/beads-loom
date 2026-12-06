@@ -2,7 +2,7 @@
 
 **Mode:** post-launch.
 **Goal:** keep Loom working for any beads user: public CI green, review follow-ups worked down.
-**Last change:** lm-46m: Now's working list is In work and holds only tickets that are not stale, so a stale ticket shows once (Stale claims, or Asked of you); a line of section counts under the title links to each section, and section headings stick while their rows scroll.
+**Last change:** lm-87b (carrying lm-k5a onto main): text is larger by default — a Text size setting (Compact, Comfortable default, Large) scales the whole UI, the Work view and Now's Shipped section included, from one root value; at Comfortable all of Initiatives' columns fit a 1440px window beside the sidebar; see DECISIONS.md.
 
 ## State
 

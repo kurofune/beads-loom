@@ -29,6 +29,7 @@ import {
 } from '@/lib/board'
 import { countSummary, loadMoreLabel, nextPageSize } from '@/lib/paging'
 import { idColumnChars } from '@/lib/idcolumn'
+import { useTextScale } from '@/lib/text-size'
 
 const GROUP_H = 26
 const ROW_H = 30
@@ -195,10 +196,11 @@ export function BacklogView({ projects }: { projects: Project[] }) {
     readOnly: !reachable,
   })
 
+  const scale = useTextScale()
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: (i) => (rows[i]?.kind === 'group' ? GROUP_H : ROW_H),
+    estimateSize: (i) => (rows[i]?.kind === 'group' ? GROUP_H : ROW_H) * scale,
     overscan: 14,
     getItemKey: (i) => rows[i]?.key ?? i,
   })
