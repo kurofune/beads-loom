@@ -36,6 +36,17 @@ func (sweepHTTPConn) Prepare(string) (driver.Stmt, error) {
 }
 func (sweepHTTPConn) Close() error              { return nil }
 func (sweepHTTPConn) Begin() (driver.Tx, error) { return nil, errors.New("transactions not supported") }
+func (sweepHTTPConn) BeginTx(_ context.Context, opts driver.TxOptions) (driver.Tx, error) {
+	if !opts.ReadOnly {
+		return nil, errors.New("only read-only transactions are supported")
+	}
+	return sweepHTTPTx{}, nil
+}
+
+type sweepHTTPTx struct{}
+
+func (sweepHTTPTx) Commit() error   { return nil }
+func (sweepHTTPTx) Rollback() error { return nil }
 
 func (sweepHTTPConn) QueryContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Rows, error) {
 	switch {

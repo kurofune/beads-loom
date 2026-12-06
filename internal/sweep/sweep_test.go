@@ -34,6 +34,17 @@ func (sweepConn) Prepare(string) (driver.Stmt, error) {
 }
 func (sweepConn) Close() error              { return nil }
 func (sweepConn) Begin() (driver.Tx, error) { return nil, errors.New("transactions not supported") }
+func (sweepConn) BeginTx(_ context.Context, opts driver.TxOptions) (driver.Tx, error) {
+	if !opts.ReadOnly {
+		return nil, errors.New("only read-only transactions are supported")
+	}
+	return sweepTx{}, nil
+}
+
+type sweepTx struct{}
+
+func (sweepTx) Commit() error   { return nil }
+func (sweepTx) Rollback() error { return nil }
 
 func (c sweepConn) QueryContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Rows, error) {
 	if strings.Contains(query, "FROM config") {
@@ -107,6 +118,9 @@ func (c sweepConn) QueryContext(_ context.Context, query string, _ []driver.Name
 	}
 	if strings.HasPrefix(query, "SELECT issue_id, created_at FROM events") {
 		return &sweepRows{columns: []string{"issue_id", "created_at"}}, nil
+	}
+	if strings.HasPrefix(query, "SELECT d.issue_id, b.id, b.title") {
+		return &sweepRows{columns: []string{"issue_id", "id", "title"}}, nil
 	}
 	if strings.Contains(query, "SUBSTRING_INDEX(id,'-',1) AS prefix") {
 		if c.scenario == "no-beads" {

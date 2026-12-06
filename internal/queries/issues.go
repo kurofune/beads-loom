@@ -9,6 +9,14 @@ import (
 	"time"
 )
 
+// unresolvedBlockers is the FROM and WHERE that select an issue's unresolved
+// blockers: the `blocks` dependencies d where d.issue_id waits on blocker b and
+// b is neither closed nor pinned. depCounts.blockedBy counts these rows and
+// hydrateBlockedBy lists them, so the two cannot disagree on what is unresolved.
+const unresolvedBlockers = `FROM dependencies d
+  JOIN issues b ON b.id = d.depends_on_issue_id
+  WHERE d.type = 'blocks' AND b.status NOT IN ('closed', 'pinned')`
+
 // listSelect is the single statement behind the backlog.
 //
 // Everything a card needs comes back in one round trip:
@@ -52,9 +60,7 @@ LEFT JOIN (SELECT DISTINCT issue_id FROM blocked_transitively) bt ON bt.issue_id
 ` + "LEFT JOIN " + deferredByParentTable + " dfp ON dfp.issue_id = i.id" + `
 LEFT JOIN (
   SELECT d.issue_id AS id, COUNT(*) AS n
-  FROM dependencies d
-  JOIN issues b ON b.id = d.depends_on_issue_id
-  WHERE d.type = 'blocks' AND b.status NOT IN ('closed', 'pinned')
+  ` + unresolvedBlockers + `
   GROUP BY d.issue_id
 ) bb ON bb.id = i.id
 LEFT JOIN (
@@ -91,8 +97,19 @@ WHERE %s`
 // ListIssues returns one page of the backlog plus the total matching the
 // filter. Labels are hydrated by a second query rather than GROUP_CONCAT,
 // which silently truncates past group_concat_max_len; each issue's
-// statusSince by a third.
+// statusSince by a third; each issue's blockedBy by a fourth. All of them
+// share one read-only transaction, so depCounts.blockedBy and blockedBy are
+// read from the same snapshot and cannot disagree.
 func ListIssues(ctx context.Context, db *sql.DB, f Filter) (*IssueList, error) {
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, fmt.Errorf("list issues: %w", err)
+	}
+	defer tx.Rollback()
+	return listIssues(ctx, tx, f)
+}
+
+func listIssues(ctx context.Context, db queryer, f Filter) (*IssueList, error) {
 	ctes := blockedTransitiveCTE
 	scopeJoin := ""
 	var scopeArgs []any
@@ -208,13 +225,52 @@ func ListIssues(ctx context.Context, db *sql.DB, f Filter) (*IssueList, error) {
 	if err := hydrateStatusSince(ctx, db, listed); err != nil {
 		return nil, err
 	}
+	if err := hydrateBlockedBy(ctx, db, listed); err != nil {
+		return nil, err
+	}
 	return &IssueList{Issues: listed, Total: total}, nil
+}
+
+// hydrateBlockedBy fills BlockedBy on every issue with one query: the
+// unresolved blockers depCounts.blockedBy counts, in id order, and [] when
+// there are none.
+func hydrateBlockedBy(ctx context.Context, db queryer, issues []ListedIssue) error {
+	ids := make([]any, 0, len(issues))
+	index := make(map[string]*ListedIssue, len(issues))
+	for i := range issues {
+		issues[i].BlockedBy = []BlockerRef{}
+		ids = append(ids, issues[i].ID)
+		index[issues[i].ID] = &issues[i]
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+
+	q := "SELECT d.issue_id, b.id, b.title " + unresolvedBlockers +
+		" AND d.issue_id IN (" + placeholders(len(ids)) + ") ORDER BY d.issue_id, b.id"
+	rows, err := db.QueryContext(ctx, q, ids...)
+	if err != nil {
+		return fmt.Errorf("load blockers: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var id string
+		var ref BlockerRef
+		if err := rows.Scan(&id, &ref.ID, &ref.Title); err != nil {
+			return fmt.Errorf("scan blocker: %w", err)
+		}
+		if iss, ok := index[id]; ok {
+			iss.BlockedBy = append(iss.BlockedBy, ref)
+		}
+	}
+	return rows.Err()
 }
 
 // hydrateStatusSince fills StatusSince on every issue with one query, by the
 // rule IssueTiming.StatusSince follows: the latest status_changed event,
 // whatever its old and new values hold.
-func hydrateStatusSince(ctx context.Context, db *sql.DB, issues []ListedIssue) error {
+func hydrateStatusSince(ctx context.Context, db queryer, issues []ListedIssue) error {
 	if len(issues) == 0 {
 		return nil
 	}
@@ -254,7 +310,7 @@ func hydrateStatusSince(ctx context.Context, db *sql.DB, issues []ListedIssue) e
 }
 
 // hydrateLabels fills Labels on every issue with one query.
-func hydrateLabels(ctx context.Context, db *sql.DB, issues []Issue) error {
+func hydrateLabels(ctx context.Context, db queryer, issues []Issue) error {
 	if len(issues) == 0 {
 		return nil
 	}
@@ -306,9 +362,7 @@ LEFT JOIN (SELECT DISTINCT issue_id FROM blocked_transitively) bt ON bt.issue_id
 ` + "LEFT JOIN " + deferredByParentTable + " dfp ON dfp.issue_id = i.id" + `
 LEFT JOIN (
   SELECT d.issue_id AS id, COUNT(*) AS n
-  FROM dependencies d
-  JOIN issues b ON b.id = d.depends_on_issue_id
-  WHERE d.type = 'blocks' AND b.status NOT IN ('closed', 'pinned')
+  ` + unresolvedBlockers + `
   GROUP BY d.issue_id
 ) bb ON bb.id = i.id
 LEFT JOIN (

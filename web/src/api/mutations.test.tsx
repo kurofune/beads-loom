@@ -157,6 +157,7 @@ describe('optimistic writes over a paged list cache', () => {
       missingCloseReason: false,
       pinned: false,
       depCounts: { blockedBy: 0, blocks: 0 },
+      blockedBy: [],
       parent: null,
       childStats: null,
     }) as Issue

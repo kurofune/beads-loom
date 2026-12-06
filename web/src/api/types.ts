@@ -287,8 +287,21 @@ export interface Issue {
   missingCloseReason: boolean
   pinned: boolean
   depCounts: DepCounts
+  /**
+   * The unresolved blockers `depCounts.blockedBy` counts, ordered by id; [] when
+   * there are none, so its length always equals that count. List responses
+   * only: the detail lists blockers in `deps.blockedBy`, resolved ones too and
+   * infra beads not.
+   */
+  blockedBy: BlockerRef[]
   parent: ParentRef | null
   childStats: ChildStats | null
+}
+
+/** A ticket that blocks a listed one, with just enough to name it. */
+export interface BlockerRef {
+  id: string
+  title: string
 }
 
 export interface IssueList {
@@ -345,12 +358,13 @@ export interface IssueTiming {
   attempts: number
 }
 
-/** The fields both the list and the detail carry: every Issue field but `statusSince`. */
-export type IssueFields = Omit<Issue, 'statusSince'>
+/** The fields both the list and the detail carry: every Issue field but `statusSince` and `blockedBy`. */
+export type IssueFields = Omit<Issue, 'statusSince' | 'blockedBy'>
 
 /**
  * GET /api/projects/{p}/issues/{id} — the list shape plus the prose fields.
  * The list's `statusSince` is not repeated here; read `timing.statusSince`.
+ * Nor is the list's `blockedBy`; read `deps.blockedBy`.
  */
 export interface IssueDetail extends IssueFields {
   /** Present only for epics; uses the same transitive rollup as Initiatives. */

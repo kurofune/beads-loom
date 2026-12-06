@@ -49,6 +49,7 @@ const issue = (values: Partial<Issue>): Issue => ({
   ready: true,
   pinned: false,
   depCounts: { blockedBy: 0, blocks: 0 },
+  blockedBy: [],
   parent: null,
   childStats: null,
   ...values,

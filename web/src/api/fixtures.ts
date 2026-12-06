@@ -82,6 +82,7 @@ function issue(seed: Seed): Issue {
     missingCloseReason: false,
     pinned: false,
     depCounts: { blockedBy: 0, blocks: 0 },
+    blockedBy: [],
     parent: null,
     childStats: null,
     ...seed,
@@ -697,10 +698,10 @@ function detail(project: string, id: string): IssueDetail | undefined {
   // Synthesize plausible blocked-by / blocks lists from depCounts so the typed
   // dependency sections in the slide-over have something to render.
   const others = all.filter((i) => i.id !== id)
-  const blockedBy = others.slice(0, base.depCounts.blockedBy).map(ref)
+  const blockedBy = mockBlockers(project, base).map(ref)
   const blocks = others.slice(-base.depCounts.blocks || others.length).map(ref).slice(0, base.depCounts.blocks)
 
-  const { statusSince: _listedOnly, ...row } = base
+  const { statusSince: _listedOnly, blockedBy: _listedBlockers, ...row } = base
   const events = mockEvents(base)
   return {
     ...row,
@@ -743,9 +744,44 @@ function detail(project: string, id: string): IssueDetail | undefined {
   }
 }
 
-/** A stored fixture row as the list endpoints serve it, with the statusSince its detail reports. */
+/**
+ * Each fixture row's blockers, decided once from the seed: its first
+ * depCounts.blockedBy siblings, resolved or not, as its detail has always
+ * listed them. Rows created later have none.
+ */
+const MOCK_BLOCKER_IDS: Record<string, Map<string, string[]>> = Object.fromEntries(
+  Object.entries(BY_PROJECT).map(([project, rows]) => [
+    project,
+    new Map(
+      rows.map((row) => [
+        row.id,
+        rows.filter((i) => i.id !== row.id).slice(0, row.depCounts.blockedBy).map((i) => i.id),
+      ]),
+    ),
+  ]),
+)
+
+/** The tickets that block a row, closed ones included, as its detail lists them. */
+function mockBlockers(project: string, row: Issue): Issue[] {
+  return (MOCK_BLOCKER_IDS[project]?.get(row.id) ?? []).flatMap((id) => find(project, id) ?? [])
+}
+
+/**
+ * A stored fixture row as the list endpoints serve it, with the statusSince its
+ * detail reports and its unresolved blockers (neither closed nor pinned, the
+ * server's rule) named in id order and counted in depCounts.blockedBy.
+ */
 function listed(project: string, row: Issue): Issue {
-  return { ...row, statusSince: mockTiming(project, row, mockEvents(row)).statusSince }
+  const blockedBy = mockBlockers(project, row)
+    .filter((i) => i.status !== 'closed' && i.status !== 'pinned')
+    .map(({ id, title }) => ({ id, title }))
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+  return {
+    ...row,
+    statusSince: mockTiming(project, row, mockEvents(row)).statusSince,
+    depCounts: { ...row.depCounts, blockedBy: blockedBy.length },
+    blockedBy,
+  }
 }
 
 /** A bead's mock History, built from its current state. */

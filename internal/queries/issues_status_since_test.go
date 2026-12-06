@@ -19,6 +19,8 @@ const statusSinceDriverName = "loom-issue-status-since"
 
 const statusChangesQueryPrefix = "SELECT issue_id, created_at FROM events"
 
+const blockersQueryPrefix = "SELECT d.issue_id, b.id, b.title"
+
 func init() {
 	sql.Register(statusSinceDriverName, statusSinceDriver{})
 }
@@ -61,6 +63,12 @@ func (statusSinceConn) Close() error { return nil }
 func (statusSinceConn) Begin() (driver.Tx, error) {
 	return nil, errors.New("transactions are not supported")
 }
+func (statusSinceConn) BeginTx(_ context.Context, opts driver.TxOptions) (driver.Tx, error) {
+	if !opts.ReadOnly {
+		return nil, errors.New("only read-only transactions are supported")
+	}
+	return readOnlyTx{}, nil
+}
 
 var statusSinceQueries atomic.Int32
 
@@ -78,6 +86,8 @@ func (statusSinceConn) QueryContext(_ context.Context, query string, args []driv
 		return &scriptedRows{columns: issueListColumns(), values: values}, nil
 	case strings.HasPrefix(query, "SELECT issue_id, label"):
 		return &scriptedRows{columns: []string{"issue_id", "label"}}, nil
+	case strings.HasPrefix(query, blockersQueryPrefix):
+		return &scriptedRows{columns: []string{"issue_id", "id", "title"}}, nil
 	case strings.HasPrefix(query, statusChangesQueryPrefix):
 		if !strings.Contains(query, "event_type = 'status_changed'") {
 			return nil, errors.New("status-change query did not keep to status_changed events")
@@ -115,8 +125,8 @@ func TestListIssuesCarriesTheLatestStatusChange(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListIssues: %v", err)
 	}
-	if n := statusSinceQueries.Load(); n != 4 {
-		t.Errorf("ListIssues ran %d queries for a three-issue page, want 4 (count, list, labels, status changes)", n)
+	if n := statusSinceQueries.Load(); n != 5 {
+		t.Errorf("ListIssues ran %d queries for a three-issue page, want 5 (count, list, labels, status changes, blockers)", n)
 	}
 	if len(got.Issues) != 3 {
 		t.Fatalf("list = %+v, want three issues", got)

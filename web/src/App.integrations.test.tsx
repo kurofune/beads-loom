@@ -202,6 +202,7 @@ describe('the App with zero integrations registered', () => {
     missingCloseReason: false,
     pinned: false,
     depCounts: { blockedBy: 0, blocks: 0 },
+    blockedBy: [],
     parent: null,
     childStats: null,
   })

@@ -31,6 +31,12 @@ func (issueReceiptsConn) Close() error { return nil }
 func (issueReceiptsConn) Begin() (driver.Tx, error) {
 	return nil, errors.New("transactions are not supported")
 }
+func (issueReceiptsConn) BeginTx(_ context.Context, opts driver.TxOptions) (driver.Tx, error) {
+	if !opts.ReadOnly {
+		return nil, errors.New("only read-only transactions are supported")
+	}
+	return readOnlyTx{}, nil
+}
 
 func (issueReceiptsConn) QueryContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Rows, error) {
 	switch {
@@ -58,6 +64,8 @@ func (issueReceiptsConn) QueryContext(_ context.Context, query string, _ []drive
 		return &scriptedRows{columns: []string{"issue_id", "label"}}, nil
 	case strings.HasPrefix(query, statusChangesQueryPrefix):
 		return &scriptedRows{columns: []string{"issue_id", "created_at"}}, nil
+	case strings.HasPrefix(query, blockersQueryPrefix):
+		return &scriptedRows{columns: []string{"issue_id", "id", "title"}}, nil
 	default:
 		return nil, errors.New("unexpected query: " + query)
 	}

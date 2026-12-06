@@ -153,6 +153,16 @@ type ListedIssue struct {
 	// StatusSince is the time of the issue's most recent status_changed
 	// event; nil when it has none. It equals IssueTiming.StatusSince.
 	StatusSince *time.Time `json:"statusSince"`
+	// BlockedBy names the unresolved blockers DepCounts.BlockedBy counts, in
+	// id order; never nil. The detail lists blockers as Deps.BlockedBy instead:
+	// resolved ones too, infra beads not, each with its status.
+	BlockedBy []BlockerRef `json:"blockedBy"`
+}
+
+// BlockerRef names an issue that blocks a listed one.
+type BlockerRef struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
 }
 
 // Stats is the /stats response.

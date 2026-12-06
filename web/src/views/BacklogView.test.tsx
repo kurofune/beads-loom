@@ -66,6 +66,7 @@ const issue = (id: string, parent: Issue['parent']): Issue => ({
   missingCloseReason: false,
   pinned: false,
   depCounts: { blockedBy: 0, blocks: 0 },
+  blockedBy: [],
   parent,
   childStats: null,
 })

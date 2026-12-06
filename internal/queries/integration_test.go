@@ -76,6 +76,17 @@ func TestListIssuesAgainstSeededDB(t *testing.T) {
 		if iss.Labels == nil {
 			t.Errorf("%s: Labels is nil; it must serialize as [] not null", iss.ID)
 		}
+		if iss.BlockedBy == nil {
+			t.Errorf("%s: BlockedBy is nil; it must serialize as [] not null", iss.ID)
+		}
+		if len(iss.BlockedBy) != iss.DepCounts.BlockedBy {
+			t.Errorf("%s: %d blockedBy refs but depCounts.blockedBy=%d", iss.ID, len(iss.BlockedBy), iss.DepCounts.BlockedBy)
+		}
+		for i := 1; i < len(iss.BlockedBy); i++ {
+			if iss.BlockedBy[i-1].ID > iss.BlockedBy[i].ID {
+				t.Errorf("%s: blockedBy %+v is not in id order", iss.ID, iss.BlockedBy)
+			}
+		}
 		if iss.Created.IsZero() || iss.Updated.IsZero() {
 			t.Errorf("%s: created/updated not populated", iss.ID)
 		}
