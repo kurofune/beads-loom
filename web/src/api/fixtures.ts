@@ -1038,11 +1038,12 @@ function mockCloseReason(issue: Issue): string {
  * what the detail and the commits fixtures answer for it, so Shipped and the
  * ticket it opens agree.
  */
-function mockShipped(since?: string): ShippedResponse {
+function mockShipped(since?: string, only?: string): ShippedResponse {
   const floor = Date.now() - SHIPPED_REACH_MS
   const from = Math.max(floor, since ? Date.parse(since) : floor)
   const tickets: ShippedTicket[] = []
-  for (const project of PROJECTS) {
+  const projects = !only ? PROJECTS : PROJECTS.filter((p) => p.name === only)
+  for (const project of projects) {
     if (!project.reachable) continue
     const all = BY_PROJECT[project.name] ?? []
     for (const issue of all) {
@@ -1075,7 +1076,7 @@ function mockShipped(since?: string): ShippedResponse {
     tickets: tickets.slice(0, 300),
     since: new Date(from).toISOString(),
     more: tickets.length > 300,
-    skipped: PROJECTS.filter((p) => !p.reachable).map((p) => p.name),
+    skipped: projects.filter((p) => !p.reachable).map((p) => p.name),
     commitsFailed: [],
   }
 }
@@ -1603,7 +1604,10 @@ export const mockClient: LoomClient = {
    * --------------------------------------------------------------------- */
 
   now: () => delay(mockNow()),
-  shipped: (since?: string) => delay(mockShipped(since)),
+  shipped: (since?: string, project?: string) =>
+    project && !PROJECTS.some((p) => p.name === project)
+      ? Promise.reject(new ApiError(`no such project: ${project}`, 404))
+      : delay(mockShipped(since, project)),
 
   runs: (project) =>
     delay({ runs: project === 'loom' ? [] : [MOCK_RUN, MOCK_EXTERNAL_RUN] }),

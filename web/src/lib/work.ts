@@ -1,4 +1,4 @@
-import type { BlockerRef, Issue, IssueStatus } from '@/api/types'
+import type { BlockerRef, Issue, IssueDetail, IssueStatus, ShippedTicket } from '@/api/types'
 import { waitsOnDependency } from './board'
 import { byWorkOrder } from './ordering'
 
@@ -17,6 +17,8 @@ export const NO_EPIC = ''
 
 /** Ready rows a block shows before 'show all N'. */
 export const READY_SHOWN = 5
+/** Shipped rows a block shows before 'show all N'. */
+export const SHIPPED_SHOWN = 5
 /** Blockers a block names before '+N more'. */
 export const WAITING_SHOWN = 3
 
@@ -34,7 +36,8 @@ export interface Blocker {
 export interface WorkBlock {
   /** The epic's id, or NO_EPIC. */
   key: string
-  /** The open top-level epic heading the block; null for 'No epic'. */
+  /** The top-level epic heading the block: an open one, or a closed one that
+   *  shipped work in the window; null for 'No epic'. */
   epic: Issue | null
   /** Every ticket below the epic (nested epics included), closed ones too. */
   members: Issue[]
@@ -51,6 +54,8 @@ export interface WorkBlock {
   /** Distinct blockers of the dependency-blocked tickets, the epic's own
    *  included, most-blocking first. */
   waitingOn: Blocker[]
+  /** Closed in the Shipped window, the epic itself included, newest first. */
+  shipped: ShippedTicket[]
 }
 
 const isOpenEpic = (issue: Issue) => issue.type === 'epic' && issue.status !== 'closed'
@@ -67,7 +72,7 @@ export function topEpic(issue: Issue, byId: ReadonlyMap<string, Issue>): string 
 }
 
 /** Every ancestor of `issue` the list holds, nearest first; cycle-safe. */
-function ancestors(issue: Issue, byId: ReadonlyMap<string, Issue>): Issue[] {
+function ancestors(issue: { id: string; parent: { id: string } | null }, byId: ReadonlyMap<string, Issue>): Issue[] {
   const chain: Issue[] = []
   const seen = new Set<string>([issue.id])
   let next = issue.parent?.id
@@ -88,15 +93,37 @@ export function headsBlock(issue: Issue, byId: ReadonlyMap<string, Issue>): bool
 }
 
 /**
+ * The topmost epic a shipped ticket sits under, counting the ticket itself
+ * when it is an epic, or null when there is none. The ticket need not be on
+ * the list page: its own parent link starts the walk.
+ */
+export function shippedEpic(ticket: ShippedTicket, byId: ReadonlyMap<string, Issue>): string | null {
+  const self = byId.get(ticket.id) ?? ticket
+  let top: string | null = self.type === 'epic' ? self.id : null
+  for (const node of ancestors(self, byId)) if (node.type === 'epic') top = node.id
+  return top
+}
+
+/**
  * Which block each ticket belongs to: the block of its topmost ancestor epic,
  * or NO_EPIC when it has none or that epic is closed (a closed epic heads no
- * block). Block heads are not members of any block. Keys are in list order:
- * every block head, then NO_EPIC.
+ * block, unless it is in `closedHeads`: a closed top-level epic with work
+ * shipped in the window). `outside` holds ancestors read from beyond the list
+ * page: they can head a block and lengthen a walk, but are no block's members.
+ * Block heads are not members of any block. Keys are in list order: every
+ * block head, the page's then the outside ones, then NO_EPIC.
  */
-export function assignBlocks(issues: readonly Issue[]): Map<string, Issue[]> {
-  const byId = new Map(issues.map((i) => [i.id, i]))
+export function assignBlocks(
+  issues: readonly Issue[],
+  closedHeads: ReadonlySet<string> = new Set(),
+  outside: readonly Issue[] = [],
+): Map<string, Issue[]> {
+  const byId = new Map([...outside, ...issues].map((i) => [i.id, i]))
+  const heads = (issue: Issue) =>
+    headsBlock(issue, byId) ||
+    (closedHeads.has(issue.id) && issue.type === 'epic' && topEpic(issue, byId) === null)
   const blocks = new Map<string, Issue[]>()
-  for (const issue of issues) if (headsBlock(issue, byId)) blocks.set(issue.id, [])
+  for (const issue of [...issues, ...outside]) if (heads(issue) && !blocks.has(issue.id)) blocks.set(issue.id, [])
   blocks.set(NO_EPIC, [])
   for (const issue of issues) {
     if (blocks.has(issue.id)) continue
@@ -104,6 +131,101 @@ export function assignBlocks(issues: readonly Issue[]): Map<string, Issue[]> {
     blocks.get(top !== null && blocks.has(top) ? top : NO_EPIC)?.push(issue)
   }
   return blocks
+}
+
+/** What the walks up from the shipped tickets learned beyond the list page. */
+export interface Ancestry {
+  /** Tickets read by detail: ancestors the page lacks, and shipped epics it lacks. */
+  found: Issue[]
+  /** Ids the service has no ticket for: a walk ends there. */
+  gone: string[]
+}
+
+export const NO_ANCESTRY: Ancestry = { found: [], gone: [] }
+
+/**
+ * What must be read before every shipped ticket's top-level epic can be told:
+ * for each ticket, the first id its walk up its parents, through `known`,
+ * cannot follow, and the ticket itself when it is an epic `known` lacks (it
+ * may head a block). Ids in `gone` end a walk instead.
+ */
+export function missingAncestors(
+  shipped: readonly ShippedTicket[],
+  known: ReadonlyMap<string, Issue>,
+  gone: ReadonlySet<string> = new Set(),
+): string[] {
+  const missing = new Set<string>()
+  for (const ticket of shipped) {
+    const listed = known.get(ticket.id)
+    if (!listed && ticket.type === 'epic' && !gone.has(ticket.id)) {
+      missing.add(ticket.id)
+      continue
+    }
+    const self = listed ?? ticket
+    const chain = ancestors(self, known)
+    const next = (chain[chain.length - 1] ?? self).parent?.id
+    if (next && !known.has(next) && !gone.has(next) && next !== ticket.id && !chain.some((n) => n.id === next)) {
+      missing.add(next)
+    }
+  }
+  return [...missing].sort()
+}
+
+/** A detail read as a list row, for an ancestor outside the list page: its
+ *  unresolved blockers stand in for the list's `blockedBy`. */
+export function issueFromDetail(detail: IssueDetail): Issue {
+  return {
+    ...detail,
+    statusSince: null,
+    blockedBy: detail.deps.blockedBy.filter((b) => b.status !== 'closed').map(({ id, title }) => ({ id, title })),
+  }
+}
+
+const notFound = (err: unknown) =>
+  typeof err === 'object' && err !== null && (err as { status?: unknown }).status === 404
+
+/**
+ * Reads what `missingAncestors` names, round after round, until every shipped
+ * ticket's walk ends at a ticket with no parent or at an id the service has no
+ * ticket for. Each walk goes on through page tickets above a read one. Any
+ * other failed read rejects: the tickets' epics cannot then be told.
+ */
+export async function readAncestors(
+  shipped: readonly ShippedTicket[],
+  page: ReadonlyMap<string, Issue>,
+  read: (id: string) => Promise<IssueDetail>,
+): Promise<Ancestry> {
+  const known = new Map(page)
+  const found = new Map<string, Issue>()
+  const gone = new Set<string>()
+  for (let level = missingAncestors(shipped, known, gone); level.length > 0; level = missingAncestors(shipped, known, gone)) {
+    const details = await Promise.all(
+      level.map((id) =>
+        read(id).catch((err: unknown) => {
+          if (notFound(err)) return null
+          throw err
+        }),
+      ),
+    )
+    level.forEach((id, n) => {
+      const detail = details[n]
+      if (!detail) return void gone.add(id)
+      const row = { ...issueFromDetail(detail), id }
+      known.set(id, row)
+      found.set(id, row)
+    })
+  }
+  return { found: [...found.values()], gone: [...gone].sort() }
+}
+
+/** Whether `ancestry` tells every shipped ticket's top-level epic over this page. */
+export function placesAll(
+  shipped: readonly ShippedTicket[],
+  page: readonly Issue[],
+  ancestry: Ancestry,
+): boolean {
+  const known = new Map([...ancestry.found, ...page].map((i) => [i.id, i]))
+  return missingAncestors(shipped, known, new Set(ancestry.gone)).length === 0
 }
 
 /**
@@ -149,9 +271,12 @@ export function waitingOn(members: readonly Issue[], byId: ReadonlyMap<string, I
   return [...blockers.values()].sort((a, b) => b.waiting - a.waiting || a.id.localeCompare(b.id))
 }
 
-/** A block with nothing in work and nothing ready opens folded to its header. */
-export function startsCollapsed(block: Pick<WorkBlock, 'inWork' | 'ready'>): boolean {
-  return block.inWork.length === 0 && block.ready.length === 0
+/** A block with nothing in work, nothing ready and nothing shipped in the
+ *  window opens folded to its header. */
+export function startsCollapsed(
+  block: Pick<WorkBlock, 'inWork' | 'ready'> & { shipped?: readonly ShippedTicket[] },
+): boolean {
+  return block.inWork.length === 0 && block.ready.length === 0 && (block.shipped?.length ?? 0) === 0
 }
 
 /** Whether a block is folded: the owner's own choice wins over the default. */
@@ -159,16 +284,43 @@ export function isFolded(block: WorkBlock, choices: Readonly<Record<string, bool
   return choices[block.key] ?? startsCollapsed(block)
 }
 
+const closedTime = (ticket: ShippedTicket) => Date.parse(ticket.closedAt)
+
+/** Newest closed first, ties by id. */
+const newestFirst = (a: ShippedTicket, b: ShippedTicket) => closedTime(b) - closedTime(a) || a.id.localeCompare(b.id)
+
+/** When the block's newest shipped ticket closed, or null when nothing shipped. */
+export function lastShipped(block: Pick<WorkBlock, 'shipped'>): number | null {
+  return block.shipped.reduce<number | null>((at, t) => Math.max(at ?? -Infinity, closedTime(t)), null)
+}
+
 /**
- * The Work view's blocks: the active ones (something in work or ready) first,
- * then the quiet ones, each by the shared work order of its epic; 'No epic'
- * always last. `working` is the project's set of working statuses.
+ * The Work view's blocks. Those with work shipped in the window come first,
+ * the most recent close first; then the active ones (something in work or
+ * ready), then the quiet ones, each by the shared work order of its epic;
+ * 'No epic' always last. `working` is the project's set of working statuses;
+ * `shipped` is the project's tickets closed in the window, each landing in the
+ * block of its top-level epic. `outside` is their ancestors read from beyond
+ * the list page (see readAncestors), so an epic the page misses still gathers
+ * its shipped work.
  */
-export function buildWorkBlocks(issues: readonly Issue[], working: ReadonlySet<string>): WorkBlock[] {
-  const byId = new Map(issues.map((i) => [i.id, i]))
+export function buildWorkBlocks(
+  issues: readonly Issue[],
+  working: ReadonlySet<string>,
+  shipped: readonly ShippedTicket[] = [],
+  outside: readonly Issue[] = [],
+): WorkBlock[] {
+  const byId = new Map([...outside, ...issues].map((i) => [i.id, i]))
   const parents = new Set(issues.flatMap((i) => (i.parent ? [i.parent.id] : [])))
+  const homes = new Map(shipped.map((t) => [t, shippedEpic(t, byId)]))
+  const closedHeads = new Set([...homes.values()].filter((id): id is string => id !== null))
+  const assigned = assignBlocks(issues, closedHeads, outside)
+  const shippedIn = new Map<string, ShippedTicket[]>([...assigned.keys()].map((key) => [key, []]))
+  for (const [ticket, home] of homes) {
+    shippedIn.get(home !== null && assigned.has(home) ? home : NO_EPIC)?.push(ticket)
+  }
   const blocks: WorkBlock[] = []
-  for (const [key, members] of assignBlocks(issues)) {
+  for (const [key, members] of assigned) {
     const epic = key === NO_EPIC ? null : (byId.get(key) ?? null)
     const tickets = epic ? [epic, ...members] : members
     blocks.push({
@@ -182,15 +334,51 @@ export function buildWorkBlocks(issues: readonly Issue[], working: ReadonlySet<s
       ready: readyNext(tickets, parents),
       blocked: tickets.filter((i) => i.status === 'blocked' || waitsOnDependency(i)).length,
       waitingOn: waitingOn(tickets, byId),
+      shipped: (shippedIn.get(key) ?? []).sort(newestFirst),
     })
   }
   const epics = blocks.filter((b) => b.epic)
-  const rank = (b: WorkBlock) => (startsCollapsed(b) ? 1 : 0)
-  epics.sort((a, b) => rank(a) - rank(b) || byWorkOrder(a.epic as Issue, b.epic as Issue))
+  const rank = (b: WorkBlock) => (b.inWork.length === 0 && b.ready.length === 0 ? 1 : 0)
+  const recency = (b: WorkBlock) => lastShipped(b) ?? -Infinity
+  epics.sort(
+    (a, b) =>
+      recency(b) - recency(a) || rank(a) - rank(b) || byWorkOrder(a.epic as Issue, b.epic as Issue),
+  )
   return [...epics, ...blocks.filter((b) => !b.epic)]
 }
 
-export type RowSection = 'work' | 'ready' | 'waiting'
+/** A shipped ticket no commit names. A null count (no repository, or git
+ *  could not read it) is unknown, not zero. */
+export const hasNoCommits = (ticket: ShippedTicket) => ticket.commits === 0
+
+/** The Work view's summary of the window: how much shipped, across how many
+ *  epics, and how many of those tickets no commit names. */
+export interface ShippedSummary {
+  shipped: number
+  epics: number
+  /** Shipped tickets with no epic above them. */
+  noEpic: number
+  noCommits: number
+}
+
+export function summarizeShipped(blocks: readonly WorkBlock[]): ShippedSummary {
+  const out: ShippedSummary = { shipped: 0, epics: 0, noEpic: 0, noCommits: 0 }
+  for (const block of blocks) {
+    out.shipped += block.shipped.length
+    out.noCommits += block.shipped.filter(hasNoCommits).length
+    if (!block.epic) out.noEpic += block.shipped.length
+    else if (block.shipped.length > 0) out.epics += 1
+  }
+  return out
+}
+
+/** The blocks drawn: all of them, or under the no-commits filter only those
+ *  holding a shipped ticket no commit names. */
+export function visibleBlocks(blocks: readonly WorkBlock[], display: Pick<WorkDisplay, 'noCommitsOnly'>): WorkBlock[] {
+  return display.noCommitsOnly ? blocks.filter((b) => b.shipped.some(hasNoCommits)) : [...blocks]
+}
+
+export type RowSection = 'shipped' | 'work' | 'ready' | 'waiting'
 
 /** One row the keyboard can land on. The same ticket can be a row in two
  *  places (a blocker named by two blocks), so rows are keyed by place. */
@@ -208,12 +396,25 @@ export interface WorkDisplay {
   folded: (block: WorkBlock) => boolean
   allReady: ReadonlySet<string>
   allWaiting: ReadonlySet<string>
+  allShipped?: ReadonlySet<string>
+  /** The no-commits filter: every block open, drawing only its shipped
+   *  tickets no commit names. */
+  noCommitsOnly?: boolean
 }
+
+/** The shipped tickets a block lists: all of them, or only those no commit
+ *  names under the filter. */
+export const listedShipped = (block: WorkBlock, display: Pick<WorkDisplay, 'noCommitsOnly'>) =>
+  display.noCommitsOnly ? block.shipped.filter(hasNoCommits) : block.shipped
 
 /** The rows a block draws right now, section by section. */
 export function shownRows(block: WorkBlock, display: WorkDisplay) {
-  if (display.folded(block)) return { inWork: [], ready: [], waitingOn: [] }
+  const listed = listedShipped(block, display)
+  const shipped = display.allShipped?.has(block.key) ? listed : listed.slice(0, SHIPPED_SHOWN)
+  if (display.noCommitsOnly) return { shipped, inWork: [], ready: [], waitingOn: [] }
+  if (display.folded(block)) return { shipped: [], inWork: [], ready: [], waitingOn: [] }
   return {
+    shipped,
     inWork: block.inWork,
     ready: display.allReady.has(block.key) ? block.ready : block.ready.slice(0, READY_SHOWN),
     waitingOn: display.allWaiting.has(block.key) ? block.waitingOn : block.waitingOn.slice(0, WAITING_SHOWN),
@@ -231,6 +432,7 @@ export function walkOrder(blocks: readonly WorkBlock[], display: WorkDisplay): W
       section,
     })
     return [
+      ...shown.shipped.map(row('shipped')),
       ...shown.inWork.map(row('work')),
       ...shown.ready.map(row('ready')),
       ...shown.waitingOn.map(row('waiting')),

@@ -154,6 +154,38 @@ describe('issueCommits', () => {
 })
 
 describe('shipped', () => {
+  it('asks across every project, or for one project with ?project=', async () => {
+    respond({ tickets: [], since: null, more: false, skipped: [], commitsFailed: [] })
+    const fetchMock = vi.mocked(fetch)
+
+    await httpClient.shipped()
+    await httpClient.shipped('2026-08-01T00:00:00.000Z')
+    await httpClient.shipped('2026-08-01T00:00:00.000Z', 'loom scale')
+    await httpClient.shipped(undefined, 'loom')
+
+    expect(fetchMock.mock.calls.map((c) => c[0])).toEqual([
+      '/api/shipped',
+      '/api/shipped?since=2026-08-01T00%3A00%3A00.000Z',
+      '/api/shipped?since=2026-08-01T00%3A00%3A00.000Z&project=loom+scale',
+      '/api/shipped?project=loom',
+    ])
+  })
+
+  it('limits the mock to one project and answers 404 for an unknown one', async () => {
+    const { mockClient } = await import('./fixtures')
+    const all = await mockClient.shipped()
+    const projects = new Set(all.tickets.map((t) => t.project))
+    expect(projects.size).toBeGreaterThan(1)
+    const one = [...projects][0] as string
+    const only = await mockClient.shipped(undefined, one)
+    expect(only.tickets.length).toBeGreaterThan(0)
+    expect(only.tickets.every((t) => t.project === one)).toBe(true)
+    expect(only.tickets).toEqual(all.tickets.filter((t) => t.project === one))
+    expect(only.skipped).toEqual([])
+    const missing = await failure(mockClient.shipped(undefined, 'ghost'))
+    expect(missing.status).toBe(404)
+  })
+
   it('answers in mock mode with what the ticket and its commits fixtures say', async () => {
     const { mockClient } = await import('./fixtures')
     const { tickets } = await mockClient.shipped()

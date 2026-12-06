@@ -1,30 +1,22 @@
-import { useEffect, useId, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { api, ApiError } from '@/api/client'
 import { qk } from '@/api/hooks'
-import type { ShippedResponse, ShippedTicket } from '@/api/types'
-import { IssueCommits } from '@/components/IssueCommits'
-import { PriorityBadge, StatusDot } from '@/components/primitives'
+import type { ShippedResponse } from '@/api/types'
 import { SectionHeading } from '@/components/SectionHeading'
-import { TypeGlyph } from '@/components/TypeGlyph'
+import { ShippedRow } from '@/components/ShippedRow'
 import {
   DEFAULT_SHIPPED_WINDOW,
   describeShippedWindow,
   groupShipped,
-  loadReviewMarker,
-  REVIEW_MARKER_KEY,
-  saveReviewMarker,
   SHIPPED_WINDOWS,
   shippedSince,
+  useReviewMarker,
   type ShippedEpicGroup,
   type ShippedWindow,
 } from '@/lib/shipped'
-import { absoluteTime, relativeTime } from '@/lib/time'
 import { NOW_SECTION } from './nowSections'
-
-const issuePath = (project: string, id: string) => `/${encodeURIComponent(project)}/issue/${encodeURIComponent(id)}`
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
@@ -50,17 +42,8 @@ export function NowShipped({
   onCount?: (count: string | null) => void
 }) {
   const [chosen, setChosen] = useState<ShippedWindow>(DEFAULT_SHIPPED_WINDOW)
-  const [marker, setMarker] = useState<number | null>(loadReviewMarker)
+  const [marker, markReviewed] = useReviewMarker()
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
-
-  // Mark reviewed pressed in another tab moves this tab's window too.
-  useEffect(() => {
-    const sync = (event: StorageEvent) => {
-      if (event.key === REVIEW_MARKER_KEY || event.key === null) setMarker(loadReviewMarker())
-    }
-    window.addEventListener('storage', sync)
-    return () => window.removeEventListener('storage', sync)
-  }, [])
 
   const query = useQuery<ShippedResponse, ApiError>({
     queryKey: qk.shipped(chosen, chosen === 'review' ? marker : null),
@@ -69,11 +52,6 @@ export function NowShipped({
     staleTime: 30_000,
   })
 
-  const markReviewed = () => {
-    const at = Date.now()
-    saveReviewMarker(at)
-    setMarker(at)
-  }
   const toggle = (key: string) =>
     setExpanded((current) => {
       const next = new Set(current)
@@ -226,126 +204,5 @@ function EpicGroup({
         })}
       </ul>
     </div>
-  )
-}
-
-function ShippedRow({
-  ticket,
-  commitsFailed,
-  now,
-  open,
-  onToggle,
-  onOpen,
-}: {
-  ticket: ShippedTicket
-  commitsFailed: boolean
-  now: number
-  open: boolean
-  onToggle: () => void
-  onOpen: () => void
-}) {
-  const panelId = useId()
-  const reason = ticket.closeReason.trim()
-  const firstLine = reason.split('\n').find((line) => line.trim() !== '') ?? ''
-  return (
-    <li data-shipped-ticket={ticket.id}>
-      <div className="flex items-center gap-1">
-        <button
-          type="button"
-          className="icon-btn h-6 w-6 shrink-0 text-[10px] text-faint"
-          onClick={onToggle}
-          aria-expanded={open}
-          aria-controls={open ? panelId : undefined}
-          aria-label={`${open ? 'Hide' : 'Show'} the close reason, follow-ups and commits of ${ticket.id}`}
-          title={open ? 'Hide details' : 'Show the full close reason, follow-ups and commits'}
-        >
-          <span aria-hidden="true">{open ? '▾' : '▸'}</span>
-        </button>
-        <button
-          type="button"
-          onClick={onOpen}
-          className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors duration-[--dur-fast] hover:bg-hover"
-          style={{ height: 'var(--row-h)' }}
-          data-shipped-row=""
-        >
-          <PriorityBadge priority={ticket.priority} />
-          <TypeGlyph type={ticket.type} className="shrink-0 text-faint" />
-          <span className="mono w-[104px] shrink-0 truncate text-[11px] text-faint">{ticket.id}</span>
-          <span className="max-w-[40%] min-w-0 shrink truncate text-[12.5px] text-ink" title={ticket.title}>
-            {ticket.title}
-          </span>
-          <span
-            className="min-w-0 flex-1 truncate text-[11.5px] text-muted"
-            title={reason || 'Closed with no reason given'}
-            data-close-reason=""
-          >
-            {firstLine || <span className="text-faint italic">no close reason</span>}
-          </span>
-          {ticket.commits === null ? (
-            commitsFailed && (
-              <span
-                className="chip shrink-0"
-                data-tone="warn"
-                data-commits="unread"
-                title="Git could not read this project's history just now, so its commits were not counted"
-              >
-                commits unread
-              </span>
-            )
-          ) : ticket.commits === 0 ? (
-            <span className="chip shrink-0" data-tone="warn" data-commits="0" title="No commit names this ticket">
-              no commits
-            </span>
-          ) : (
-            <span className="chip shrink-0" data-commits={ticket.commits} title="Commits whose message names this ticket">
-              {plural(ticket.commits, 'commit', 'commits')}
-            </span>
-          )}
-          {ticket.followUps.length > 0 && (
-            <span
-              className="chip shrink-0"
-              data-follow-ups={ticket.followUps.length}
-              title={`Discovered from this ticket: ${ticket.followUps.map((f) => f.id).join(', ')}`}
-            >
-              {plural(ticket.followUps.length, 'follow-up', 'follow-ups')}
-            </span>
-          )}
-          <span className="mono w-[40px] shrink-0 text-right text-[10.5px] text-faint" title={`Closed ${absoluteTime(ticket.closedAt)}`}>
-            {relativeTime(ticket.closedAt, now)}
-          </span>
-        </button>
-      </div>
-      {open && (
-        <div id={panelId} className="mt-1 mb-3 ml-7 min-w-0 space-y-2.5 border-l border-line pl-3" data-shipped-detail="">
-          <div>
-            <p className="mb-0.5 text-[10.5px] font-semibold tracking-wide text-faint uppercase">Close reason</p>
-            <p className="text-[12px] whitespace-pre-wrap text-ink" data-full-reason="">
-              {reason || <span className="text-faint italic">Closed with no reason given</span>}
-            </p>
-          </div>
-          {ticket.followUps.length > 0 && (
-            <div>
-              <p className="mb-0.5 text-[10.5px] font-semibold tracking-wide text-faint uppercase">Follow-ups</p>
-              <ul className="space-y-0.5">
-                {ticket.followUps.map((f) => (
-                  <li key={f.id}>
-                    <Link
-                      to={issuePath(ticket.project, f.id)}
-                      className="flex min-w-0 items-center gap-2 rounded-sm py-0.5 text-[12px] hover:bg-hover"
-                      data-follow-up={f.id}
-                    >
-                      <StatusDot status={f.status} />
-                      <span className="mono shrink-0 text-[11px] text-faint">{f.id}</span>
-                      <span className="min-w-0 truncate text-accent underline-offset-2 hover:underline">{f.title}</span>
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-          <IssueCommits project={ticket.project} id={ticket.id} />
-        </div>
-      )}
-    </li>
   )
 }

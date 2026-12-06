@@ -79,3 +79,31 @@ server and a live `loom` API on two scratch beads projects: 31 tickets in
 | `now-mostly-stale-1500.png` | First screen: the counts line, In work with only the 5 live tickets (no `beta` group), and Stale claims with Release all and the row buttons, unscrolled |
 | `now-in-work-heading-sticky.png` | Scrolled into In work: its heading held at the top while its rows pass under it |
 | `now-stale-heading-sticky.png` | After the `26 stale claims` link: Stale claims at the top of the list |
+
+## `lm-0dt/` — the Work view leads with what shipped
+
+Captured with Playwright (headless Chromium, 1440×1000) against the vite dev
+server and a live `loom` API on a scratch beads project, `shop`: four epics,
+seven tickets closed in the window across three of them and one with no epic,
+three closed with no commit naming them, one follow-up filed. The review marker
+was set three hours back before the first load.
+
+| File | Shows |
+|---|---|
+| `work-shipped-expanded.png` | `/shop/work` opened from the sidebar: the summary line (`Since you marked reviewed 3h ago: 7 shipped in 3 epics, 1 with no epic · 3 with no commits`), the window chips and Mark reviewed at the top, blocks ordered by latest close, each starting with Shipped, `shop-n5s.1` expanded to its close reason and commits, and `shop-n5s.3` focused after `j j` (shipped rows are on the keyboard walk) |
+| `work-no-commits-filter.png` | The `3 with no commits` button pressed: only the blocks and rows no commit names, with Show everything |
+| `work-zero-no-commits.png` | After Mark reviewed on Work: `0 shipped in 0 epics · 0 with no commits`, the count still a button |
+| `now-after-mark-on-work.png` | Now after Mark reviewed was pressed on Work: Shipped reads `since you marked reviewed just now` |
+
+The next three are from a 6,030-issue scratch project (`scripts/seed-scale.sh`)
+so that most epics sit beyond Work's 1,000-issue page. Five tickets were closed:
+`scale-xi3.1.1.1` under an off-page task, an on-page nested epic and an
+off-page root epic `scale-xi3`; the off-page top-level epic `scale-5bb` itself;
+and three under seeded epics. The two failure shots stub the detail reads in
+Playwright.
+
+| File | Shows |
+|---|---|
+| `work-epics-beyond-page.png` | `5 shipped in 5 epics`: `scale-xi3.1.1.1` (expanded) in its root epic Payments rewrite's block, not the nested Card vault's, and the closed epic `scale-5bb` heading its own block |
+| `work-ancestor-read-failed.png` | The detail reads answer 503: the summary says it could not read the epics above what shipped, with Retry, and places no shipped ticket |
+| `work-window-reading.png` | Today switched to 7d while the epics 7d newly needs are still being read: `reading what shipped…`, nothing placed until they are |

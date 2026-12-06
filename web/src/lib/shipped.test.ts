@@ -5,8 +5,10 @@ import {
   groupShipped,
   loadReviewMarker,
   REVIEW_MARKER_KEY,
+  REVIEW_MARKER_EVENT,
   saveReviewMarker,
   shippedSince,
+  shippedWindowLead,
 } from './shipped'
 
 const T0 = Date.parse('2026-08-10T12:00:00Z')
@@ -107,6 +109,18 @@ describe('review marker storage', () => {
     expect(loadReviewMarker()).toBeNull()
   })
 
+  it('tells this page’s other readers when it moves, storage or not', () => {
+    const heard = vi.fn()
+    window.addEventListener(REVIEW_MARKER_EVENT, heard)
+    saveReviewMarker(T0)
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('denied')
+    })
+    saveReviewMarker(T0 + HOUR)
+    window.removeEventListener(REVIEW_MARKER_EVENT, heard)
+    expect(heard.mock.calls.map(([e]) => (e as CustomEvent<number>).detail)).toEqual([T0, T0 + HOUR])
+  })
+
   it('survives storage that throws', () => {
     vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
       throw new Error('denied')
@@ -116,5 +130,15 @@ describe('review marker storage', () => {
     })
     expect(loadReviewMarker()).toBeNull()
     expect(() => saveReviewMarker(T0)).not.toThrow()
+  })
+})
+
+describe('shippedWindowLead', () => {
+  it('leads a sentence with the window in words', () => {
+    expect(shippedWindowLead('review', T0 - 3 * HOUR, T0)).toBe('Since you marked reviewed 3h ago')
+    expect(shippedWindowLead('review', null, T0)).toBe('In the last 24 hours (nothing is marked reviewed yet)')
+    expect(shippedWindowLead('review', T0 - 9 * 24 * HOUR, T0)).toBe('Since you marked reviewed 1w ago (cut to the last 7 days)')
+    expect(shippedWindowLead('today', T0, T0)).toBe('Since midnight today')
+    expect(shippedWindowLead('7d', T0, T0)).toBe('In the last 7 days')
   })
 })

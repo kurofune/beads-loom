@@ -1,3 +1,4 @@
+import { useCallback, useEffect, useState } from 'react'
 import type { ShippedTicket } from '@/api/types'
 import { closedWindowStart } from '@/lib/closed-window'
 import { relativeTime } from '@/lib/time'
@@ -28,6 +29,9 @@ export const UNMARKED_SPAN_MS = 24 * 60 * 60_000
 
 export const REVIEW_MARKER_KEY = 'loom.shipped.reviewedAt'
 
+/** Fired on this page when the marker moves; the browser's storage event only reaches other tabs. */
+export const REVIEW_MARKER_EVENT = 'loom:review-marker'
+
 /** The stored review marker, in epoch ms, or null when there is none or storage is unavailable. */
 export function loadReviewMarker(): number | null {
   try {
@@ -40,13 +44,43 @@ export function loadReviewMarker(): number | null {
   }
 }
 
-/** Store the review marker. Without storage it lasts until the page reloads. */
+/**
+ * Store the review marker and tell every view on this page that reads it.
+ * Without storage it lasts until the page reloads.
+ */
 export function saveReviewMarker(at: number): void {
   try {
     localStorage.setItem(REVIEW_MARKER_KEY, new Date(at).toISOString())
   } catch {
     /* private mode: the marker holds for this page only */
   }
+  window.dispatchEvent(new CustomEvent<number>(REVIEW_MARKER_EVENT, { detail: at }))
+}
+
+/**
+ * The one review marker every Shipped surface reads — Now's section and the
+ * Work view — and the Mark reviewed action that moves it. Marking in either
+ * place, or in another tab, moves it everywhere.
+ */
+export function useReviewMarker(): [marker: number | null, markReviewed: () => void] {
+  const [marker, setMarker] = useState<number | null>(loadReviewMarker)
+  useEffect(() => {
+    const fromStorage = (event: StorageEvent) => {
+      if (event.key === REVIEW_MARKER_KEY || event.key === null) setMarker(loadReviewMarker())
+    }
+    const fromPage = (event: Event) => {
+      const at = (event as CustomEvent<unknown>).detail
+      if (typeof at === 'number') setMarker(at)
+    }
+    window.addEventListener('storage', fromStorage)
+    window.addEventListener(REVIEW_MARKER_EVENT, fromPage)
+    return () => {
+      window.removeEventListener('storage', fromStorage)
+      window.removeEventListener(REVIEW_MARKER_EVENT, fromPage)
+    }
+  }, [])
+  const markReviewed = useCallback(() => saveReviewMarker(Date.now()), [])
+  return [marker, markReviewed]
 }
 
 /**
@@ -82,6 +116,20 @@ export function describeShippedWindow(window: ShippedWindow, marker: number | nu
       return 'since midnight today'
     case '7d':
       return 'in the last 7 days'
+  }
+}
+
+/** The window in words, to lead a sentence: "Since you marked reviewed 3h ago". */
+export function shippedWindowLead(window: ShippedWindow, marker: number | null, now: number): string {
+  switch (window) {
+    case 'review':
+      if (marker === null) return 'In the last 24 hours (nothing is marked reviewed yet)'
+      if (now - marker > SHIPPED_REACH_MS) return `Since you marked reviewed ${ago(marker, now)} (cut to the last 7 days)`
+      return `Since you marked reviewed ${ago(marker, now)}`
+    case 'today':
+      return 'Since midnight today'
+    case '7d':
+      return 'In the last 7 days'
   }
 }
 

@@ -854,7 +854,7 @@ describe('at every size', () => {
   test('a sidebar project dragged rides the pointer', async () => {
     for (const size of SIZES) {
       await withPage(VIEWS.now, { size }, async (page) => {
-        const row = page.locator('aside a[href="/djinn/backlog"]').first()
+        const row = page.locator('aside a[href="/djinn/work"]').first()
         const start = (await row.boundingBox())!
         const grab = { x: start.x + 30, y: start.y + start.height / 2 }
         await page.mouse.move(grab.x, grab.y)

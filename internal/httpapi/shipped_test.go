@@ -465,3 +465,69 @@ func TestShippedRejectsABadSinceAndUnknownParameters(t *testing.T) {
 		}
 	}
 }
+
+func TestShippedProjectParameterLimitsTheAnswerToThatProject(t *testing.T) {
+	isolateGit(t)
+	forge := newShippedDB(t)
+	forge.closed("forge-1", time.Hour)
+	forge.closed("forge-2", 3*time.Hour)
+	other := newShippedDB(t)
+	other.closed("other-1", 2*time.Hour)
+
+	s := newShippedServer(t, nil,
+		config.Project{Name: "forge", Workdir: forge.workdir},
+		config.Project{Name: "other", Workdir: other.workdir},
+		config.Project{Name: "down", Workdir: t.TempDir()},
+	)
+
+	all := getShipped(t, s, "/api/shipped")
+	if len(all.Tickets) != 3 || !reflect.DeepEqual(all.Skipped, []string{"down"}) {
+		t.Fatalf("without project: tickets = %+v, skipped = %v; want all three and [down]", all.Tickets, all.Skipped)
+	}
+
+	body := getShipped(t, s, "/api/shipped?project=forge")
+	var ids []string
+	for _, ticket := range body.Tickets {
+		ids = append(ids, ticket.ID)
+		if ticket.Project != "forge" {
+			t.Errorf("%s is from %s, want forge only", ticket.ID, ticket.Project)
+		}
+	}
+	if want := []string{"forge-1", "forge-2"}; !reflect.DeepEqual(ids, want) {
+		t.Errorf("ids = %v, want %v", ids, want)
+	}
+	if len(body.Skipped) != 0 {
+		t.Errorf("skipped = %v, want none: the unreachable project was not asked for", body.Skipped)
+	}
+	if body.Since == nil || body.More {
+		t.Errorf("since = %v, more = %v; want a window and no more", body.Since, body.More)
+	}
+
+	since := forge.now.Add(-2 * time.Hour).Format(time.RFC3339)
+	body = getShipped(t, s, "/api/shipped?project=forge&since="+since)
+	if len(body.Tickets) != 1 || body.Tickets[0].ID != "forge-1" {
+		t.Errorf("project and since together: tickets = %+v, want forge-1 only", body.Tickets)
+	}
+
+	body = getShipped(t, s, "/api/shipped?project=down")
+	if len(body.Tickets) != 0 || !reflect.DeepEqual(body.Skipped, []string{"down"}) || body.Since != nil {
+		t.Errorf("unreachable project: tickets = %+v, skipped = %v, since = %v; want none, [down], null",
+			body.Tickets, body.Skipped, body.Since)
+	}
+}
+
+func TestShippedAnswers404ForAnUnknownProject(t *testing.T) {
+	s := newTestServer(t)
+	for _, path := range []string{"/api/shipped?project=nope", "/api/shipped?project=", "/api/shipped?project=nope&since=2026-08-01T00:00:00Z"} {
+		rec := httptest.NewRecorder()
+		s.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("GET %s = %d, want 404: %s", path, rec.Code, rec.Body)
+		}
+	}
+	rec := httptest.NewRecorder()
+	s.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/shipped?project=loom", nil))
+	if got, want := strings.TrimSpace(rec.Body.String()), `{"tickets":[],"since":null,"more":false,"skipped":["loom"],"commitsFailed":[]}`; rec.Code != http.StatusOK || got != want {
+		t.Errorf("GET ?project=loom = %d %s, want 200 %s", rec.Code, got, want)
+	}
+}

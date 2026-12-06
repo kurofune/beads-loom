@@ -338,7 +338,7 @@ describe('opening on Now (lm-jrg)', () => {
     expect(window.location.pathname).toBe('/now')
   })
 
-  it('offers no project-scoped palette entries on Now, and a project jump lands on its backlog', async () => {
+  it('offers no project-scoped palette entries on Now, and a project jump lands on its Work view', async () => {
     Element.prototype.scrollIntoView ??= () => undefined
     await mountApp(withProjects(), '/now')
     await until(() => heading() === 'Now')
@@ -369,9 +369,41 @@ describe('opening on Now (lm-jrg)', () => {
     await act(async () => {
       beta?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }))
     })
-    await until(() => window.location.pathname === '/beta/backlog')
+    await until(() => window.location.pathname === '/beta/work')
 
-    expect(window.location.pathname).toBe('/beta/backlog')
+    expect(window.location.pathname).toBe('/beta/work')
+  })
+
+  it.each(['/now', '/alpha/board', '/alpha/backlog', '/settings'])(
+    'opens a project from the sidebar on its Work view, from %s',
+    async (path) => {
+      await mountApp(withProjects(), path)
+      await until(() => projectLink('beta') !== undefined)
+
+      expect(projectLink('alpha')?.getAttribute('href')).toBe('/alpha/work')
+      expect(projectLink('beta')?.getAttribute('href')).toBe('/beta/work')
+      await act(async () => {
+        projectLink('beta')?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }))
+      })
+      await until(() => window.location.pathname === '/beta/work')
+      expect(window.location.pathname).toBe('/beta/work')
+      expect(current()).toEqual([projectLink('beta')])
+    },
+  )
+
+  it('marks the project current in the sidebar on any of its views, not only Work', async () => {
+    await mountApp(withProjects(), '/alpha/board')
+    await until(() => projectLink('alpha') !== undefined)
+
+    expect(current()).toEqual([projectLink('alpha')])
+    expect(window.location.pathname).toBe('/alpha/board')
+  })
+
+  it('opens a bare project address on its Work view', async () => {
+    await mountApp(withProjects(), '/beta')
+    await until(() => window.location.pathname === '/beta/work')
+
+    expect(window.location.pathname).toBe('/beta/work')
   })
 
   it.each(['/alpha/backlog', '/alpha/board', '/alpha/initiatives', '/alpha/graph'])(

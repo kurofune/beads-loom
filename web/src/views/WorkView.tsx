@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
-import type { Issue, Project } from '@/api/types'
-import { useIssues, useProjectSchema } from '@/api/hooks'
+import { api, ApiError } from '@/api/client'
+import type { Issue, Project, ShippedResponse } from '@/api/types'
+import { qk, useIssues, useProjectSchema } from '@/api/hooks'
+import { ShippedRow } from '@/components/ShippedRow'
 import { TopBar } from '@/components/TopBar'
 import { SampleNotice } from '@/components/SampleNotice'
 import { StaleBanner } from '@/components/StaleBanner'
@@ -14,31 +17,56 @@ import { useShortcuts } from '@/keyboard/useShortcuts'
 import { BOARD_PAGE_SIZE, boardScope } from '@/lib/board'
 import { statusLabel } from '@/lib/beads'
 import { reveal } from '@/lib/reveal'
+import {
+  DEFAULT_SHIPPED_WINDOW,
+  SHIPPED_WINDOWS,
+  shippedSince,
+  shippedWindowLead,
+  useReviewMarker,
+  type ShippedWindow,
+} from '@/lib/shipped'
 import { workingStatuses } from '@/lib/stale'
 import { absoluteTime, formatDuration } from '@/lib/time'
 import {
   buildWorkBlocks,
   isFolded,
+  listedShipped,
+  missingAncestors,
+  NO_ANCESTRY,
+  placesAll,
+  readAncestors,
   READY_SHOWN,
   rowKey,
+  SHIPPED_SHOWN,
   shownRows,
   stepWork,
+  summarizeShipped,
+  visibleBlocks,
   walkOrder,
   WAITING_SHOWN,
+  type Ancestry,
   type Blocker,
   type RowSection,
+  type ShippedSummary,
   type WorkBlock,
   type WorkDisplay,
 } from '@/lib/work'
 
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+
+const NONE: Issue[] = []
+
 /**
- * Work — each epic's work in progress, what is ready next and what it waits on.
+ * Work — each epic's work: what shipped, what is in progress, what is ready
+ * next and what it waits on. A project opens here.
  *
- * A review screen, not a picker: the owner reads what the agents hold, what
- * they will take next in the order they take it, and which ticket gates the
- * rest. It reads the board's page of the issue list (closed rows included, for
- * each epic's progress) and asks for nothing else, so it carries the board's
- * sample notice when the project outgrows that page.
+ * A review screen, not a picker: the owner reads what shipped since they last
+ * looked, what the agents hold, what they will take next in the order they
+ * take it, and which ticket gates the rest. It reads the board's page of the
+ * issue list (closed rows included, for each epic's progress), so it carries
+ * the board's sample notice when the project outgrows that page, and the
+ * project's share of Shipped, in the window and against the review marker Now
+ * uses.
  */
 export function WorkView({ projects }: { projects: Project[] }) {
   const { project = '' } = useParams<{ project: string }>()
@@ -61,17 +89,64 @@ function WorkScreen({ projects, projectName }: { projects: Project[]; projectNam
   const scope = boardScope(issues.length, total)
   const stale = !reachable && issues.length > 0
 
+  const [shippedWindow, setShippedWindow] = useState<ShippedWindow>(DEFAULT_SHIPPED_WINDOW)
+  const [marker, markReviewed] = useReviewMarker()
+  const shippedQuery = useQuery<ShippedResponse, ApiError>({
+    queryKey: qk.projectShipped(projectName, shippedWindow, shippedWindow === 'review' ? marker : null),
+    queryFn: () => api.shipped(shippedSince(shippedWindow, marker, Date.now()), projectName),
+    enabled: reachable,
+    refetchInterval: 60_000,
+    staleTime: 30_000,
+  })
+  const shipped = shippedQuery.data?.tickets
+
+  const qc = useQueryClient()
+  const pageById = useMemo(() => new Map(issues.map((i) => [i.id, i])), [issues])
+  const frontier = useMemo(() => missingAncestors(shipped ?? [], pageById), [shipped, pageById])
+  const ancestryQuery = useQuery<Ancestry, ApiError>({
+    queryKey: qk.workAncestors(projectName, frontier),
+    queryFn: () =>
+      readAncestors(shipped ?? [], pageById, (id) =>
+        qc.fetchQuery({ queryKey: qk.issue(projectName, id), queryFn: () => api.issue(projectName, id), staleTime: 30_000 }),
+      ),
+    enabled: reachable && !isLoading && frontier.length > 0,
+    staleTime: 60_000,
+  })
+  const ancestry = frontier.length > 0 ? ancestryQuery.data : NO_ANCESTRY
+  const placed = shipped && ancestry && placesAll(shipped, issues, ancestry) ? shipped : undefined
+  const outside = placed && ancestry ? ancestry.found : NONE
+  const placeError = shipped && frontier.length > 0 ? ancestryQuery.error : null
+  const behindPage = shipped !== undefined && !placed && ancestryQuery.isSuccess && !ancestryQuery.isFetching
+  const refetchAncestry = ancestryQuery.refetch
+  useEffect(() => {
+    if (behindPage) void refetchAncestry()
+  }, [behindPage, refetchAncestry])
+
   const schema = useProjectSchema(projectName)
   const working = useMemo(() => workingStatuses(schema), [schema])
-  const blocks = useMemo(() => buildWorkBlocks(issues, working), [issues, working])
+  const allBlocks = useMemo(
+    () => buildWorkBlocks(issues, working, placed, outside),
+    [issues, working, placed, outside],
+  )
+  const summary = useMemo(() => summarizeShipped(allBlocks), [allBlocks])
 
   const [choices, setChoices] = useFoldChoices(projectName)
   const [allReady, setAllReady] = useState<ReadonlySet<string>>(() => new Set())
   const [allWaiting, setAllWaiting] = useState<ReadonlySet<string>>(() => new Set())
+  const [allShipped, setAllShipped] = useState<ReadonlySet<string>>(() => new Set())
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
+  const [noCommitsOnly, setNoCommitsOnly] = useState(false)
   const display = useMemo<WorkDisplay>(
-    () => ({ folded: (block) => isFolded(block, choices), allReady, allWaiting }),
-    [choices, allReady, allWaiting],
+    () => ({
+      folded: (block) => !noCommitsOnly && isFolded(block, choices),
+      allReady,
+      allWaiting,
+      allShipped,
+      noCommitsOnly,
+    }),
+    [choices, allReady, allWaiting, allShipped, noCommitsOnly],
   )
+  const blocks = useMemo(() => visibleBlocks(allBlocks, display), [allBlocks, display])
   const rows = useMemo(() => walkOrder(blocks, display), [blocks, display])
   const [focusKey, setFocusKey] = useState<string | null>(null)
   const focused = rows.find((r) => r.key === focusKey) ?? null
@@ -128,7 +203,7 @@ function WorkScreen({ projects, projectName }: { projects: Project[]; projectNam
     }
     if (isLoading) return <BacklogSkeleton />
     if (error) return <ErrorState error={error} onRetry={refetch} />
-    if (!issues.some((i) => i.status !== 'closed')) {
+    if (!issues.some((i) => i.status !== 'closed') && summary.shipped === 0) {
       if (scope.truncated) {
         return (
           <EmptyState
@@ -166,14 +241,29 @@ function WorkScreen({ projects, projectName }: { projects: Project[]; projectNam
     }
     return (
       <div className="h-full overflow-y-auto px-4 py-3" data-scroll="work">
+        {noCommitsOnly && (
+          <p className="mb-3 flex items-center gap-2 px-2 text-[12px] text-muted" data-filter-note="">
+            {blocks.length > 0
+              ? 'Showing only what shipped with no commit naming it.'
+              : 'Nothing shipped in this window lacks a commit now.'}
+            <button type="button" className="btn h-6 text-[11.5px]" onClick={() => setNoCommitsOnly(false)}>
+              Show everything
+            </button>
+          </p>
+        )}
         {blocks.map((block) => (
           <BlockSection
             key={block.key}
             block={block}
             folded={display.folded(block)}
+            foldable={!noCommitsOnly}
             display={display}
             focusKey={focusKey}
             now={now}
+            commitsFailed={shippedQuery.data?.commitsFailed.includes(projectName) ?? false}
+            expanded={expanded}
+            onToggleShipped={(id) => toggle(setExpanded, id)}
+            onShowAllShipped={() => toggle(setAllShipped, block.key)}
             onFold={() => setChoices(block.key, !display.folded(block))}
             onShowAllReady={() => toggle(setAllReady, block.key)}
             onShowAllWaiting={() => toggle(setAllWaiting, block.key)}
@@ -211,11 +301,164 @@ function WorkScreen({ projects, projectName }: { projects: Project[]; projectNam
         )}
       </div>
 
+      <ShippedBar
+        lead={shippedWindowLead(shippedWindow, marker, now)}
+        window={shippedWindow}
+        onWindow={setShippedWindow}
+        onMarkReviewed={markReviewed}
+        reachable={reachable}
+        loading={reachable && (shippedQuery.isLoading || (shipped !== undefined && !placed && !placeError))}
+        error={shippedQuery.error ?? placeError}
+        errorLead={shippedQuery.error ? 'could not read what shipped' : 'could not read the epics above what shipped'}
+        onRetry={() => void (shippedQuery.error ? shippedQuery.refetch() : ancestryQuery.refetch())}
+        unread={shippedQuery.data?.skipped.includes(projectName) ?? false}
+        more={shippedQuery.data?.more ?? false}
+        summary={summary}
+        listed={shipped?.length ?? 0}
+        noCommitsOnly={noCommitsOnly}
+        onNoCommits={() => setNoCommitsOnly((on) => !on)}
+      />
+
       <div className="min-h-0 flex-1">{body()}</div>
 
       {openId && (
         <IssueDetail project={projectName} id={openId} onClose={() => toRoute()} onNavigate={(id) => toRoute(id)} />
       )}
+    </div>
+  )
+}
+
+/**
+ * The top of the view: what shipped in the window in one line, the window
+ * chips and Mark reviewed. The chips and the marker are Now's: the same
+ * windows, and the same stored marker, so Mark reviewed here moves Now's
+ * Since review too, and the other way round.
+ */
+function ShippedBar({
+  lead,
+  window,
+  onWindow,
+  onMarkReviewed,
+  reachable,
+  loading,
+  error,
+  errorLead,
+  onRetry,
+  unread,
+  more,
+  summary,
+  listed,
+  noCommitsOnly,
+  onNoCommits,
+}: {
+  lead: string
+  window: ShippedWindow
+  onWindow: (window: ShippedWindow) => void
+  onMarkReviewed: () => void
+  reachable: boolean
+  loading: boolean
+  error: ApiError | null
+  errorLead: string
+  onRetry: () => void
+  unread: boolean
+  more: boolean
+  summary: ShippedSummary
+  /** How many shipped tickets the answer lists: all of the window's, or the
+   *  newest of them when `more`. */
+  listed: number
+  noCommitsOnly: boolean
+  onNoCommits: () => void
+}) {
+  const counts = () => {
+    if (!reachable || unread) return 'could not be read: the project is unreachable'
+    if (loading) return 'reading what shipped…'
+    if (error) {
+      return (
+        <span className="text-danger" role="alert">
+          {errorLead}: {error.message}{' '}
+          <button type="button" className="btn h-6 text-[11.5px]" onClick={onRetry}>
+            Retry
+          </button>
+        </span>
+      )
+    }
+    const { shipped, epics, noEpic, noCommits } = summary
+    const where = `in ${plural(epics, 'epic', 'epics')}${noEpic > 0 ? `, ${noEpic} with no epic` : ''}`
+    return (
+      <>
+        <span className="font-semibold text-ink" data-shipped-count={shipped}>
+          {shipped}
+          {more ? '+' : ''} shipped
+        </span>
+        {more ? (
+          <span data-shipped-partial={listed}>
+            , more than this view lists. The {listed} newest listed here:{' '}
+            {where}
+          </span>
+        ) : (
+          <> {where}</>
+        )}
+        {' · '}
+        <button
+          type="button"
+          className={clsx('btn h-6 px-2 align-middle text-[11.5px]', noCommitsOnly && 'btn-quiet')}
+          aria-pressed={noCommitsOnly}
+          data-no-commits={noCommits}
+          onClick={onNoCommits}
+          title={
+            noCommitsOnly
+              ? 'Show everything again'
+              : more
+                ? `Show only the shipped tickets no commit names, among the ${listed} newest`
+                : 'Show only the shipped tickets no commit names'
+          }
+        >
+          <span
+            className="inline-block h-1.5 w-1.5 rounded-full"
+            style={{
+              background: noCommitsOnly ? 'currentColor' : noCommits > 0 ? 'var(--warn)' : 'var(--border-strong)',
+            }}
+            aria-hidden="true"
+          />
+          {noCommits} with no commits
+        </button>
+      </>
+    )
+  }
+
+  return (
+    <div
+      className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1.5 border-b border-line px-4 py-2"
+      data-shipped-bar=""
+    >
+      <p className="min-w-0 flex-1 text-[12px] text-muted" data-shipped-summary="">
+        {lead}: {counts()}
+      </p>
+      <div className="flex shrink-0 items-center gap-1.5" role="group" aria-label="Shipped window">
+        {SHIPPED_WINDOWS.map((w) => {
+          const active = w.id === window
+          return (
+            <button
+              key={w.id}
+              type="button"
+              aria-pressed={active}
+              title={w.title}
+              onClick={() => onWindow(w.id)}
+              className={clsx('option-chip mono text-[10.5px] leading-none', active && 'font-semibold')}
+            >
+              {w.label}
+            </button>
+          )
+        })}
+      </div>
+      <button
+        type="button"
+        className="btn h-6 shrink-0 text-[11.5px]"
+        onClick={onMarkReviewed}
+        title="Start Since review from now, here and on Now. Kept in this browser; nothing else moves it."
+      >
+        Mark reviewed
+      </button>
     </div>
   )
 }
@@ -263,9 +506,14 @@ function useFoldChoices(project: string): [Record<string, boolean>, (key: string
 function BlockSection({
   block,
   folded,
+  foldable,
   display,
   focusKey,
   now,
+  commitsFailed,
+  expanded,
+  onToggleShipped,
+  onShowAllShipped,
   onFold,
   onShowAllReady,
   onShowAllWaiting,
@@ -275,9 +523,15 @@ function BlockSection({
 }: {
   block: WorkBlock
   folded: boolean
+  /** False under the no-commits filter, which holds every block open. */
+  foldable: boolean
   display: WorkDisplay
   focusKey: string | null
   now: number
+  commitsFailed: boolean
+  expanded: ReadonlySet<string>
+  onToggleShipped: (id: string) => void
+  onShowAllShipped: () => void
   onFold: () => void
   onShowAllReady: () => void
   onShowAllWaiting: () => void
@@ -297,6 +551,7 @@ function BlockSection({
   }
   const label = block.epic ? block.epic.title : 'No epic'
   const quiet = block.inWork.length === 0 && block.ready.length === 0 && block.waitingOn.length === 0
+  const listed = listedShipped(block, display)
 
   return (
     <section className="mb-4" data-block={block.key} data-folded={folded || undefined} aria-label={label}>
@@ -306,7 +561,8 @@ function BlockSection({
           className="btn btn-quiet h-5 w-5 shrink-0 justify-center px-0"
           aria-expanded={!folded}
           aria-label={`${folded ? 'Unfold' : 'Fold'} ${label}`}
-          title={folded ? 'Unfold this block' : 'Fold this block'}
+          title={foldable ? (folded ? 'Unfold this block' : 'Fold this block') : 'Clear the no-commits filter to fold'}
+          disabled={!foldable}
           onClick={onFold}
         >
           <svg
@@ -333,10 +589,16 @@ function BlockSection({
         ) : (
           <h2 className="text-[12.5px] font-semibold text-ink">No epic</h2>
         )}
+        {block.epic?.status === 'closed' && (
+          <span className="chip shrink-0" data-epic-closed="" title="This epic is closed; it shows here for what it shipped">
+            closed
+          </span>
+        )}
 
         {block.progress && <Progress {...block.progress} />}
 
         <span className="ml-1 flex shrink-0 items-center gap-2.5 text-[10.5px] text-muted">
+          {block.shipped.length > 0 && <Count n={block.shipped.length} name="shipped" tone="var(--status-closed)" />}
           <Count n={block.inWork.length} name="in work" tone="var(--status-in-progress)" />
           <Count n={block.ready.length} name="ready" tone="var(--ok)" />
           <Count n={block.blocked} name="blocked" tone="var(--status-blocked)" />
@@ -346,7 +608,28 @@ function BlockSection({
 
       {!folded && (
         <div className="pl-7">
-          {quiet && (
+          {shown.shipped.length > 0 && (
+            <Part title="Shipped" count={listed.length}>
+              {shown.shipped.map((ticket) => (
+                <ShippedRow
+                  key={ticket.id}
+                  ticket={ticket}
+                  commitsFailed={commitsFailed}
+                  now={now}
+                  open={expanded.has(ticket.id)}
+                  onToggle={() => onToggleShipped(ticket.id)}
+                  {...rowProps('shipped', ticket.id)}
+                />
+              ))}
+              {listed.length > SHIPPED_SHOWN && (
+                <MoreButton onClick={onShowAllShipped}>
+                  {display.allShipped?.has(block.key) ? 'show fewer' : `show all ${listed.length}`}
+                </MoreButton>
+              )}
+            </Part>
+          )}
+
+          {quiet && !display.noCommitsOnly && (
             <p className="px-2 py-1 text-[12px] text-faint">Nothing in work, ready or waiting here.</p>
           )}
 

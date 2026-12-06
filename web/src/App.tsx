@@ -35,7 +35,7 @@ import { describeView } from '@/lib/saved-views'
 import { applyTheme, currentTheme, nextTheme, paintTheme, type ThemeId } from '@/lib/theme'
 import { routerBasename } from '@/lib/basename'
 import { applyProjectOrder, moveProject, projectOrder, setProjectOrder } from '@/lib/project-order'
-import { portableView, type ViewKind } from '@/lib/views'
+import { HOME_VIEW, portableView, projectHome, type ViewKind } from '@/lib/views'
 import {
   commandActions,
   IntegrationRoots,
@@ -70,7 +70,7 @@ function useRoute(): { project: string; view: ViewKind } {
   const { pathname } = useLocation()
   const [, first = '', segment = ''] = pathname.split('/')
   const project = routeProject(pathname)
-  if (!project) return { project, view: first === 'now' ? 'now' : 'backlog' }
+  if (!project) return { project, view: first === 'now' ? 'now' : HOME_VIEW }
   // `issue` is the backlog's detail route; any other segment is a view, core or
   // contributed. An unknown one renders the not-found view, not the backlog.
   return { project, view: segment === 'issue' ? 'backlog' : decodeURIComponent(segment) }
@@ -204,7 +204,6 @@ function Shell() {
         loading={projects.isLoading}
         failed={projects.isError}
         onReorder={reorderProjects}
-        view={view}
         currentProject={currentProject}
         theme={theme}
         onSetTheme={setThemeTo}
@@ -220,6 +219,7 @@ function Shell() {
         ) : (
           <Routes>
             <Route path="/" element={<Landing hasProjects={list.length > 0} loading={projects.isLoading} />} />
+            <Route path="/:project" element={<ProjectHome />} />
             <Route path="/:project/work" element={<WorkView projects={list} />} />
             <Route path="/:project/work/issue/:id" element={<WorkView projects={list} />} />
             <Route path="/:project/backlog" element={<BacklogView projects={list} />} />
@@ -283,6 +283,12 @@ function Landing({ hasProjects, loading }: { hasProjects: boolean; loading: bool
   if (loading) return null
   if (!hasProjects) return <NoProjectsFound />
   return <Navigate to="/now" replace />
+}
+
+/** A bare project address opens the project where the sidebar does: on Work. */
+function ProjectHome() {
+  const { project = '' } = useParams<{ project: string }>()
+  return <Navigate to={projectHome(project)} replace />
 }
 
 function UnknownRoute({ loading }: { loading: boolean }) {

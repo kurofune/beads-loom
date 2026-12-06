@@ -69,7 +69,6 @@ describe.each([
         projects={[project]}
         loading={false}
         onReorder={() => undefined}
-        view="backlog"
         currentProject="loom"
         theme={DEFAULT_THEME}
         onSetTheme={() => undefined}

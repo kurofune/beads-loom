@@ -11,7 +11,7 @@ import {
 } from '@dnd-kit/core'
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { NavLink, useNavigate } from 'react-router-dom'
+import { Link, NavLink, useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import type { Project, ProjectHealth } from '@/api/types'
 import { qk, useHealth } from '@/api/hooks'
@@ -20,8 +20,7 @@ import { ProjectBadges } from './ProjectBadges'
 import { ReadOnlyBadge } from './ReadOnlyBadge'
 import { SavedViewList } from './SavedViews'
 import { ThemePicker } from './ThemePicker'
-import { useIntegrations } from '@/integrations'
-import { portableView, type ViewKind } from '@/lib/views'
+import { projectHome } from '@/lib/views'
 import type { ThemeId } from '@/lib/theme'
 import { CONFIG_PATH } from '@/lib/settings'
 import {
@@ -77,10 +76,11 @@ function swallowNextClick() {
 
 function ProjectRow({
   project,
-  view,
+  current,
 }: {
   project: Project
-  view: ViewKind
+  /** The project the shell is in, on whichever of its views. */
+  current: boolean
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: project.name,
@@ -90,8 +90,6 @@ function ProjectRow({
   // counts render only when there is something to count.
   const { health } = project
   const qc = useQueryClient()
-  const mounted = useIntegrations(project)
-  const target = portableView(view, mounted.views.map((v) => v.path))
 
   // Retry is a nudge, not a reconnect: the backend's poller owns retries on a
   // 15s backoff, so this just asks for the current answer rather than
@@ -103,7 +101,7 @@ function ProjectRow({
   }
 
   return (
-    <NavLink
+    <Link
       ref={setNodeRef}
       {...attributes}
       {...listeners}
@@ -114,29 +112,26 @@ function ProjectRow({
         transition,
         zIndex: isDragging ? 1 : undefined,
       }}
-      // Switching projects preserves the kind of view you were on.
-      to={`/${encodeURIComponent(project.name)}/${target}`}
+      to={projectHome(project.name)}
+      aria-current={current ? 'page' : undefined}
       // Unreachable projects stay navigable: the view explains the outage, and
       // blocking the click would hide the one screen that says what to run.
-      className={({ isActive }) =>
-        clsx(
-          'group relative block touch-none rounded-md select-none px-2 py-1.5 transition-colors duration-[--dur-fast]',
-          isActive
-            ? 'bg-selected shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--accent)_45%,transparent)]'
-            : 'hover:bg-hover',
-          isDragging && 'bg-raised shadow-[var(--shadow-overlay)]',
-          !reachable && 'opacity-55',
-        )
-      }
+      className={clsx(
+        'group relative block touch-none rounded-md select-none px-2 py-1.5 transition-colors duration-[--dur-fast]',
+        current
+          ? 'bg-selected shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--accent)_45%,transparent)]'
+          : 'hover:bg-hover',
+        isDragging && 'bg-raised shadow-[var(--shadow-overlay)]',
+        !reachable && 'opacity-55',
+      )}
       title={reachable ? undefined : `Unreachable — ${reason}`}
     >
-      {({ isActive }) => (
-        <>
+      <>
           <span className="flex items-baseline gap-2">
             <span
               className={clsx(
                 'flex-1 truncate text-[12.5px]',
-                isActive ? 'font-medium text-ink' : 'text-muted group-hover:text-ink',
+                current ? 'font-medium text-ink' : 'text-muted group-hover:text-ink',
               )}
             >
               {project.name}
@@ -200,9 +195,8 @@ function ProjectRow({
               </span>
             </span>
           )}
-        </>
-      )}
-    </NavLink>
+      </>
+    </Link>
   )
 }
 
@@ -219,7 +213,7 @@ function ProjectGroupSection({
   onToggle,
   sensors,
   onReorder,
-  view,
+  currentProject,
 }: {
   group: ProjectGroup<Project>
   pinned: boolean
@@ -227,7 +221,7 @@ function ProjectGroupSection({
   onToggle: () => void
   sensors: SensorDescriptor<SensorOptions>[]
   onReorder: (from: string, to: string) => void
-  view: ViewKind
+  currentProject: string
 }) {
   const panelId = useId()
   const open = pinned || !collapsed
@@ -269,7 +263,7 @@ function ProjectGroupSection({
           <SortableContext items={names} strategy={verticalListSortingStrategy}>
             <nav id={panelId} className="space-y-0.5 pb-1" title="Drag to reorder" aria-label={`${group.label} projects`}>
               {group.projects.map((p) => (
-                <ProjectRow key={p.name} project={p} view={view} />
+                <ProjectRow key={p.name} project={p} current={p.name === currentProject} />
               ))}
             </nav>
           </SortableContext>
@@ -293,7 +287,6 @@ export function Sidebar({
   loading,
   failed = false,
   onReorder,
-  view,
   currentProject,
   theme,
   onSetTheme,
@@ -307,8 +300,7 @@ export function Sidebar({
   failed?: boolean
   /** Drag-sort: move project `from` into `to`'s slot. */
   onReorder: (from: string, to: string) => void
-  view: ViewKind
-  /** Whose saved views to list. */
+  /** The project the shell is in: its row is marked current, and its saved views are listed. */
   currentProject: string
   theme: ThemeId
   onSetTheme: (theme: ThemeId) => void
@@ -398,7 +390,7 @@ export function Sidebar({
             onToggle={() => toggleGroup(group.id)}
             sensors={sensors}
             onReorder={onReorder}
-            view={view}
+            currentProject={currentProject}
           />
         ))}
 

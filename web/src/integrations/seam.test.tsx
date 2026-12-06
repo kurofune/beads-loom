@@ -82,7 +82,6 @@ describe('Sidebar', () => {
         projects={projects}
         loading={false}
         onReorder={() => undefined}
-        view="runs"
         currentProject=""
         theme={DEFAULT_THEME}
         onSetTheme={() => undefined}
@@ -106,12 +105,12 @@ describe('Sidebar', () => {
     expect(chips(row('plain')!)).not.toContain('djinn')
   })
 
-  it('keeps a contributed view only for the project that mounts it', async () => {
+  it('opens every project on Work, whether or not it mounts a contributed view', async () => {
     view = await render([plain, loom])
     const hrefs = [...view.container.querySelectorAll('a')].map((a) => a.getAttribute('href'))
-    expect(hrefs).toContain('/loom/runs')
-    expect(hrefs).toContain('/plain/backlog')
-    expect(hrefs).not.toContain('/plain/runs')
+    expect(hrefs).toContain('/loom/work')
+    expect(hrefs).toContain('/plain/work')
+    expect(hrefs).not.toContain('/loom/runs')
   })
 })
 

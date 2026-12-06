@@ -1,14 +1,23 @@
-import { describe, expect, it } from 'vitest'
-import { BUILTIN_SCHEMA, type Issue } from '@/api/types'
+import { describe, expect, it, vi } from 'vitest'
+import { BUILTIN_SCHEMA, type Issue, type IssueDetail, type ShippedTicket } from '@/api/types'
 import { sortFor } from './ordering'
 import { workingStatuses } from './stale'
 import {
   assignBlocks,
   buildWorkBlocks,
   isFolded,
+  issueFromDetail,
+  missingAncestors,
+  placesAll,
   NO_EPIC,
+  readAncestors,
   readyNext,
+  SHIPPED_SHOWN,
+  shippedEpic,
+  shownRows,
   startsCollapsed,
+  summarizeShipped,
+  visibleBlocks,
   stepWork,
   topEpic,
   waitingOn,
@@ -366,5 +375,326 @@ describe('the keyboard walk', () => {
     const b1 = rows.filter((r) => r.id === 'B.1')
     expect(b1).toHaveLength(2)
     expect(new Set(b1.map((r) => r.key)).size).toBe(2)
+  })
+})
+
+const T0 = Date.parse('2026-08-10T12:00:00Z')
+const shippedTicket = (
+  id: string,
+  hoursAgo: number,
+  parent: string | null,
+  extra: Partial<ShippedTicket> = {},
+): ShippedTicket => ({
+  project: 'kas',
+  id,
+  title: `title ${id}`,
+  type: 'task',
+  priority: 2,
+  closedAt: new Date(T0 - hoursAgo * 3_600_000).toISOString(),
+  closeReason: `reason ${id}`,
+  parent: parent ? { id: parent, title: parent } : null,
+  commits: 1,
+  followUps: [],
+  ...extra,
+})
+
+describe('shipped work in the blocks', () => {
+  const list = [
+    issue({ id: 'a', type: 'epic', priority: 0, ...parentOf(3) }),
+    issue({ id: 'a.1', ...under('a'), status: 'in_progress' }),
+    issue({ id: 'a.2', type: 'epic', ...under('a'), ...parentOf(1) }),
+    issue({ id: 'a.2.1', ...under('a.2'), status: 'closed', ready: false }),
+    issue({ id: 'b', type: 'epic', priority: 1, ...parentOf(1) }),
+    issue({ id: 'b.1', ...under('b') }),
+    issue({ id: 'c', type: 'epic', priority: 2, ...parentOf(1) }),
+    issue({ id: 'c.1', ...under('c'), ...blockedBy('b.1') }),
+    issue({ id: 'd', type: 'epic', priority: 3, ...parentOf(1) }),
+    issue({ id: 'd.1', ...under('d'), ...blockedBy('b.1') }),
+    issue({ id: 'gone', type: 'epic', status: 'closed', ready: false, ...parentOf(2) }),
+    issue({ id: 'gone.1', ...under('gone'), status: 'closed', ready: false }),
+    issue({ id: 'gone.2', ...under('gone') }),
+    issue({ id: 'loose' }),
+  ]
+  const byId = new Map(list.map((i) => [i.id, i]))
+  const keys = (blocks: WorkBlock[]) => blocks.map((b) => b.key)
+  const block = (blocks: WorkBlock[], key: string) => {
+    const found = blocks.find((b) => b.key === key)
+    if (!found) throw new Error(`no block ${key}`)
+    return found
+  }
+
+  it('puts each shipped ticket in its top-level epic block, through a nested epic and past the list page', () => {
+    expect(shippedEpic(shippedTicket('a.2.1', 1, 'a.2'), byId)).toBe('a')
+    expect(shippedEpic(shippedTicket('a.9', 1, 'a.2'), byId)).toBe('a')
+    expect(shippedEpic(shippedTicket('x', 1, 'not-listed'), byId)).toBeNull()
+    expect(shippedEpic(shippedTicket('loose-done', 1, null), byId)).toBeNull()
+
+    const blocks = buildWorkBlocks(list, WORKING, [
+      shippedTicket('a.2.1', 2, 'a.2'),
+      shippedTicket('a.9', 1, 'a.2'),
+      shippedTicket('c.0', 5, 'c'),
+      shippedTicket('x', 3, 'not-listed'),
+      shippedTicket('loose-done', 4, null),
+    ])
+    expect(ids(block(blocks, 'a').shipped)).toEqual(['a.9', 'a.2.1'])
+    expect(ids(block(blocks, 'c').shipped)).toEqual(['c.0'])
+    expect(ids(block(blocks, 'b').shipped)).toEqual([])
+    expect(ids(block(blocks, NO_EPIC).shipped)).toEqual(['x', 'loose-done'])
+  })
+
+  it('lists a block’s shipped tickets newest first', () => {
+    const blocks = buildWorkBlocks(list, WORKING, [
+      shippedTicket('b.7', 9, 'b'),
+      shippedTicket('b.8', 1, 'b'),
+      shippedTicket('b.9', 4, 'b'),
+    ])
+    expect(ids(block(blocks, 'b').shipped)).toEqual(['b.8', 'b.9', 'b.7'])
+  })
+
+  it('orders blocks with shipped work first, most recent close first, then the rest as before, No epic last', () => {
+    expect(keys(buildWorkBlocks(list, WORKING))).toEqual(['a', 'b', 'c', 'd', NO_EPIC])
+
+    const blocks = buildWorkBlocks(list, WORKING, [
+      shippedTicket('d.0', 6, 'd'),
+      shippedTicket('c.0', 1, 'c'),
+      shippedTicket('d.9', 0.5, 'd'),
+      shippedTicket('loose-done', 0.1, null),
+    ])
+    expect(keys(blocks)).toEqual(['d', 'c', 'a', 'b', NO_EPIC])
+  })
+
+  it('gives a closed top-level epic a block for what it shipped, itself included, with its open members', () => {
+    expect(keys(buildWorkBlocks(list, WORKING))).not.toContain('gone')
+
+    const blocks = buildWorkBlocks(list, WORKING, [
+      shippedTicket('gone', 1, null, { type: 'epic' }),
+      shippedTicket('gone.1', 2, 'gone'),
+    ])
+    expect(keys(blocks)[0]).toBe('gone')
+    const gone = block(blocks, 'gone')
+    expect(ids(gone.shipped)).toEqual(['gone', 'gone.1'])
+    expect(ids(gone.members)).toEqual(['gone.1', 'gone.2'])
+    expect(ids(block(blocks, NO_EPIC).members)).toEqual(['loose'])
+  })
+
+  it('opens a block that shipped work by default, even with nothing in work or ready', () => {
+    const quiet = buildWorkBlocks(list, WORKING)
+    expect(startsCollapsed(block(quiet, 'd'))).toBe(true)
+    const shipped = buildWorkBlocks(list, WORKING, [shippedTicket('d.0', 1, 'd')])
+    expect(startsCollapsed(block(shipped, 'd'))).toBe(false)
+    expect(isFolded(block(shipped, 'd'), {})).toBe(false)
+    expect(isFolded(block(shipped, 'd'), { d: true })).toBe(true)
+  })
+
+  it('shows five shipped rows, every one once show all is on', () => {
+    const seven = [1, 2, 3, 4, 5, 6, 7].map((n) => shippedTicket(`b.s${n}`, n, 'b'))
+    const b = block(buildWorkBlocks(list, WORKING, seven), 'b')
+    const base: WorkDisplay = { folded: () => false, allReady: new Set(), allWaiting: new Set() }
+    expect(SHIPPED_SHOWN).toBe(5)
+    expect(ids(shownRows(b, base).shipped)).toEqual(['b.s1', 'b.s2', 'b.s3', 'b.s4', 'b.s5'])
+    expect(shownRows(b, { ...base, allShipped: new Set(['b']) }).shipped).toHaveLength(7)
+    expect(shownRows(b, { ...base, folded: () => true }).shipped).toEqual([])
+  })
+
+  it('sums the window: tickets, epics with shipped work, no-epic tickets and tickets no commit names', () => {
+    const blocks = buildWorkBlocks(list, WORKING, [
+      shippedTicket('a.9', 1, 'a', { commits: 0 }),
+      shippedTicket('a.8', 2, 'a'),
+      shippedTicket('c.0', 3, 'c', { commits: 0 }),
+      shippedTicket('d.0', 4, 'd', { commits: null }),
+      shippedTicket('loose-done', 5, null, { commits: 0 }),
+    ])
+    expect(summarizeShipped(blocks)).toEqual({ shipped: 5, epics: 3, noEpic: 1, noCommits: 3 })
+    expect(summarizeShipped(buildWorkBlocks(list, WORKING))).toEqual({ shipped: 0, epics: 0, noEpic: 0, noCommits: 0 })
+  })
+
+  it('filters to the tickets no commit names: only their blocks, only those rows, nothing else, every block open', () => {
+    const blocks = buildWorkBlocks(list, WORKING, [
+      shippedTicket('a.9', 1, 'a', { commits: 0 }),
+      shippedTicket('a.8', 2, 'a'),
+      shippedTicket('b.0', 3, 'b'),
+      shippedTicket('d.0', 4, 'd', { commits: null }),
+      shippedTicket('loose-done', 5, null, { commits: 0 }),
+    ])
+    const filtered: WorkDisplay = { folded: () => true, allReady: new Set(), allWaiting: new Set(), noCommitsOnly: true }
+    const shown = visibleBlocks(blocks, filtered)
+    expect(keys(shown)).toEqual(['a', NO_EPIC])
+    const a = shownRows(block(shown, 'a'), filtered)
+    expect(ids(a.shipped)).toEqual(['a.9'])
+    expect([a.inWork, a.ready, a.waitingOn]).toEqual([[], [], []])
+    expect(walkOrder(shown, filtered).map((r) => [r.id, r.section])).toEqual([
+      ['a.9', 'shipped'],
+      ['loose-done', 'shipped'],
+    ])
+
+    const cleared = { ...filtered, noCommitsOnly: false, folded: () => false }
+    expect(keys(visibleBlocks(blocks, cleared))).toEqual(keys(blocks))
+    expect(ids(shownRows(block(blocks, 'a'), cleared).shipped)).toEqual(['a.9', 'a.8'])
+  })
+
+  it('walks the shipped rows with j and k: first in each block, as drawn, above In work', () => {
+    const blocks = buildWorkBlocks(list, WORKING, [
+      shippedTicket('a.9', 1, 'a'),
+      shippedTicket('a.8', 2, 'a'),
+      shippedTicket('b.0', 3, 'b'),
+    ])
+    const open: WorkDisplay = { folded: () => false, allReady: new Set(), allWaiting: new Set() }
+    const rows = walkOrder(blocks, open)
+    expect(rows.slice(0, 4).map((r) => [r.block, r.section, r.id])).toEqual([
+      ['a', 'shipped', 'a.9'],
+      ['a', 'shipped', 'a.8'],
+      ['a', 'work', 'a.1'],
+      ['b', 'shipped', 'b.0'],
+    ])
+    expect(stepWork(rows, null, 1)).toBe(rows[0]?.key)
+    expect(walkOrder(blocks, { ...open, folded: () => true })).toEqual([])
+  })
+})
+
+const detailOf = (row: Issue, blockers: IssueDetail['deps']['blockedBy'] = []): IssueDetail => {
+  const { statusSince: _s, blockedBy: _b, ...fields } = row
+  return {
+    ...fields,
+    health: null,
+    description: '',
+    acceptanceCriteria: '',
+    design: '',
+    notes: '',
+    closeReason: '',
+    owner: '',
+    deps: { blocks: [], blockedBy: blockers, children: [], discoveredFrom: [], parent: null },
+    comments: [],
+    events: [],
+    timing: { statusSince: null, firstStartedAt: null, closedAt: null, attempts: 0 },
+  } as IssueDetail
+}
+
+describe('shipped work whose epic is beyond the list page', () => {
+  const T = Date.parse('2026-08-10T12:00:00Z')
+  const shipped = (id: string, parent: string | null, commits = 0): ShippedTicket => ({
+    project: 'kas',
+    id,
+    title: id,
+    type: 'task',
+    priority: 2,
+    closedAt: new Date(T - 3_600_000).toISOString(),
+    closeReason: '',
+    parent: parent ? { id: parent, title: parent } : null,
+    commits,
+    followUps: [],
+  })
+  const page = Array.from({ length: 1000 }, (_, n) => issue({ id: `fill-${n}` }))
+  const byId = new Map(page.map((i) => [i.id, i]))
+  const far = issue({ id: 'far', type: 'epic', status: 'closed', ready: false })
+  const mid = issue({ id: 'mid', type: 'epic', ...under('top') })
+  const top = issue({ id: 'top', type: 'epic' })
+
+  it('names the ancestors a full page lacks, once each', () => {
+    expect(missingAncestors([shipped('far.1', 'far'), shipped('far.2', 'far'), shipped('fill-1', null)], byId)).toEqual([
+      'far',
+    ])
+    expect(missingAncestors([shipped('x', 'fill-2')], byId)).toEqual([])
+    expect(missingAncestors([shipped('self-loop', 'self-loop')], byId)).toEqual([])
+  })
+
+  it('lands the ticket in its epic’s block once the epic is read, and counts that epic', () => {
+    const before = buildWorkBlocks(page, WORKING, [shipped('far.1', 'far')])
+    expect(summarizeShipped(before)).toEqual({ shipped: 1, epics: 0, noEpic: 1, noCommits: 1 })
+
+    const blocks = buildWorkBlocks(page, WORKING, [shipped('far.1', 'far')], [far])
+    expect(blocks[0]?.key).toBe('far')
+    expect(blocks[0]?.epic?.id).toBe('far')
+    expect(blocks[0]?.shipped.map((t) => t.id)).toEqual(['far.1'])
+    expect(blocks.find((b) => b.key === NO_EPIC)?.shipped).toEqual([])
+    expect(summarizeShipped(blocks)).toEqual({ shipped: 1, epics: 1, noEpic: 0, noCommits: 1 })
+  })
+
+  it('follows a chain of outside ancestors to the top-level epic, and gathers page members under it', () => {
+    const member = issue({ id: 'mid.1', ...under('mid') })
+    const blocks = buildWorkBlocks([...page, member], WORKING, [shipped('mid.2', 'mid')], [mid, top])
+    const head = blocks[0]
+    expect(head?.key).toBe('top')
+    expect(head?.shipped.map((t) => t.id)).toEqual(['mid.2'])
+    expect(head?.members.map((i) => i.id)).toEqual(['mid.1'])
+    expect(blocks.some((b) => b.key === 'mid')).toBe(false)
+  })
+
+  const reader = (details: Record<string, IssueDetail>, fail: Record<string, number> = {}) =>
+    vi.fn((id: string) => {
+      const detail = details[id]
+      if (detail) return Promise.resolve(detail)
+      return Promise.reject(Object.assign(new Error(`HTTP ${fail[id] ?? 404}`), { status: fail[id] ?? 404 }))
+    })
+
+  it('reads ancestors round by round to the root, ending a walk at a missing ticket, without looping', async () => {
+    const read = reader({
+      mid: detailOf(mid),
+      top: detailOf(top),
+      loop: detailOf(issue({ id: 'loop', type: 'epic', ...under('loop2') })),
+      loop2: detailOf(issue({ id: 'loop2', type: 'epic', ...under('loop') })),
+      known: detailOf(issue({ id: 'known', ...under('fill-3') })),
+    })
+    const tickets = ['mid', 'loop', 'known', 'gone'].map((p, n) => shipped(`s${n}`, p))
+    const got = await readAncestors(tickets, byId, read)
+    expect(got.found.map((i) => i.id).sort()).toEqual(['known', 'loop', 'loop2', 'mid', 'top'])
+    expect(got.gone).toEqual(['gone'])
+    expect(read.mock.calls.map(([id]) => id).sort()).toEqual(['gone', 'known', 'loop', 'loop2', 'mid', 'top'])
+    expect(placesAll(tickets, page, got)).toBe(true)
+  })
+
+  it('walks on past a page ticket whose own parent is off the page, to the root epic', async () => {
+    // leaf -> task (off page) -> nested epic (on page) -> root epic (off page)
+    const root = issue({ id: 'root', type: 'epic' })
+    const nested = issue({ id: 'nested', type: 'epic', ...under('root') })
+    const task = issue({ id: 'task', ...under('nested') })
+    const onPage = [...page, nested]
+    const read = reader({ task: detailOf(task), root: detailOf(root) })
+    const tickets = [shipped('leaf', 'task')]
+    const got = await readAncestors(tickets, new Map(onPage.map((i) => [i.id, i])), read)
+    expect(read.mock.calls.map(([id]) => id)).toEqual(['task', 'root'])
+    expect(got.found.map((i) => i.id).sort()).toEqual(['root', 'task'])
+
+    const blocks = buildWorkBlocks(onPage, WORKING, tickets, got.found)
+    expect(blocks[0]?.key).toBe('root')
+    expect(blocks[0]?.shipped.map((t) => t.id)).toEqual(['leaf'])
+    expect(blocks[0]?.members.map((i) => i.id)).toEqual(['nested'])
+    expect(blocks.some((b) => b.key === 'nested')).toBe(false)
+    expect(summarizeShipped(blocks)).toEqual({ shipped: 1, epics: 1, noEpic: 0, noCommits: 1 })
+  })
+
+  it('reads a shipped top-level epic the page lacks, and gives it a block and an epic count', async () => {
+    const done = issue({ id: 'done', type: 'epic', status: 'closed', ready: false })
+    const ticket = { ...shipped('done', null), type: 'epic' as const }
+    expect(missingAncestors([ticket], byId)).toEqual(['done'])
+    const got = await readAncestors([ticket], byId, reader({ done: detailOf(done) }))
+    const blocks = buildWorkBlocks(page, WORKING, [ticket], got.found)
+    expect(blocks[0]?.key).toBe('done')
+    expect(blocks[0]?.shipped.map((t) => t.id)).toEqual(['done'])
+    expect(summarizeShipped(blocks)).toEqual({ shipped: 1, epics: 1, noEpic: 0, noCommits: 1 })
+  })
+
+  it('rejects when a read fails for any reason but a missing ticket', async () => {
+    const read = reader({ mid: detailOf(mid) }, { top: 503 })
+    await expect(readAncestors([shipped('m.1', 'mid')], byId, read)).rejects.toMatchObject({ status: 503 })
+  })
+
+  it('does not take ancestry read for other tickets as placing these', async () => {
+    const today = [shipped('far.1', 'far')]
+    const got = await readAncestors(today, byId, reader({ far: detailOf(far) }))
+    expect(placesAll(today, page, got)).toBe(true)
+    expect(placesAll([...today, shipped('mid.2', 'mid')], page, got)).toBe(false)
+    expect(placesAll([...today, shipped('fill-9', null)], page, got)).toBe(true)
+  })
+
+  it('reads a detail as a list row with its unresolved blockers', () => {
+    const row = issueFromDetail(
+      detailOf(top, [
+        { id: 'b1', title: 'open one', status: 'open', priority: 2, ready: true },
+        { id: 'b2', title: 'done one', status: 'closed', priority: 2, ready: false },
+      ]),
+    )
+    expect(row.blockedBy).toEqual([{ id: 'b1', title: 'open one' }])
+    expect(row.statusSince).toBeNull()
+    expect(row.type).toBe('epic')
   })
 })

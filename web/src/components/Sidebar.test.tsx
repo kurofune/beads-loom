@@ -66,7 +66,6 @@ describe('Sidebar project source', () => {
               projects={[project('alpha', 'discovered'), project('beta', 'config')]}
               loading={false}
               onReorder={() => undefined}
-              view="backlog"
               currentProject=""
               theme={DEFAULT_THEME}
               onSetTheme={() => undefined}
@@ -85,6 +84,39 @@ describe('Sidebar project source', () => {
     act(() => root.unmount())
   })
 
+  it('opens a project on its Work view and marks the current project on any of its views', () => {
+    const qc = new QueryClient()
+    const container = document.createElement('div')
+    const root = createRoot(container)
+    act(() => {
+      root.render(
+        <QueryClientProvider client={qc}>
+          <MemoryRouter initialEntries={['/alpha/board']}>
+            <Sidebar
+              projects={[project('alpha', 'config'), project('beta', 'config')]}
+              loading={false}
+              onReorder={() => undefined}
+              currentProject="alpha"
+              theme={DEFAULT_THEME}
+              onSetTheme={() => undefined}
+              onShowHelp={() => undefined}
+              onOpenPalette={() => undefined}
+              onOpenSettings={() => undefined}
+            />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      )
+    })
+
+    const link = (name: string) =>
+      [...container.querySelectorAll('nav[title="Drag to reorder"] a')].find((a) => a.textContent?.includes(name))
+    expect(link('alpha')?.getAttribute('href')).toBe('/alpha/work')
+    expect(link('beta')?.getAttribute('href')).toBe('/beta/work')
+    expect(link('alpha')?.getAttribute('aria-current')).toBe('page')
+    expect(link('beta')?.getAttribute('aria-current')).toBeNull()
+    act(() => root.unmount())
+  })
+
   it('exposes a deliberate project-scoped reconciliation sweep link', () => {
     const qc = new QueryClient()
     const container = document.createElement('div')
@@ -97,7 +129,6 @@ describe('Sidebar project source', () => {
               projects={[project('alpha', 'config')]}
               loading={false}
               onReorder={() => undefined}
-              view="backlog"
               currentProject="alpha"
               theme={DEFAULT_THEME}
               onSetTheme={() => undefined}
@@ -129,7 +160,6 @@ describe('Sidebar project source', () => {
               projects={[]}
               loading={false}
               onReorder={() => undefined}
-              view="backlog"
               currentProject=""
               theme={DEFAULT_THEME}
               onSetTheme={() => undefined}
@@ -170,7 +200,6 @@ describe('Sidebar theme picker', () => {
               projects={[]}
               loading={false}
               onReorder={() => undefined}
-              view="backlog"
               currentProject=""
               theme={theme}
               onSetTheme={onSetTheme}
@@ -328,7 +357,6 @@ describe('Sidebar project groups', () => {
                 projects={list}
                 loading={false}
                 onReorder={onReorder}
-                view="backlog"
                 currentProject={current}
                 theme={DEFAULT_THEME}
                 onSetTheme={() => undefined}

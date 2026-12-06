@@ -57,6 +57,8 @@ type shippedProject struct {
 // handleShipped lists what closed since ?since= (RFC 3339; by default, and at
 // most, queries.ShippedReach back) in every reachable project, each ticket with
 // its close reason, parent, follow-ups and the number of commits naming it.
+// ?project= limits the answer to that one project: an unknown name is a 404,
+// and an unreachable one is in skipped, as it would be without the parameter.
 //
 // Projects are read concurrently and an unreachable one is skipped, as /api/now
 // does. The commit counts cost one git scan per project, for the tickets that
@@ -64,8 +66,8 @@ type shippedProject struct {
 func (s *Server) handleShipped(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	for key := range q {
-		if key != "since" {
-			writeError(w, http.StatusBadRequest, fmt.Sprintf("unknown query parameter %q (known: since)", key))
+		if key != "since" && key != "project" {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("unknown query parameter %q (known: since, project)", key))
 			return
 		}
 	}
@@ -78,6 +80,16 @@ func (s *Server) handleShipped(w http.ResponseWriter, r *http.Request) {
 		}
 		since = parsed.UTC()
 	}
+	projects := s.reg.Snapshot()
+	if q.Has("project") {
+		name := q.Get("project")
+		p, err := s.reg.Get(name)
+		if err != nil {
+			s.writeRegistryError(w, name, err)
+			return
+		}
+		projects = []registry.Project{p}
+	}
 
 	ctx, cancel := context.WithTimeout(r.Context(), shippedTimeout)
 	defer cancel()
@@ -88,7 +100,7 @@ func (s *Server) handleShipped(w http.ResponseWriter, r *http.Request) {
 		skipped = []string{}
 		wg      sync.WaitGroup
 	)
-	for _, p := range s.reg.Snapshot() {
+	for _, p := range projects {
 		if !p.Reachable {
 			mu.Lock()
 			skipped = append(skipped, p.Name)

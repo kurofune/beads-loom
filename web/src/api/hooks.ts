@@ -58,6 +58,9 @@ export const qk = {
   memories: (project: string) => ['memories', project] as const,
   now: ['now'] as const,
   shipped: (window: string, marker: number | null) => ['shipped', window, marker] as const,
+  projectShipped: (project: string, window: string, marker: number | null) =>
+    ['shipped', window, marker, project] as const,
+  workAncestors: (project: string, ids: readonly string[]) => ['work-ancestors', project, ids] as const,
 }
 
 /**

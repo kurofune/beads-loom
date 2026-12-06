@@ -232,7 +232,8 @@ export interface LoomClient {
 
   now(): Promise<NowResponse>
   /** Tickets closed at or after `since` (RFC 3339); omitted, the last 7 days. */
-  shipped(since?: string): Promise<ShippedResponse>
+  /** What closed since `since`, across every project or, given `project`, in that one. */
+  shipped(since?: string, project?: string): Promise<ShippedResponse>
   runs(project: string): Promise<RunList>
   run(project: string, runId: string): Promise<RunDetail>
   runLog(project: string, runId: string, offset?: number): Promise<LogChunk>
@@ -348,7 +349,7 @@ export const httpClient: LoomClient = {
     request<DoltSyncResult>(`/api/projects/${p(project)}/dolt/${verb}`, json({})),
 
   now: () => request<NowResponse>('/api/now'),
-  shipped: (since) => request<ShippedResponse>(`/api/shipped${toQuery({ since })}`),
+  shipped: (since, project) => request<ShippedResponse>(`/api/shipped${toQuery({ since, project })}`),
   runs: (project) => request<RunList>(`${djinn(project)}/runs`),
   run: (project, runId) => request<RunDetail>(`${djinn(project)}/runs/${p(runId)}`),
   runLog: (project, runId, offset = 0) =>
@@ -458,7 +459,7 @@ export const api: LoomClient = MOCK_MODE
       addDep: (project, body) => getMock().then((c) => c.addDep(project, body)),
       removeDep: (project, body) => getMock().then((c) => c.removeDep(project, body)),
       now: () => getMock().then((c) => c.now()),
-      shipped: (since) => getMock().then((c) => c.shipped(since)),
+      shipped: (since, project) => getMock().then((c) => c.shipped(since, project)),
       runs: (project) => getMock().then((c) => c.runs(project)),
       run: (project, runId) => getMock().then((c) => c.run(project, runId)),
       runLog: (project, runId, offset) => getMock().then((c) => c.runLog(project, runId, offset)),
