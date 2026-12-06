@@ -65,3 +65,17 @@ The columns share the content width; the prose inside each card stops at 75ch
 | `memories-2200.png` | 1936 px: three columns, `release-runbook` folded and `tx-hash`, `webhook-signature` wrapped inside their cards |
 | `memories-1500-large-text.png` | The 1500 px view with every text size raised to 15–18 px and an editor open |
 | `memories-loading-2200.png` | The loading skeleton in the same three-column grid |
+
+## `lm-46m/` — Now when most working tickets are stale
+
+Captured with Playwright (headless Chromium, 1500×1000) against the vite dev
+server and a live `loom` API on two scratch beads projects: 31 tickets in
+`in_progress`, 26 of them backdated past 24 hours (all four in `beta`), and one
+`human`-labelled ticket. Their stale times read in minutes because only
+`updated_at` was backdated, not the status-change events.
+
+| File | Shows |
+|---|---|
+| `now-mostly-stale-1500.png` | First screen: the counts line, In work with only the 5 live tickets (no `beta` group), and Stale claims with Release all and the row buttons, unscrolled |
+| `now-in-work-heading-sticky.png` | Scrolled into In work: its heading held at the top while its rows pass under it |
+| `now-stale-heading-sticky.png` | After the `26 stale claims` link: Stale claims at the top of the list |

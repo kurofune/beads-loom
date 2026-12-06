@@ -22,6 +22,7 @@ import {
   type ShippedWindow,
 } from '@/lib/shipped'
 import { absoluteTime, relativeTime } from '@/lib/time'
+import { NOW_SECTION } from './nowSections'
 
 const issuePath = (project: string, id: string) => `/${encodeURIComponent(project)}/issue/${encodeURIComponent(id)}`
 
@@ -38,7 +39,16 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
  * Which tickets are expanded is held here by project and id, so the minute
  * poll never folds a ticket the owner is reading.
  */
-export function NowShipped({ now, onOpenIssue }: { now: number; onOpenIssue: (project: string, id: string) => void }) {
+export function NowShipped({
+  now,
+  onOpenIssue,
+  onCount,
+}: {
+  now: number
+  onOpenIssue: (project: string, id: string) => void
+  /** Told the count the heading shows, as it changes; null until it is known. */
+  onCount?: (count: string | null) => void
+}) {
   const [chosen, setChosen] = useState<ShippedWindow>(DEFAULT_SHIPPED_WINDOW)
   const [marker, setMarker] = useState<number | null>(loadReviewMarker)
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
@@ -75,13 +85,16 @@ export function NowShipped({ now, onOpenIssue }: { now: number; onOpenIssue: (pr
   const tickets = data?.tickets ?? []
   const skipped = data?.skipped ?? []
   const commitsFailed = new Set(data?.commitsFailed ?? [])
+  const count = data ? `${tickets.length}${data.more ? '+' : ''}` : null
+
+  useEffect(() => onCount?.(count), [onCount, count])
 
   return (
-    <section className="mb-5" aria-labelledby="now-shipped" data-section="shipped">
+    <section id={NOW_SECTION.shipped} tabIndex={-1} className="mb-5 outline-none" aria-labelledby="now-shipped" data-section="shipped">
       <SectionHeading
         id="now-shipped"
         title="Shipped"
-        count={data ? `${tickets.length}${data.more ? '+' : ''}` : '—'}
+        count={count ?? '—'}
         aside={
           <span className="truncate text-[11.5px] text-faint" data-window-words="">
             {describeShippedWindow(chosen, marker, now)}

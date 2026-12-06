@@ -1,4 +1,4 @@
-import type { IssueDetail, NeedsYouEntry, ProjectSchema } from '@/api/types'
+import type { IssueDetail, NeedsYouEntry, NowEntry, ProjectSchema } from '@/api/types'
 
 /** internal/queries.StaleAfter: a working bead nothing has written to for this
  *  long is a stale claim, usually an agent whose session ended. */
@@ -40,4 +40,15 @@ export function splitNeedsYou(list: NeedsYouEntry[]): {
     else askedOfYou.push(entry)
   }
   return { askedOfYou, staleClaims }
+}
+
+/**
+ * Now's In work list: the working tickets that are not stale. A ticket is
+ * stale when its entry says so or when needs-you lists it as stale, so a
+ * stale ticket is only ever shown in Stale claims or Asked of you.
+ */
+export function inWork(entries: NowEntry[], needsYou: NeedsYouEntry[]): NowEntry[] {
+  const key = (project: string, id: string) => `${project}\u0000${id}`
+  const stale = new Set(needsYou.filter((n) => n.reasons.includes('stale')).map((n) => key(n.project, n.issue.id)))
+  return entries.filter((e) => !e.stale && !stale.has(key(e.project, e.issue.id)))
 }

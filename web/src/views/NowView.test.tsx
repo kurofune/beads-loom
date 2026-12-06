@@ -23,11 +23,11 @@ const nowIssue = (id: string, status: string, title = `title ${id}`): NowIssue =
   startedAt: null,
 })
 
-const entry = (project: string, id: string, status: string): NowEntry => ({
+const entry = (project: string, id: string, status: string, stale = false): NowEntry => ({
   project,
   issue: nowIssue(id, status),
   inStatusSince: minutesAgo(30),
-  stale: false,
+  stale,
 })
 
 const need = (project: string, id: string, status: string, reasons: NeedsYouEntry['reasons'], since: string) => ({
@@ -77,6 +77,13 @@ const sectionTitled = (name: string) =>
 const askedSection = () => sectionTitled('Asked of you')
 const staleSection = () => sectionTitled('Stale claims')
 const groupSection = sectionTitled
+const inWorkSection = () => sectionTitled('In work')
+const countsLine = () => view?.container.querySelector<HTMLElement>('nav[aria-label="Sections on Now"]') ?? null
+/** Every row on the page that shows the ticket, across all sections. */
+const rowsShowing = (id: string) =>
+  [...(view?.container.querySelectorAll('li') ?? [])].filter((li) =>
+    [...li.querySelectorAll('.mono')].some((m) => m.textContent === id),
+  )
 const dialog = () => view?.container.querySelector<HTMLElement>('[role="dialog"]') ?? null
 const buttonIn = (root: ParentNode | null | undefined, label: string | RegExp) =>
   [...(root?.querySelectorAll('button') ?? [])].find((b) =>
@@ -148,7 +155,7 @@ describe('NowView', () => {
     vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
     vi.setSystemTime(T0)
     await renderNow({
-      entries: [entry('forge', 'forge-1', 'implementing')],
+      entries: [entry('forge', 'forge-1', 'implementing', true), entry('forge', 'forge-2', 'in_progress')],
       needsYou: [
         need('loom', 'loom-9', 'blocked', ['human', 'blocked'], minutesAgo(90)),
         need('forge', 'forge-1', 'implementing', ['stale'], minutesAgo(5)),
@@ -163,6 +170,7 @@ describe('NowView', () => {
     expect(sections.indexOf(asked)).toBeLessThan(sections.indexOf(groupSection('forge')!))
     expect(sections.indexOf(stale)).toBeGreaterThan(sections.indexOf(groupSection('forge')!))
     expect(sections.indexOf(stale)).toBe(sections.length - 1)
+    expect(sections.indexOf(stale)).toBeGreaterThan(sections.indexOf(inWorkSection()!))
 
     expect(asked.querySelector('[data-count]')?.textContent).toBe('1')
     expect(stale.querySelector('[data-count]')?.textContent).toBe('1')
@@ -187,6 +195,148 @@ describe('NowView', () => {
       vi.advanceTimersByTime(3_000)
     })
     expect(second.textContent).toContain('5m 03s')
+  })
+
+  it('shows a stale ticket once, in Stale claims, and keeps it out of In work', async () => {
+    await renderNow({
+      entries: [entry('forge', 'forge-1', 'implementing', true), entry('forge', 'forge-2', 'in_progress')],
+      needsYou: [need('forge', 'forge-1', 'implementing', ['stale'], minutesAgo(2000))],
+      skipped: [],
+    })
+    const inWork = inWorkSection()!
+    expect(inWork.querySelector('[data-count]')?.textContent).toBe('1')
+    expect(inWork.textContent).toContain('forge-2')
+    expect(inWork.textContent).not.toContain('forge-1')
+    expect(inWork.querySelector('[data-tone="warn"]')).toBeNull()
+
+    expect(rowsShowing('forge-1')).toHaveLength(1)
+    expect(staleSection()!.contains(rowsShowing('forge-1')[0]!)).toBe(true)
+    expect(rowsShowing('forge-2')).toHaveLength(1)
+  })
+
+  it('shows a stale ticket a person was also asked about once, in Asked of you', async () => {
+    await renderNow({
+      entries: [entry('loom', 'loom-4', 'in_progress', true)],
+      needsYou: [need('loom', 'loom-4', 'in_progress', ['human', 'stale'], minutesAgo(3000))],
+      skipped: [],
+    })
+    expect(rowsShowing('loom-4')).toHaveLength(1)
+    expect(askedSection()!.contains(rowsShowing('loom-4')[0]!)).toBe(true)
+    expect(inWorkSection()!.textContent).not.toContain('loom-4')
+    expect(staleSection()!.textContent).not.toContain('loom-4')
+  })
+
+  it('keeps a ticket the server lists as stale out of In work even if its working entry was not marked', async () => {
+    await renderNow({
+      entries: [entry('forge', 'forge-1', 'implementing')],
+      needsYou: [need('forge', 'forge-1', 'implementing', ['stale'], minutesAgo(2000))],
+      skipped: [],
+    })
+    expect(rowsShowing('forge-1')).toHaveLength(1)
+    expect(inWorkSection()!.textContent).not.toContain('forge-1')
+  })
+
+  it('shows no group in In work for a project whose working tickets are all stale', async () => {
+    await renderNow({
+      entries: [
+        entry('loom', 'loom-1', 'in_progress', true),
+        entry('loom', 'loom-2', 'in_progress', true),
+        entry('forge', 'forge-1', 'in_progress'),
+      ],
+      needsYou: [
+        need('loom', 'loom-1', 'in_progress', ['stale'], minutesAgo(3000)),
+        need('loom', 'loom-2', 'in_progress', ['stale'], minutesAgo(2000)),
+      ],
+      skipped: [],
+    })
+    const inWork = inWorkSection()!
+    expect(groupSection('loom')).toBeUndefined()
+    expect([...inWork.querySelectorAll(':scope section h2')].map((h) => h.textContent)).toEqual(['forge'])
+    expect(groupSection('forge')!.querySelector('.mono.text-faint')?.textContent).toBe('1')
+    expect(staleSection()!.querySelector('[data-count]')?.textContent).toBe('2')
+  })
+
+  it('says Nothing is in work when every working ticket is stale', async () => {
+    await renderNow({
+      entries: [entry('loom', 'loom-1', 'in_progress', true)],
+      needsYou: [need('loom', 'loom-1', 'in_progress', ['stale'], minutesAgo(3000))],
+      skipped: [],
+    })
+    const inWork = inWorkSection()!
+    expect(inWork.textContent).toContain('Nothing is in work')
+    expect(inWork.querySelector('[data-count]')?.textContent).toBe('0')
+    expect(inWork.querySelectorAll('li')).toHaveLength(0)
+    expect(staleSection()!.textContent).toContain('loom-1')
+  })
+
+  it('counts each section under the title in page order, each count linking to its section', async () => {
+    await renderNow({
+      entries: [
+        entry('forge', 'forge-1', 'in_progress'),
+        entry('loom', 'loom-1', 'in_progress', true),
+        entry('loom', 'loom-2', 'in_progress', true),
+      ],
+      needsYou: [
+        need('loom', 'loom-9', 'open', ['human'], minutesAgo(90)),
+        need('loom', 'loom-1', 'in_progress', ['stale'], minutesAgo(3000)),
+        need('loom', 'loom-2', 'in_progress', ['stale'], minutesAgo(2000)),
+      ],
+      skipped: [],
+    })
+    await until(() => countsLine()?.querySelector('[data-section-link="shipped"] [data-count]')?.textContent === '0')
+    const line = countsLine()!
+    expect(line.textContent).toBe('1 asked of you · 0 shipped · 1 in work · 2 stale claims')
+
+    const sections = [...view!.container.querySelectorAll('section')]
+    const links = [...line.querySelectorAll('a')]
+    const targets = links.map((a) => document.getElementById(a.getAttribute('href')!.slice(1)))
+    expect(targets.map((t) => t?.querySelector('h2')?.textContent)).toEqual([
+      'Asked of you',
+      'Shipped',
+      'In work',
+      'Stale claims',
+    ])
+    const order = targets.map((t) => sections.indexOf(t as HTMLElement))
+    expect(order.every((i) => i >= 0)).toBe(true)
+    expect([...order].sort((a, b) => a - b)).toEqual(order)
+    for (const [i, link] of links.entries()) {
+      expect(link.querySelector('[data-count]')?.textContent).toBe(targets[i]!.querySelector('[data-count]')?.textContent)
+    }
+
+    const zero = links.find((a) => a.textContent?.includes('shipped'))!
+    expect(zero.classList.contains('text-muted')).toBe(true)
+    expect(links.find((a) => a.textContent?.includes('stale claims'))!.classList.contains('text-muted')).toBe(false)
+
+    const scrolled: Element[] = []
+    const focused: (Element | null)[] = []
+    const original = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this)
+    }
+    try {
+      for (const link of links) {
+        await click(link)
+        focused.push(document.activeElement)
+      }
+    } finally {
+      Element.prototype.scrollIntoView = original
+    }
+    expect(scrolled).toEqual(targets)
+    expect(focused).toEqual(targets)
+    expect(view!.container.querySelector('[data-opened]')).toBeNull()
+  })
+
+  it('keeps each section heading stuck to the top of the scrolling list', async () => {
+    await renderNow({ entries: [entry('forge', 'forge-1', 'in_progress')], needsYou: [], skipped: [] })
+    for (const section of [askedSection(), sectionTitled('Shipped'), inWorkSection(), staleSection()]) {
+      const heading = section!.querySelector(':scope > header')!
+      expect(heading.classList.contains('sticky')).toBe(true)
+      expect(heading.classList.contains('top-0')).toBe(true)
+      expect(heading.classList.contains('bg-surface')).toBe(true)
+    }
+    const scroller = inWorkSection()!.parentElement!
+    expect(scroller.classList.contains('overflow-y-auto')).toBe(true)
+    expect(scroller.contains(countsLine())).toBe(false)
   })
 
   it('keeps a ticket flagged for a person under Asked of you even when it is also stale, with both chips', async () => {

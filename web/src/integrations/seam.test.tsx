@@ -206,9 +206,9 @@ describe('NowView', () => {
       projects: [plain],
       routes: { '/api/now': () => ({ status: 200, body: empty }) },
     })
-    await until(() => view!.container.textContent!.includes('No agents working'))
+    await until(() => view!.container.textContent!.includes('Nothing is in work'))
     const text = view.container.textContent ?? ''
-    expect(text).toContain('No agents working right now')
+    expect(text).toContain('Nothing is in work')
     expect(text).not.toMatch(/summon/i)
     expect(text).not.toMatch(/djinn/i)
   })

@@ -4,17 +4,18 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, ApiError } from '@/api/client'
 import { qk, useWriteBlock } from '@/api/hooks'
 import type { NeedsYouEntry, NeedsYouReason, NowEntry, NowIssue, NowResponse, Project } from '@/api/types'
-import { BacklogSkeleton, EmptyState, ErrorState } from '@/components/states'
+import { BacklogSkeleton, ErrorState } from '@/components/states'
 import { CloseDialog } from '@/components/CloseDialog'
 import { useInteractionLock } from '@/components/Live'
 import { Assignee, PriorityBadge, StatusDot } from '@/components/primitives'
 import { ProjectBadges } from '@/components/ProjectBadges'
 import { ReleaseDialog, type StaleClaim } from '@/components/ReleaseDialog'
 import { SectionHeading } from '@/components/SectionHeading'
-import { splitNeedsYou } from '@/lib/stale'
+import { inWork, splitNeedsYou } from '@/lib/stale'
 import { formatDuration } from '@/lib/time'
 import { absoluteTime } from '@/lib/time'
 import { NowShipped } from './NowShipped'
+import { NOW_SECTION, type NowSectionKey } from './nowSections'
 
 /**
  * Now — what was asked of you, what the agents are doing, and which claims went
@@ -28,9 +29,13 @@ import { NowShipped } from './NowShipped'
  *
  * "Asked of you" leads and never disappears: an empty list is itself the answer
  * to "is anything waiting on me?". "Shipped" follows it: what closed since the
- * owner last reviewed, which is what the owner opens Loom for. Stale claims sit apart, after the working
- * list: an agent's session ending is housekeeping, and two dozen of them must
- * not bury the one ticket that asks for a person.
+ * owner last reviewed, which is what the owner opens Loom for. In work lists
+ * only live work: a stale ticket is shown once, in Stale claims (or Asked of
+ * you when a person was also asked), which sits apart after In work because
+ * an agent's session ending is housekeeping, and two dozen of them must not
+ * bury the one ticket that asks for a person. A line of counts under the title
+ * says how long each list is and jumps to it, so nothing sits unseen below the
+ * fold.
  *
  * Time-in-status ticks live. It is the number that turns a list into a
  * question — a worker eleven hours into one bead is the thing worth noticing.
@@ -41,6 +46,7 @@ export function NowView({ projects }: { projects: Project[] }) {
   const qc = useQueryClient()
   const [releasing, setReleasing] = useState<StaleClaim[] | null>(null)
   const [closing, setClosing] = useState<StaleClaim | null>(null)
+  const [shippedCount, setShippedCount] = useState<string | null>(null)
   useInteractionLock(closing !== null)
   const stopReleasing = useCallback(() => setReleasing(null), [])
   const stopClosing = useCallback(() => setClosing(null), [])
@@ -86,12 +92,13 @@ export function NowView({ projects }: { projects: Project[] }) {
   }
 
   const data = query.data
-  const entries = data?.entries ?? []
-  const { askedOfYou, staleClaims } = splitNeedsYou(data?.needsYou ?? [])
+  const needsYou = data?.needsYou ?? []
+  const working = inWork(data?.entries ?? [], needsYou)
+  const { askedOfYou, staleClaims } = splitNeedsYou(needsYou)
   const openIssue = (project: string, id: string) =>
     navigate(`/${encodeURIComponent(project)}/issue/${encodeURIComponent(id)}`)
   const byProject = new Map<string, NowEntry[]>()
-  for (const entry of entries) {
+  for (const entry of working) {
     const list = byProject.get(entry.project) ?? []
     list.push(entry)
     byProject.set(entry.project, list)
@@ -99,39 +106,43 @@ export function NowView({ projects }: { projects: Project[] }) {
 
   return (
     <Frame skipped={data?.skipped ?? []}>
-      <div className="h-full overflow-y-auto px-4 py-3">
-        <AskedOfYou list={askedOfYou} now={now} onOpenIssue={openIssue} />
-        <NowShipped now={now} onOpenIssue={openIssue} />
-        {entries.length === 0 ? (
-          <EmptyState
-            title="No agents working right now"
-            detail={
-              <>
-                Nothing is <span className="mono">in_progress</span>, <span className="mono">hooked</span> or in
-                a project’s own working step in any reachable project. Work shows up here as soon as someone
-                claims a ready issue.
-              </>
-            }
-          />
-        ) : (
-          [...byProject.entries()].map(([project, rows]) => (
-            <ProjectGroup
-              key={project}
-              project={project}
-              rows={rows}
-              now={now}
-              info={projects.find((p) => p.name === project)}
-              onOpenIssue={(id) => openIssue(project, id)}
-            />
-          ))
-        )}
-        <StaleClaims
-          list={staleClaims}
-          now={now}
-          onOpenIssue={openIssue}
-          onRelease={setReleasing}
-          onCloseIssue={setClosing}
+      <div className="flex h-full flex-col">
+        <SectionCounts
+          counts={[
+            { key: 'asked', count: String(askedOfYou.length), label: 'asked of you' },
+            { key: 'shipped', count: shippedCount, label: 'shipped' },
+            { key: 'inWork', count: String(working.length), label: 'in work' },
+            { key: 'stale', count: String(staleClaims.length), label: 'stale claims' },
+          ]}
         />
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-3">
+          <AskedOfYou list={askedOfYou} now={now} onOpenIssue={openIssue} />
+          <NowShipped now={now} onOpenIssue={openIssue} onCount={setShippedCount} />
+          <section id={NOW_SECTION.inWork} tabIndex={-1} className="mb-5 outline-none" aria-labelledby="now-in-work">
+            <SectionHeading id="now-in-work" title="In work" count={working.length} />
+            {working.length === 0 ? (
+              <p className="px-2 py-1 text-[12px] text-faint">Nothing is in work</p>
+            ) : (
+              [...byProject.entries()].map(([project, rows]) => (
+                <ProjectGroup
+                  key={project}
+                  project={project}
+                  rows={rows}
+                  now={now}
+                  info={projects.find((p) => p.name === project)}
+                  onOpenIssue={(id) => openIssue(project, id)}
+                />
+              ))
+            )}
+          </section>
+          <StaleClaims
+            list={staleClaims}
+            now={now}
+            onOpenIssue={openIssue}
+            onRelease={setReleasing}
+            onCloseIssue={setClosing}
+          />
+        </div>
       </div>
       {dialog}
     </Frame>
@@ -165,6 +176,53 @@ function Frame({ children, skipped = [] }: { children: React.ReactNode; skipped?
   )
 }
 
+/**
+ * One line of counts under the title, in page order, each a link that scrolls
+ * its section into view and moves focus to it, so the next Tab lands in that
+ * section. A zero is muted but still links, so the line always
+ * names every list. A count not known yet reads as a dash.
+ */
+function SectionCounts({ counts }: { counts: { key: NowSectionKey; count: string | null; label: string }[] }) {
+  return (
+    <nav
+      aria-label="Sections on Now"
+      className="flex shrink-0 flex-wrap items-center gap-x-1.5 px-4 pt-2 pb-1 text-[11.5px]"
+      data-section-counts=""
+    >
+      {counts.map(({ key, count, label }, i) => {
+        const target = NOW_SECTION[key]
+        const zero = count === null || count === '0'
+        return (
+          <span key={key} className="flex items-center gap-x-1.5">
+            {i > 0 && (
+              <span className="text-faint" aria-hidden="true">
+                {' · '}
+              </span>
+            )}
+            <a
+              href={`#${target}`}
+              className={zero ? 'text-muted hover:underline' : 'text-ink hover:underline'}
+              data-section-link={key}
+              data-zero={zero ? '' : undefined}
+              onClick={(e) => {
+                e.preventDefault()
+                const section = document.getElementById(target)
+                section?.focus({ preventScroll: true })
+                section?.scrollIntoView?.({ block: 'start', behavior: 'smooth' })
+              }}
+            >
+              <span className="mono" data-count="">
+                {count ?? '—'}
+              </span>{' '}
+              {label}
+            </a>
+          </span>
+        )
+      })}
+    </nav>
+  )
+}
+
 /** How each reason reads as a chip, in the order the backend lists them. */
 const REASON_CHIP: Record<NeedsYouReason, { label: string; tone: string; title: string }> = {
   human: { label: 'asked for you', tone: 'accent', title: 'Labelled human: someone asked for a person' },
@@ -182,7 +240,7 @@ function AskedOfYou({
   onOpenIssue: (project: string, id: string) => void
 }) {
   return (
-    <section className="mb-5" aria-labelledby="now-asked-of-you">
+    <section id={NOW_SECTION.asked} tabIndex={-1} className="mb-5 outline-none" aria-labelledby="now-asked-of-you">
       <SectionHeading id="now-asked-of-you" title="Asked of you" count={list.length} />
       {list.length === 0 ? (
         <p className="px-2 py-1 text-[12px] text-faint">Nothing was asked of you</p>
@@ -220,7 +278,7 @@ function StaleClaims({
   onCloseIssue: (claim: StaleClaim) => void
 }) {
   return (
-    <section className="mt-2 mb-5" aria-labelledby="now-stale-claims">
+    <section id={NOW_SECTION.stale} tabIndex={-1} className="mb-5 outline-none" aria-labelledby="now-stale-claims">
       <SectionHeading id="now-stale-claims" title="Stale claims" count={list.length}>
         {list.length >= 2 && (
           <button
@@ -352,20 +410,17 @@ function IssueLead({ issue }: { issue: NowIssue }) {
 function Elapsed({
   since,
   now,
-  warn = false,
   title,
 }: {
   since: string | null
   now: number
-  warn?: boolean
   title: (at: string) => string
 }) {
   const at = since ? Date.parse(since) : NaN
   const elapsed = Number.isNaN(at) ? null : Math.max(0, now - at)
   return (
     <span
-      className="mono w-[68px] shrink-0 text-right text-[10.5px]"
-      style={{ color: warn ? 'var(--warn)' : 'var(--text-faint)' }}
+      className="mono w-[68px] shrink-0 text-right text-[10.5px] text-faint"
       title={since ? title(absoluteTime(since)) : undefined}
     >
       {elapsed === null ? '—' : formatDuration(elapsed)}
@@ -419,21 +474,9 @@ function NowRow({ entry, now, onOpen }: { entry: NowEntry; now: number; onOpen: 
       >
         <IssueLead issue={issue} />
 
-        {entry.stale && (
-          <span
-            className="chip shrink-0"
-            data-tone="warn"
-            data-solid="true"
-            title="Nothing has touched this bead in over 24 hours"
-          >
-            stale
-          </span>
-        )}
-
         <Elapsed
           since={entry.inStatusSince}
           now={now}
-          warn={entry.stale}
           title={(at) => `In ${issue.status} since ${at}`}
         />
 

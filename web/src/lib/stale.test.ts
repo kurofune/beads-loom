@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { BUILTIN_SCHEMA, type NeedsYouEntry, type ProjectSchema } from '@/api/types'
-import { STALE_AFTER_MS, isStaleClaim, splitNeedsYou } from './stale'
+import { BUILTIN_SCHEMA, type NeedsYouEntry, type NowEntry, type ProjectSchema } from '@/api/types'
+import { STALE_AFTER_MS, inWork, isStaleClaim, splitNeedsYou } from './stale'
 
 const entry = (id: string, reasons: NeedsYouEntry['reasons']): NeedsYouEntry => ({
   project: 'loom',
@@ -49,5 +49,34 @@ describe('isStaleClaim', () => {
     expect(isStaleClaim({ status: 'blocked', updated: at(5 * STALE_AFTER_MS) }, BUILTIN_SCHEMA, now)).toBe(false)
     expect(isStaleClaim({ status: 'reviewing', updated: at(STALE_AFTER_MS) }, custom, now)).toBe(true)
     expect(isStaleClaim({ status: 'reviewing', updated: at(STALE_AFTER_MS), working: false }, custom, now)).toBe(false)
+  })
+})
+
+describe('inWork', () => {
+  const working = (project: string, id: string, stale: boolean): NowEntry => ({
+    project,
+    issue: { id, title: id, status: 'in_progress', priority: 2, ready: false, assignee: 'w', startedAt: null },
+    inStatusSince: null,
+    stale,
+  })
+  const flagged = (project: string, id: string, reasons: NeedsYouEntry['reasons']): NeedsYouEntry => ({
+    ...entry(id, reasons),
+    project,
+  })
+
+  it('keeps only working tickets that are not stale, in the order the server sent', () => {
+    const list = inWork(
+      [working('loom', 'l-1', false), working('loom', 'l-2', true), working('forge', 'f-1', false)],
+      [],
+    )
+    expect(list.map((e) => e.issue.id)).toEqual(['l-1', 'f-1'])
+  })
+
+  it('drops a ticket needs-you lists as stale, matching on project and id', () => {
+    const list = inWork(
+      [working('loom', 'x-1', false), working('forge', 'x-1', false), working('loom', 'h-1', false)],
+      [flagged('loom', 'x-1', ['stale']), flagged('loom', 'h-1', ['human'])],
+    )
+    expect(list.map((e) => `${e.project}/${e.issue.id}`)).toEqual(['forge/x-1', 'loom/h-1'])
   })
 })
