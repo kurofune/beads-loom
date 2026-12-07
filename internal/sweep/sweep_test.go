@@ -53,6 +53,9 @@ func (c sweepConn) QueryContext(_ context.Context, query string, _ []driver.Name
 		}
 		return &sweepRows{columns: []string{"key", "value"}}, nil
 	}
+	if strings.Contains(query, "FROM information_schema.columns") {
+		return &sweepRows{columns: []string{"table_name", "column_name"}}, nil
+	}
 	if strings.Contains(query, "AS status_changed_at") {
 		if c.scenario == "receipts" || c.scenario == "no-beads" {
 			return &sweepRows{columns: nowColumns}, nil
@@ -67,7 +70,7 @@ func (c sweepConn) QueryContext(_ context.Context, query string, _ []driver.Name
 			for i := range values {
 				values[i] = []driver.Value{
 					fmt.Sprintf("loom-%04d", i), "Forgotten work", "in_progress", int64(2), "Robot",
-					now.Add(-72 * time.Hour), now.Add(-72 * time.Hour), now.Add(-48 * time.Hour), false, false,
+					now.Add(-72 * time.Hour), now.Add(-72 * time.Hour), now.Add(-48 * time.Hour), false, false, false,
 				}
 			}
 			return &sweepRows{columns: nowColumns, values: values}, nil
@@ -90,9 +93,9 @@ func (c sweepConn) QueryContext(_ context.Context, query string, _ []driver.Name
 		return &sweepRows{
 			columns: nowColumns,
 			values: [][]driver.Value{
-				{"loom-stale", "Forgotten work", "in_progress", int64(2), "Nate", started, statusChanged, now.Add(-48 * time.Hour), false, false},
-				{"loom-fresh", "Active work", "in_progress", int64(1), "Robot", now.Add(-2 * time.Hour), now.Add(-2 * time.Hour), now.Add(-time.Hour), false, false},
-				{"loom-step", "Stale step", "implementing", int64(2), "Robot", inStatusSince, inStatusSince, now.Add(-48 * time.Hour), false, false},
+				{"loom-stale", "Forgotten work", "in_progress", int64(2), "Nate", started, statusChanged, now.Add(-48 * time.Hour), false, false, false},
+				{"loom-fresh", "Active work", "in_progress", int64(1), "Robot", now.Add(-2 * time.Hour), now.Add(-2 * time.Hour), now.Add(-time.Hour), false, false, false},
+				{"loom-step", "Stale step", "implementing", int64(2), "Robot", inStatusSince, inStatusSince, now.Add(-48 * time.Hour), false, false, false},
 			},
 		}, nil
 	}
@@ -133,7 +136,7 @@ func (c sweepConn) QueryContext(_ context.Context, query string, _ []driver.Name
 
 var _ driver.QueryerContext = sweepConn{}
 
-var nowColumns = []string{"id", "title", "status", "priority", "assignee", "started_at", "status_changed_at", "updated_at", "ready", "asks_human"}
+var nowColumns = []string{"id", "title", "status", "priority", "assignee", "started_at", "status_changed_at", "updated_at", "ready", "asks_human", "open_children"}
 
 type sweepRows struct {
 	columns []string

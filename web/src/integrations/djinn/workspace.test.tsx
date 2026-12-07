@@ -39,6 +39,10 @@ const issue = (id: string, status: Issue['status']): Issue =>
     blockedBy: [],
     parent: null,
     childStats: null,
+    lastActivity: null,
+    lease: { state: 'none', heartbeatAt: null, expiresAt: null },
+    activity: null,
+    isContainer: false,
   }) as Issue
 
 let root: Root | undefined

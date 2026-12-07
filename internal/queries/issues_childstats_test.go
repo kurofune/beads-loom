@@ -183,6 +183,9 @@ func (childStatsConn) QueryContext(_ context.Context, query string, args []drive
 		return &scriptedRows{columns: []string{"key", "value"}}, nil
 
 	default:
+		if rows, ok := livenessReads(query); ok {
+			return rows, nil
+		}
 		return nil, errors.New("unexpected query: " + query)
 	}
 }

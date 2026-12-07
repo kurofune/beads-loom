@@ -18,6 +18,7 @@ import type {
   InitiativeUpdate,
   InitiativeUpdateSummary,
   Issue,
+  Lease,
   IssueCommits,
   CommitChanges,
   IssueDetail,
@@ -90,9 +91,15 @@ function issue(seed: Seed): Issue {
     blockedBy: [],
     parent: null,
     childStats: null,
+    lastActivity: null,
+    lease: NO_LEASE,
+    activity: null,
+    isContainer: false,
     ...seed,
   }
 }
+
+const NO_LEASE: Lease = { state: 'none', heartbeatAt: null, expiresAt: null }
 
 const FOUNDATIONS = { id: 'loom-3ft', title: '[Foundations] Config, server registry, read-only backlog' }
 const BOARD = { id: 'loom-yqh', title: '[Board] Kanban with bd-backed writes' }
@@ -398,7 +405,21 @@ const LOOM_ISSUES: Issue[] = [
   }),
 ]
 
+const EVIDENCE = { id: 'djinn-e4p', title: '[Evidence] Receipts a reviewer can check without rerunning' }
+
 const DJINN_ISSUES: Issue[] = [
+  // Claimed as a whole and worked through its children; nothing has written to
+  // the epic itself for hours, so it reads quiet.
+  issue({
+    ...EVIDENCE,
+    type: 'epic',
+    status: 'in_progress',
+    priority: 1,
+    assignee: 'djinn-worker-2',
+    updated: ago(60 * 5),
+    ready: false,
+    childStats: { total: 2, closed: 0, started: 0 },
+  }),
   issue({
     id: 'djinn-a1x',
     title: 'Summoner: honour --max-cost across a session, not per bead',
@@ -419,6 +440,7 @@ const DJINN_ISSUES: Issue[] = [
     priority: 2,
     updated: ago(60 * 5),
     ready: true,
+    parent: EVIDENCE,
   }),
   issue({
     id: 'djinn-c3m',
@@ -430,6 +452,7 @@ const DJINN_ISSUES: Issue[] = [
     labels: ['review-follow-up', 'human'],
     updated: ago(60 * 2),
     ready: true,
+    parent: EVIDENCE,
   }),
 ]
 
@@ -709,8 +732,10 @@ function detail(project: string, id: string): IssueDetail | undefined {
 
   const { statusSince: _listedOnly, blockedBy: _listedBlockers, ...row } = base
   const events = mockEvents(base)
+  const live = mockLiveness(project, base, Date.now())
   return {
     ...row,
+    ...live,
     health: base.type === 'epic'
       ? fixtureInitiativeHealth(children.length, children.filter((child) => child.status === 'closed').length, base.due)
       : null,
@@ -748,7 +773,7 @@ function detail(project: string, id: string): IssueDetail | undefined {
     events,
     timing: mockTiming(project, base, events),
     working: workingStatuses(project).has(base.status),
-    stale: workingStatuses(project).has(base.status) && Date.now() - Date.parse(base.updated) >= STALE_AFTER_MS,
+    stale: live.activity === 'stale',
   }
 }
 
@@ -775,9 +800,54 @@ function mockBlockers(project: string, row: Issue): Issue[] {
 }
 
 /**
+ * bd's claim leases on fixture beads, as `bd heartbeat` keeps them: djinn-a1x
+ * heartbeats, loom-q7t has a live lease though nothing has written to its row
+ * for days, and forge-q4w's lease ran out with its last heartbeat. A status
+ * change drops the lease, as bd's does.
+ */
+const MOCK_LEASES: Record<string, { heartbeatAt: string; expiresAt: string }> = {
+  'djinn-a1x': { heartbeatAt: ago(1), expiresAt: ago(-60 * 24) },
+  'loom-q7t': { heartbeatAt: ago(60 * 3), expiresAt: ago(-60 * 24) },
+  'forge-q4w': { heartbeatAt: ago(60 * 29), expiresAt: ago(60 * 29 - 5) },
+}
+
+/** Fixture beads an agent took with `bd update --claim`: bd records a claimed
+ *  event, not a status_changed one. */
+const MOCK_CLAIMED = new Set(['loom-3ft.3'])
+
+const QUIET_AFTER_MS = 2 * 60 * 60_000
+
+/**
+ * How recently a fixture bead was worked on, at `at`, by the rule
+ * internal/queries.JudgeActivity applies; and whether it is a working bead
+ * with open children, read from the stored children as the mock writes leave
+ * them.
+ */
+function mockLiveness(
+  project: string,
+  row: Issue,
+  at: number,
+): Pick<Issue, 'lastActivity' | 'lease' | 'activity' | 'isContainer'> {
+  if (!workingStatuses(project).has(row.status)) {
+    return { lastActivity: null, lease: NO_LEASE, activity: null, isContainer: false }
+  }
+  const held = MOCK_LEASES[row.id]
+  const lastActivity = held && Date.parse(held.heartbeatAt) > Date.parse(row.updated) ? held.heartbeatAt : row.updated
+  const lease: Lease = held ? { state: at < Date.parse(held.expiresAt) ? 'live' : 'expired', ...held } : NO_LEASE
+  const idle = at - Date.parse(lastActivity)
+  const activity =
+    lease.state === 'live' || idle < QUIET_AFTER_MS ? 'active' : idle > STALE_AFTER_MS ? 'stale' : 'quiet'
+  const isContainer = (BY_PROJECT[project] ?? []).some(
+    (child) => child.parent?.id === row.id && child.status !== 'closed' && child.status !== 'pinned',
+  )
+  return { lastActivity, lease, activity, isContainer }
+}
+
+/**
  * A stored fixture row as the list endpoints serve it, with the statusSince its
- * detail reports and its unresolved blockers (neither closed nor pinned, the
- * server's rule) named in id order and counted in depCounts.blockedBy.
+ * detail reports, its liveness judged now, and its unresolved blockers
+ * (neither closed nor pinned, the server's rule) named in id order and counted
+ * in depCounts.blockedBy.
  */
 function listed(project: string, row: Issue): Issue {
   const blockedBy = mockBlockers(project, row)
@@ -787,16 +857,33 @@ function listed(project: string, row: Issue): Issue {
   return {
     ...row,
     statusSince: mockTiming(project, row, mockEvents(row)).statusSince,
+    ...mockLiveness(project, row, Date.now()),
     depCounts: { ...row.depCounts, blockedBy: blockedBy.length },
     blockedBy,
   }
 }
 
-/** A bead's mock History, built from its current state. */
+/** When an in_progress fixture bead moved into work, unless STATUS_CHANGED says otherwise. */
+const MOVED_INTO_WORK = ago(60 * 12)
+
+/** A bead's mock History, built from its current state. A working bead moved
+ *  into work when STATUS_CHANGED says, else twelve hours ago. */
 function mockEvents(base: Issue): IssueEvent[] {
+  const movedAt = STATUS_CHANGED[base.id] ?? MOVED_INTO_WORK
   return [
     { type: 'created', actor: 'nate', oldValue: '', newValue: '', comment: '', created: base.created },
-    ...(base.status === 'in_progress'
+    ...(base.status === 'in_progress' && MOCK_CLAIMED.has(base.id)
+      ? [
+          {
+            type: 'claimed',
+            actor: base.assignee || 'djinn-worker-1',
+            oldValue: JSON.stringify({ id: base.id, title: base.title, status: 'open' }),
+            newValue: JSON.stringify({ assignee: base.assignee || 'djinn-worker-1', status: 'in_progress' }),
+            comment: '',
+            created: movedAt,
+          },
+        ]
+      : base.status === 'in_progress'
       ? [
           {
             type: 'status_changed',
@@ -804,7 +891,7 @@ function mockEvents(base: Issue): IssueEvent[] {
             oldValue: 'open',
             newValue: 'in_progress',
             comment: '',
-            created: ago(60 * 12),
+            created: movedAt,
           },
           {
             type: 'assignee_changed',
@@ -812,7 +899,7 @@ function mockEvents(base: Issue): IssueEvent[] {
             oldValue: '',
             newValue: base.assignee,
             comment: '',
-            created: ago(60 * 12),
+            created: movedAt,
           },
         ]
       : []),
@@ -834,7 +921,7 @@ function mockEvents(base: Issue): IssueEvent[] {
 /**
  * The detail's timing over the bead's mock History, by the rules
  * internal/queries/timing.go applies to bd's events: statusSince is the last
- * status_changed event; a bead whose first known status is a working one
+ * status_changed, claimed or unclaimed event; a bead whose first known status is a working one
  * entered it at its creation.
  */
 function mockTiming(project: string, base: Issue, events: IssueEvent[]): IssueTiming {
@@ -863,7 +950,10 @@ function mockTiming(project: string, base: Issue, events: IssueEvent[]): IssueTi
 
   const ordered = [...events].sort((a, b) => Date.parse(a.created) - Date.parse(b.created))
   for (const e of ordered) {
-    if (e.type === 'status_changed' && (statusSince === null || Date.parse(e.created) > Date.parse(statusSince))) {
+    if (
+      (e.type === 'status_changed' || e.type === 'claimed' || e.type === 'unclaimed') &&
+      (statusSince === null || Date.parse(e.created) > Date.parse(statusSince))
+    ) {
       statusSince = e.created
     }
     const from = mockStatusOf(e.oldValue, e.type)
@@ -925,9 +1015,10 @@ function impliedStatus(type: string, from: string): string {
 
 /**
  * When a fixture bead last changed status, for beads that sat in their status
- * longer than their last edit. Absent means its updated time until the first
- * mock write touches the bead; that write keeps the bead's prior updated time
- * here, so an edit that leaves the status alone does not move it. A write that
+ * longer than their last edit. Absent means the time mockEvents gives an
+ * in_progress bead's move into work, or else its updated time, until the first
+ * mock write touches the bead; that write keeps that time here, so an edit
+ * that leaves the status alone does not move it. A write that
  * changes the status records the moment, as bd's status_changed event would.
  */
 const STATUS_CHANGED: Record<string, string> = {
@@ -949,8 +1040,9 @@ function workingStatuses(project: string): Set<string> {
 
 /** Keep when a bead entered its status, and record a status change as bd's events table would. */
 function noteWrite(project: string, before: Issue, after: Issue): void {
-  const enteredStatus = (STATUS_CHANGED[after.id] ??= before.updated)
+  const enteredStatus = (STATUS_CHANGED[after.id] ??= before.status === 'in_progress' ? MOVED_INTO_WORK : before.updated)
   if (before.status === after.status) return
+  delete MOCK_LEASES[after.id]
   const working = workingStatuses(project)
   if (working.has(before.status) && working.has(after.status)) {
     STARTED_AT[after.id] ??= enteredStatus
@@ -973,9 +1065,11 @@ function mockNow(): NowResponse {
     if (!project.reachable) continue
     const working = workingStatuses(project.name)
     for (const issue of BY_PROJECT[project.name] ?? []) {
-      const changed = STATUS_CHANGED[issue.id] ?? issue.updated
+      const changed =
+        mockTiming(project.name, issue, mockEvents(issue)).statusSince ?? STATUS_CHANGED[issue.id] ?? issue.updated
       const isWorking = working.has(issue.status)
-      const stale = isWorking && at - Date.parse(issue.updated) >= STALE_AFTER_MS
+      const live = mockLiveness(project.name, issue, at)
+      const stale = live.activity === 'stale'
       const row: NowIssue = {
         id: issue.id,
         title: issue.title,
@@ -985,7 +1079,19 @@ function mockNow(): NowResponse {
         assignee: issue.assignee,
         startedAt: isWorking ? (STARTED_AT[issue.id] ?? changed) : null,
       }
-      if (isWorking) entries.push({ project: project.name, issue: row, inStatusSince: changed, stale })
+      if (isWorking) {
+        const { lastActivity, lease, activity, isContainer } = live
+        entries.push({
+          project: project.name,
+          issue: row,
+          inStatusSince: changed,
+          lastActivity,
+          lease,
+          activity,
+          stale,
+          isContainer,
+        })
+      }
 
       const reasons: [NeedsYouReason, string][] = []
       if (issue.status !== 'closed' && issue.labels.includes('human')) reasons.push(['human', issue.updated])

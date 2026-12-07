@@ -23,10 +23,13 @@ type nowBead struct {
 	id, status, issueType string
 	updated               time.Time
 	started               *time.Time
-	// statusChanges become status_changed events.
+	// statusChanges become status_changed events; claims become claimed events.
 	statusChanges []time.Time
+	claims        []time.Time
 	labels        []string
 	ephemeral     bool
+	// parent makes the bead a parent-child child of that bead.
+	parent string
 }
 
 // openNowDB serves a beads-shaped database from an in-process SQL engine, so
@@ -54,6 +57,7 @@ func openNowDB(t *testing.T, statusCustom string, beads ...nowBead) *sql.DB {
 	exec(`CREATE TABLE events (id INT PRIMARY KEY AUTO_INCREMENT, issue_id VARCHAR(64),
 		event_type VARCHAR(32), created_at DATETIME)`)
 	exec(`CREATE TABLE labels (issue_id VARCHAR(64), label VARCHAR(64), PRIMARY KEY (issue_id, label))`)
+	exec(`CREATE TABLE dependencies (issue_id VARCHAR(64), depends_on_issue_id VARCHAR(64), type VARCHAR(32))`)
 	exec("CREATE TABLE config (`key` VARCHAR(64) PRIMARY KEY, `value` TEXT)")
 	exec(`CREATE VIEW ready_issues AS SELECT id FROM issues WHERE status = 'open'`)
 	if statusCustom != "" {
@@ -79,10 +83,16 @@ func openNowDB(t *testing.T, statusCustom string, beads ...nowBead) *sql.DB {
 		for _, at := range b.statusChanges {
 			exec(`INSERT INTO events (issue_id, event_type, created_at) VALUES (?, 'status_changed', ?)`, b.id, at)
 		}
+		for _, at := range b.claims {
+			exec(`INSERT INTO events (issue_id, event_type, created_at) VALUES (?, 'claimed', ?)`, b.id, at)
+		}
 		// A newer event of another type must not move inStatusSince.
 		exec(`INSERT INTO events (issue_id, event_type, created_at) VALUES (?, 'commented', ?)`, b.id, nowClock)
 		for _, l := range b.labels {
 			exec(`INSERT INTO labels (issue_id, label) VALUES (?, ?)`, b.id, l)
+		}
+		if b.parent != "" {
+			exec(`INSERT INTO dependencies (issue_id, depends_on_issue_id, type) VALUES (?, ?, 'parent-child')`, b.id, b.parent)
 		}
 	}
 	return db
@@ -287,26 +297,26 @@ func TestNowStaleWorkingBeadNeedsYou(t *testing.T) {
 	}
 }
 
-// A working bead untouched for exactly StaleAfter has not been updated for
-// StaleAfter, so it is stale; a second short of it is not.
-func TestNowStaleStartsAtExactlyStaleAfter(t *testing.T) {
+// A working bead is stale once it has gone more than StaleAfter untouched: a
+// second past it is stale, exactly StaleAfter is not.
+func TestNowStaleStartsPastStaleAfter(t *testing.T) {
 	db := openNowDB(t, "",
+		nowBead{id: "f-past", status: "in_progress", updated: nowClock.Add(-queries.StaleAfter - time.Second)},
 		nowBead{id: "f-edge", status: "in_progress", updated: nowClock.Add(-queries.StaleAfter)},
-		nowBead{id: "f-short", status: "in_progress", updated: nowClock.Add(-queries.StaleAfter + time.Second)},
 	)
 	got := runNow(t, db)
 	if len(got.NeedsYou) != 1 {
-		t.Fatalf("needsYou = %+v, want only f-edge", got.NeedsYou)
+		t.Fatalf("needsYou = %+v, want only f-past", got.NeedsYou)
 	}
-	if n := got.NeedsYou[0]; n.Issue.ID != "f-edge" || !reflect.DeepEqual(n.Reasons, []queries.NeedsYouReason{queries.ReasonStale}) {
-		t.Errorf("needsYou[0] = %+v, want f-edge for [stale]", n)
+	if n := got.NeedsYou[0]; n.Issue.ID != "f-past" || !reflect.DeepEqual(n.Reasons, []queries.NeedsYouReason{queries.ReasonStale}) {
+		t.Errorf("needsYou[0] = %+v, want f-past for [stale]", n)
 	}
 	stale := map[string]bool{}
 	for _, e := range got.Entries {
 		stale[e.Issue.ID] = e.Stale
 	}
-	if !stale["f-edge"] || stale["f-short"] {
-		t.Errorf("entry stale flags = %v, want f-edge only", stale)
+	if !stale["f-past"] || stale["f-edge"] {
+		t.Errorf("entry stale flags = %v, want f-past only", stale)
 	}
 }
 
@@ -369,5 +379,136 @@ func TestWorkingStatusesAreWipWithoutBlocked(t *testing.T) {
 	s := queries.BuildSchema("implementing:wip,in_review:active,legacy", "")
 	if got, want := s.WorkingStatuses(), []string{"in_progress", "hooked", "implementing"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("WorkingStatuses = %v, want %v", got, want)
+	}
+}
+
+// A claim moves a bead into work without a status_changed event; Now counts
+// its time in status from the claim, and from the latest move of either kind.
+func TestNowInStatusSinceCountsAClaim(t *testing.T) {
+	db := openNowDB(t, "",
+		nowBead{id: "f-claimed", status: "in_progress", updated: hoursAgo(1), started: ptr(hoursAgo(9)),
+			claims: []time.Time{hoursAgo(9)}},
+		nowBead{id: "f-reclaimed", status: "in_progress", updated: hoursAgo(1),
+			statusChanges: []time.Time{hoursAgo(20)}, claims: []time.Time{hoursAgo(4)}},
+		nowBead{id: "f-claimed-then-moved", status: "in_progress", updated: hoursAgo(1),
+			claims: []time.Time{hoursAgo(20)}, statusChanges: []time.Time{hoursAgo(3)}},
+	)
+	want := map[string]time.Time{"f-claimed": hoursAgo(9), "f-reclaimed": hoursAgo(4), "f-claimed-then-moved": hoursAgo(3)}
+	got := runNow(t, db)
+	if len(got.Entries) != len(want) {
+		t.Fatalf("entries = %v, want %d", entryIDs(got), len(want))
+	}
+	for _, e := range got.Entries {
+		if e.InStatusSince == nil || !e.InStatusSince.Equal(want[e.Issue.ID]) {
+			t.Errorf("%s: inStatusSince = %v, want %v", e.Issue.ID, e.InStatusSince, want[e.Issue.ID])
+		}
+	}
+}
+
+// Now judges each working entry by JudgeActivity: it carries the bead's last
+// activity, lease and activity, and its stale flag and stale reason follow
+// that activity, so a live lease is never stale.
+func TestNowEntriesCarryLivenessAndJudgeStaleByIt(t *testing.T) {
+	db := openNowDB(t, "",
+		nowBead{id: "f-held", status: "in_progress", updated: hoursAgo(72)},
+		nowBead{id: "f-lapsed", status: "in_progress", updated: hoursAgo(72)},
+		nowBead{id: "f-beating", status: "in_progress", updated: hoursAgo(72)},
+		nowBead{id: "f-quiet", status: "in_progress", updated: hoursAgo(5)},
+		nowBead{id: "f-active", status: "in_progress", updated: hoursAgo(1)},
+	)
+	for _, q := range []string{
+		`CREATE TABLE leases (issue_id VARCHAR(255) PRIMARY KEY, holder VARCHAR(255) NOT NULL,
+			granted_at DATETIME NOT NULL, lease_expires_at DATETIME NOT NULL, heartbeat_at DATETIME NOT NULL)`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lease := func(id string, expires, heartbeat time.Time) {
+		if _, err := db.Exec(`INSERT INTO leases VALUES (?, 'worker-1', ?, ?, ?)`, id, hoursAgo(72), expires, heartbeat); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lease("f-held", nowClock.Add(time.Minute), hoursAgo(30))
+	lease("f-lapsed", hoursAgo(40), hoursAgo(41))
+	lease("f-beating", nowClock.Add(-time.Minute), nowClock.Add(-6*time.Minute))
+
+	type want struct {
+		activity  queries.Activity
+		lease     queries.LeaseState
+		heartbeat *time.Time
+		last      time.Time
+	}
+	wants := map[string]want{
+		"f-held":    {queries.ActivityActive, queries.LeaseLive, ptr(hoursAgo(30)), hoursAgo(30)},
+		"f-lapsed":  {queries.ActivityStale, queries.LeaseExpired, ptr(hoursAgo(41)), hoursAgo(41)},
+		"f-beating": {queries.ActivityActive, queries.LeaseExpired, ptr(nowClock.Add(-6 * time.Minute)), nowClock.Add(-6 * time.Minute)},
+		"f-quiet":   {queries.ActivityQuiet, queries.LeaseNone, nil, hoursAgo(5)},
+		"f-active":  {queries.ActivityActive, queries.LeaseNone, nil, hoursAgo(1)},
+	}
+	got := runNow(t, db)
+	if len(got.Entries) != len(wants) {
+		t.Fatalf("entries = %v, want %d", entryIDs(got), len(wants))
+	}
+	for _, e := range got.Entries {
+		w := wants[e.Issue.ID]
+		if e.Activity != w.activity || e.Lease.State != w.lease {
+			t.Errorf("%s: activity %q lease %q, want %q %q", e.Issue.ID, e.Activity, e.Lease.State, w.activity, w.lease)
+		}
+		if !equalTimes(e.Lease.HeartbeatAt, w.heartbeat) {
+			t.Errorf("%s: heartbeat = %v, want %v", e.Issue.ID, e.Lease.HeartbeatAt, w.heartbeat)
+		}
+		if e.LastActivity == nil || !e.LastActivity.Equal(w.last) {
+			t.Errorf("%s: lastActivity = %v, want %v", e.Issue.ID, e.LastActivity, w.last)
+		}
+		if e.Stale != (w.activity == queries.ActivityStale) {
+			t.Errorf("%s: stale = %v with activity %q", e.Issue.ID, e.Stale, e.Activity)
+		}
+	}
+	if len(got.NeedsYou) != 1 || got.NeedsYou[0].Issue.ID != "f-lapsed" {
+		t.Errorf("needsYou = %+v, want only f-lapsed as stale", got.NeedsYou)
+	}
+}
+
+// A project whose bd keeps no leases still answers Now, every lease none.
+func TestNowWithoutLeaseColumnsReadsLeaseNone(t *testing.T) {
+	db := openNowDB(t, "",
+		nowBead{id: "f-old", status: "in_progress", updated: hoursAgo(30)},
+		nowBead{id: "f-new", status: "in_progress", updated: hoursAgo(1)},
+	)
+	got := runNow(t, db)
+	want := map[string]queries.Activity{"f-old": queries.ActivityStale, "f-new": queries.ActivityActive}
+	if len(got.Entries) != len(want) {
+		t.Fatalf("entries = %v, want %d", entryIDs(got), len(want))
+	}
+	for _, e := range got.Entries {
+		if e.Lease.State != queries.LeaseNone || e.Lease.HeartbeatAt != nil {
+			t.Errorf("%s: lease = %+v, want none", e.Issue.ID, e.Lease)
+		}
+		if e.Activity != want[e.Issue.ID] {
+			t.Errorf("%s: activity = %q, want %q", e.Issue.ID, e.Activity, want[e.Issue.ID])
+		}
+	}
+}
+
+func TestNowWorkingBeadWithOpenChildrenIsAContainer(t *testing.T) {
+	db := openNowDB(t, "",
+		nowBead{id: "f-epic", status: "in_progress", updated: hoursAgo(1)},
+		nowBead{id: "f-epic.1", status: "open", updated: hoursAgo(1), parent: "f-epic"},
+		nowBead{id: "f-done", status: "in_progress", updated: hoursAgo(1)},
+		nowBead{id: "f-done.1", status: "closed", updated: hoursAgo(1), parent: "f-done"},
+		nowBead{id: "f-hidden", status: "in_progress", updated: hoursAgo(1)},
+		nowBead{id: "f-hidden.1", status: "open", updated: hoursAgo(1), parent: "f-hidden", ephemeral: true},
+		nowBead{id: "f-leaf", status: "in_progress", updated: hoursAgo(1), parent: "f-epic"},
+	)
+	want := map[string]bool{"f-epic": true, "f-done": false, "f-hidden": false, "f-leaf": false}
+	got := runNow(t, db)
+	if len(got.Entries) != len(want) {
+		t.Fatalf("entries = %v, want %d", entryIDs(got), len(want))
+	}
+	for _, e := range got.Entries {
+		if e.IsContainer != want[e.Issue.ID] {
+			t.Errorf("%s: isContainer = %v, want %v", e.Issue.ID, e.IsContainer, want[e.Issue.ID])
+		}
 	}
 }

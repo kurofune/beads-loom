@@ -38,16 +38,18 @@ var (
 
 // statusSinceEvents is the events table behind the fake: two-changes has two
 // status_changed events, recorded later-first and the later one in a non-UTC
-// zone with values that do not parse; no-events has none; other-events has
-// only events of other types, one of them carrying a status move.
+// zone with values that do not parse; no-events has none; claimed was claimed
+// after events of other types, one of them carrying a status move.
 var statusSinceEvents = []statusSinceEvent{
 	{"two-changes", "created", "", "", statusSinceEarlier.Add(-time.Hour)},
 	{"two-changes", "status_changed", "{not json", "", statusSinceLater.In(statusSinceZone)},
 	{"two-changes", "status_changed", "open", "in_progress", statusSinceEarlier},
 	{"two-changes", "commented", "", "", statusSinceLater.Add(time.Hour)},
-	{"other-events", "created", "", `{"status":"open"}`, statusSinceEarlier},
-	{"other-events", "closed", "in_progress", "closed", statusSinceLater},
-	{"other-events", "assignee_changed", "", "robot", statusSinceLater.Add(time.Minute)},
+	{"claimed", "created", "", `{"status":"open"}`, statusSinceEarlier},
+	{"claimed", "closed", "in_progress", "closed", statusSinceEarlier.Add(time.Hour)},
+	{"claimed", "reopened", "closed", "open", statusSinceEarlier.Add(2 * time.Hour)},
+	{"claimed", "claimed", `{"status":"open"}`, `{"assignee":"robot","status":"in_progress"}`, statusSinceLater},
+	{"claimed", "assignee_changed", "", "robot", statusSinceLater.Add(time.Minute)},
 }
 
 type statusSinceDriver struct{}
@@ -80,7 +82,7 @@ func (statusSinceConn) QueryContext(_ context.Context, query string, args []driv
 	case strings.Contains(query, "SELECT\n  i.id"):
 		now := time.Date(2026, 9, 4, 0, 0, 0, 0, time.UTC)
 		var values [][]driver.Value
-		for _, id := range []string{"two-changes", "no-events", "other-events"} {
+		for _, id := range []string{"two-changes", "no-events", "claimed"} {
 			values = append(values, []driver.Value{id, id, "task", "in_progress", int64(2), "", nil, now, now, nil, nil, nil, int64(0), false, nil, int64(0), int64(0), nil, nil, nil, nil, nil, false, false})
 		}
 		return &scriptedRows{columns: issueListColumns(), values: values}, nil
@@ -89,8 +91,8 @@ func (statusSinceConn) QueryContext(_ context.Context, query string, args []driv
 	case strings.HasPrefix(query, blockersQueryPrefix):
 		return &scriptedRows{columns: []string{"issue_id", "id", "title"}}, nil
 	case strings.HasPrefix(query, statusChangesQueryPrefix):
-		if !strings.Contains(query, "event_type = 'status_changed'") {
-			return nil, errors.New("status-change query did not keep to status_changed events")
+		if !strings.Contains(query, "event_type IN ('status_changed', 'claimed', 'unclaimed')") {
+			return nil, errors.New("status-change query did not keep to status_changed, claimed and unclaimed events")
 		}
 		ids := map[any]bool{}
 		for _, a := range args {
@@ -101,12 +103,15 @@ func (statusSinceConn) QueryContext(_ context.Context, query string, args []driv
 		}
 		rows := &scriptedRows{columns: []string{"issue_id", "created_at"}}
 		for _, e := range statusSinceEvents {
-			if e.eventType == "status_changed" && ids[e.issueID] {
+			if (e.eventType == "status_changed" || e.eventType == "claimed" || e.eventType == "unclaimed") && ids[e.issueID] {
 				rows.values = append(rows.values, []driver.Value{e.issueID, e.created})
 			}
 		}
 		return rows, nil
 	default:
+		if rows, ok := livenessReads(query); ok {
+			return rows, nil
+		}
 		return nil, errors.New("unexpected query: " + query)
 	}
 }
@@ -125,8 +130,8 @@ func TestListIssuesCarriesTheLatestStatusChange(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListIssues: %v", err)
 	}
-	if n := statusSinceQueries.Load(); n != 5 {
-		t.Errorf("ListIssues ran %d queries for a three-issue page, want 5 (count, list, labels, status changes, blockers)", n)
+	if n := statusSinceQueries.Load(); n != 7 {
+		t.Errorf("ListIssues ran %d queries for a three-issue page, want 7 (count, list, labels, status changes, blockers, schema, lease layout)", n)
 	}
 	if len(got.Issues) != 3 {
 		t.Fatalf("list = %+v, want three issues", got)
@@ -143,8 +148,8 @@ func TestListIssuesCarriesTheLatestStatusChange(t *testing.T) {
 	if s := byID["no-events"].StatusSince; s != nil {
 		t.Errorf("no-events statusSince = %v, want nil", s)
 	}
-	if s := byID["other-events"].StatusSince; s != nil {
-		t.Errorf("other-events statusSince = %v, want nil: only status_changed sets it", s)
+	if s := byID["claimed"].StatusSince; s == nil || !s.Equal(statusSinceLater) {
+		t.Errorf("claimed statusSince = %v, want the claim %v: a claim moves the bead into work", s, statusSinceLater)
 	}
 
 	for id, iss := range byID {
@@ -234,3 +239,79 @@ func TestListIssuesStatusSinceMatchesTheDetailOverRealSQL(t *testing.T) {
 }
 
 func ptrTime(t time.Time) *time.Time { return &t }
+
+// `bd update --claim` writes a claimed event, not status_changed. The list and
+// the detail both take the bead's status time from it.
+func TestClaimSetsStatusSinceInTheListAndTheDetail(t *testing.T) {
+	db, exec := openTimingDB(t)
+	exec(`INSERT INTO issues (id, title, status, priority, issue_type, assignee, created_at, updated_at,
+		description, acceptance_criteria, design, notes, close_reason, owner)
+		VALUES ('fx-claimed', 'Bead', 'in_progress', 2, 'task', 'worker-1', ?, ?, '', '', '', '', '', '')`, sec(0), sec(400))
+	for i, e := range []struct{ eventType, oldValue, newValue string }{
+		{"created", "", ""},
+		{"claimed", `{"id":"fx-claimed","status":"open"}`, `{"assignee":"worker-1","status":"in_progress"}`},
+		{"commented", "", ""},
+	} {
+		exec(`INSERT INTO events (id, issue_id, event_type, actor, old_value, new_value, comment, created_at)
+			VALUES (?, 'fx-claimed', ?, 'worker-1', ?, ?, '', ?)`, fmt.Sprintf("ev-%d", i), e.eventType, e.oldValue, e.newValue, sec(i*120))
+	}
+
+	ctx := context.Background()
+	list, err := queries.ListIssues(ctx, db, queries.Filter{})
+	if err != nil {
+		t.Fatalf("ListIssues: %v", err)
+	}
+	if len(list.Issues) != 1 {
+		t.Fatalf("listed %d issues, want 1", len(list.Issues))
+	}
+	if got := list.Issues[0].StatusSince; !equalTimes(got, ptrTime(sec(120))) {
+		t.Errorf("list statusSince = %v, want the claim %v", got, sec(120))
+	}
+	d, err := queries.GetIssue(ctx, db, "fx-claimed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !equalTimes(d.Timing.StatusSince, ptrTime(sec(120))) {
+		t.Errorf("detail timing.statusSince = %v, want the claim %v", d.Timing.StatusSince, sec(120))
+	}
+	if d.Timing.Attempts != 1 || !equalTimes(d.Timing.FirstStartedAt, ptrTime(sec(120))) {
+		t.Errorf("detail timing = %+v, want one attempt started by the claim", d.Timing)
+	}
+}
+
+// `bd unclaim` writes an unclaimed event that moves the bead back to open. The
+// list and the detail both take the bead's status time from the release, so
+// the time it spent claimed is not counted as time open.
+func TestUnclaimSetsStatusSinceInTheListAndTheDetail(t *testing.T) {
+	db, exec := openTimingDB(t)
+	exec(`INSERT INTO issues (id, title, status, priority, issue_type, assignee, created_at, updated_at,
+		description, acceptance_criteria, design, notes, close_reason, owner)
+		VALUES ('fx-released', 'Bead', 'open', 2, 'task', '', ?, ?, '', '', '', '', '', '')`, sec(0), sec(240))
+	for i, e := range []struct{ eventType, oldValue, newValue string }{
+		{"created", "", ""},
+		{"claimed", `{"id":"fx-released","status":"open"}`, `{"assignee":"worker-1","status":"in_progress"}`},
+		{"unclaimed", `{"id":"fx-released","status":"in_progress","assignee":"worker-1"}`, `{"assignee":"","status":"open"}`},
+	} {
+		exec(`INSERT INTO events (id, issue_id, event_type, actor, old_value, new_value, comment, created_at)
+			VALUES (?, 'fx-released', ?, 'worker-1', ?, ?, '', ?)`, fmt.Sprintf("ev-%d", i), e.eventType, e.oldValue, e.newValue, sec(i*120))
+	}
+
+	ctx := context.Background()
+	list, err := queries.ListIssues(ctx, db, queries.Filter{})
+	if err != nil {
+		t.Fatalf("ListIssues: %v", err)
+	}
+	if len(list.Issues) != 1 {
+		t.Fatalf("listed %d issues, want 1", len(list.Issues))
+	}
+	if got := list.Issues[0].StatusSince; !equalTimes(got, ptrTime(sec(240))) {
+		t.Errorf("list statusSince = %v, want the release %v", got, sec(240))
+	}
+	d, err := queries.GetIssue(ctx, db, "fx-released")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !equalTimes(d.Timing.StatusSince, ptrTime(sec(240))) {
+		t.Errorf("detail timing.statusSince = %v, want the release %v", d.Timing.StatusSince, sec(240))
+	}
+}

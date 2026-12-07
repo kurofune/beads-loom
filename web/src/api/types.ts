@@ -260,8 +260,9 @@ export interface Issue {
   due: string | null
   deferUntil: string | null
   /**
-   * When the issue last changed status: its most recent `status_changed`
-   * event, or null when it has none. Equals the detail's `timing.statusSince`.
+   * When the issue last moved into its status: its most recent
+   * `status_changed` or `claimed` event (`bd update --claim`), or null when it
+   * has none. Equals the detail's `timing.statusSince`.
    */
   statusSince: string | null
   /**
@@ -296,6 +297,35 @@ export interface Issue {
   blockedBy: BlockerRef[]
   parent: ParentRef | null
   childStats: ChildStats | null
+  /** The later of `updated` and the lease heartbeat while the status is a
+   *  working one; null otherwise. */
+  lastActivity: string | null
+  /** The bd claim lease; state none when the status is not a working one. */
+  lease: Lease
+  /** How recently the bead was worked on while its status is a working one;
+   *  null otherwise. Judged by the server when it answered. */
+  activity: Activity | null
+  /** In a working status with open direct children: its work is its children's. */
+  isContainer: boolean
+}
+
+/**
+ * How recently a working bead was worked on (internal/queries.JudgeActivity):
+ * active — a live lease, or activity in the last 2 hours;
+ * quiet — no live lease, last activity 2 to 24 hours ago;
+ * stale — no live lease, last activity 24 hours ago or more.
+ */
+export type Activity = 'active' | 'quiet' | 'stale'
+
+/** A bd claim lease (`bd heartbeat`): none held, held and live, or run out. */
+export type LeaseState = 'none' | 'live' | 'expired'
+
+export interface Lease {
+  state: LeaseState
+  /** The last `bd heartbeat`; null with no lease or none stamped. */
+  heartbeatAt: string | null
+  /** When the lease runs out; null with no lease. */
+  expiresAt: string | null
 }
 
 /** A ticket that blocks a listed one, with just enough to name it. */
@@ -348,7 +378,7 @@ export interface IssueEvent {
  * A working status is in_progress, hooked or a custom status of category wip.
  */
 export interface IssueTiming {
-  /** The bead's most recent status_changed event; null when it has none. */
+  /** The bead's most recent status_changed or claimed event; null when it has none. */
   statusSince: string | null
   /** When the bead first entered a working status; null when it never did. */
   firstStartedAt: string | null
@@ -383,7 +413,7 @@ export interface IssueDetail extends IssueFields {
   /** The status is one of the project's working statuses (wip, not blocked).
    *  The Go server always sends it; see isStaleClaim for when it is absent. */
   working?: boolean
-  /** Working and not updated for 24h, judged by the server when it answered:
+  /** Working with activity `stale`, judged by the server when it answered:
    *  a stale claim that can be released. */
   stale?: boolean
 }
@@ -856,17 +886,23 @@ export interface NowIssue {
 export interface NowEntry {
   project: string
   issue: NowIssue
-  /** Most recent status_changed event, else started_at, else updated_at. */
+  /** Most recent status_changed or claimed event, else started_at, else updated_at. */
   inStatusSince: string | null
-  /** updated_at older than 24h. */
+  /** The later of updated_at and the lease heartbeat. */
+  lastActivity: string | null
+  lease: Lease
+  activity: Activity | null
+  /** Activity is `stale`. */
   stale: boolean
+  /** In a working status with open direct children: its work is its children's. */
+  isContainer: boolean
 }
 
 /**
  * Why a bead waits on a person, listed in this order:
  * human — not closed and labelled `human` (`bd human list`);
  * blocked — status blocked;
- * stale — working and not updated for 24h.
+ * stale — working with activity `stale`: no live lease and no activity for 24h.
  */
 export type NeedsYouReason = 'human' | 'blocked' | 'stale'
 
@@ -875,7 +911,7 @@ export interface NeedsYouEntry {
   issue: NowIssue
   reasons: NeedsYouReason[]
   /** Earliest of the reasons' times: updated_at for human, the last
-   *  status_changed (else updated_at) for blocked and stale. */
+   *  status_changed or claimed (else updated_at) for blocked and stale. */
   since: string
 }
 

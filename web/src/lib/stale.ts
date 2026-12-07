@@ -1,7 +1,7 @@
 import type { IssueDetail, NeedsYouEntry, NowEntry, ProjectSchema } from '@/api/types'
 
-/** internal/queries.StaleAfter: a working bead nothing has written to for this
- *  long is a stale claim, usually an agent whose session ended. */
+/** internal/queries.StaleAfter: a working bead nothing has written to for more
+ *  than this is a stale claim, usually an agent whose session ended. */
 export const STALE_AFTER_MS = 24 * 60 * 60_000
 
 /** A project's working statuses: wip in its schema, other than blocked. */
@@ -21,7 +21,7 @@ export function isStaleClaim(
 ): boolean {
   if (detail.stale !== undefined) return detail.stale
   const working = detail.working ?? workingStatuses(schema).has(detail.status)
-  return working && now - Date.parse(detail.updated) >= STALE_AFTER_MS
+  return working && now - Date.parse(detail.updated) > STALE_AFTER_MS
 }
 
 /**

@@ -50,7 +50,11 @@ const working = (project: string, id: string): NowEntry => ({
   project,
   issue: nowIssue(id, 'in_progress'),
   inStatusSince: minutesAgo(30),
+  lastActivity: minutesAgo(30),
+  lease: { state: 'none', heartbeatAt: null, expiresAt: null },
+  activity: 'active',
   stale: false,
+  isContainer: false,
 })
 const need = (project: string, id: string, reasons: NeedsYouEntry['reasons']): NeedsYouEntry => ({
   project,

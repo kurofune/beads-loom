@@ -13,7 +13,16 @@ const issue = (id: string): NowIssue => ({
   assignee: '',
   startedAt: null,
 })
-const entry = (project: string, id: string): NowEntry => ({ project, issue: issue(id), inStatusSince: null, stale: false })
+const entry = (project: string, id: string): NowEntry => ({
+  project,
+  issue: issue(id),
+  inStatusSince: null,
+  lastActivity: null,
+  lease: { state: 'none', heartbeatAt: null, expiresAt: null },
+  activity: 'active',
+  stale: false,
+  isContainer: false,
+})
 const need = (project: string, id: string): NeedsYouEntry => ({ project, issue: issue(id), reasons: ['human'], since: '2026-08-10T08:00:00Z' })
 const shipped = (project: string, id: string, closedAt: string, parent: string | null = null): ShippedTicket => ({
   project,

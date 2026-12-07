@@ -82,6 +82,9 @@ func (c epicScopeConn) QueryContext(_ context.Context, query string, args []driv
 	case strings.Contains(query, "WITH RECURSIVE subtree"):
 		return nil, errors.New("epic descendants were materialized in a separate query")
 	default:
+		if rows, ok := livenessReads(query); ok {
+			return rows, nil
+		}
 		return nil, errors.New("unexpected query: " + query)
 	}
 }

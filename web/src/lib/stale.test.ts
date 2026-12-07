@@ -43,12 +43,12 @@ describe('isStaleClaim', () => {
     ).toBe(false)
   })
 
-  it('otherwise applies the rule: a working status untouched for exactly 24 hours or more', () => {
-    expect(isStaleClaim({ status: 'in_progress', updated: at(STALE_AFTER_MS) }, BUILTIN_SCHEMA, now)).toBe(true)
-    expect(isStaleClaim({ status: 'in_progress', updated: at(STALE_AFTER_MS - 1000) }, BUILTIN_SCHEMA, now)).toBe(false)
+  it('otherwise applies the rule: a working status untouched for more than 24 hours', () => {
+    expect(isStaleClaim({ status: 'in_progress', updated: at(STALE_AFTER_MS + 1000) }, BUILTIN_SCHEMA, now)).toBe(true)
+    expect(isStaleClaim({ status: 'in_progress', updated: at(STALE_AFTER_MS) }, BUILTIN_SCHEMA, now)).toBe(false)
     expect(isStaleClaim({ status: 'blocked', updated: at(5 * STALE_AFTER_MS) }, BUILTIN_SCHEMA, now)).toBe(false)
-    expect(isStaleClaim({ status: 'reviewing', updated: at(STALE_AFTER_MS) }, custom, now)).toBe(true)
-    expect(isStaleClaim({ status: 'reviewing', updated: at(STALE_AFTER_MS), working: false }, custom, now)).toBe(false)
+    expect(isStaleClaim({ status: 'reviewing', updated: at(STALE_AFTER_MS + 1000) }, custom, now)).toBe(true)
+    expect(isStaleClaim({ status: 'reviewing', updated: at(STALE_AFTER_MS + 1000), working: false }, custom, now)).toBe(false)
   })
 })
 
@@ -57,7 +57,11 @@ describe('inWork', () => {
     project,
     issue: { id, title: id, status: 'in_progress', priority: 2, ready: false, assignee: 'w', startedAt: null },
     inStatusSince: null,
+    lastActivity: null,
+    lease: { state: 'none', heartbeatAt: null, expiresAt: null },
+    activity: stale ? 'stale' : 'active',
     stale,
+    isContainer: false,
   })
   const flagged = (project: string, id: string, reasons: NeedsYouEntry['reasons']): NeedsYouEntry => ({
     ...entry(id, reasons),

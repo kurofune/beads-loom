@@ -52,6 +52,10 @@ const issue = (values: Partial<Issue>): Issue => ({
   blockedBy: [],
   parent: null,
   childStats: null,
+  lastActivity: null,
+  lease: { state: 'none', heartbeatAt: null, expiresAt: null },
+  activity: null,
+  isContainer: false,
   ...values,
   // bd stamps closed_at on every close, so a closed fixture carries one too —
   // the Closed column's time window reads exactly this field, and a fixture

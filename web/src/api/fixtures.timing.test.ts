@@ -11,7 +11,7 @@ async function freshMock() {
 }
 
 const lastStatusChange = (d: IssueDetail) =>
-  d.events.filter((e) => e.type === 'status_changed').at(-1)?.created ?? null
+  d.events.filter((e) => e.type === 'status_changed' || e.type === 'claimed').at(-1)?.created ?? null
 
 describe('mock detail timing', () => {
   it('gives djinn-a1x the time of the status change its History shows', async () => {
@@ -43,6 +43,17 @@ describe('mock detail timing', () => {
     }
     const checked = details.length
     expect(checked).toBeGreaterThan(10)
+  })
+
+  it('times loom-3ft.3 from the claim that put it in work', async () => {
+    const mock = await freshMock()
+    const d = await mock.issue('loom', 'loom-3ft.3')
+    const claims = d.events.filter((e) => e.type === 'claimed')
+    expect(d.events.map((e) => e.type)).toEqual(['created', 'claimed'])
+    expect(d.timing.statusSince).toBe(claims[0]!.created)
+    expect(d.timing.firstStartedAt).toBe(claims[0]!.created)
+    const row = (await mock.issues('loom', { status: 'in_progress' })).issues.find((i) => i.id === 'loom-3ft.3')
+    expect(row?.statusSince).toBe(claims[0]!.created)
   })
 
   it('keeps the History of loom-yqh.5 to its created entry, so it has no statusSince', async () => {

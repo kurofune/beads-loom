@@ -2,6 +2,7 @@ package queries
 
 import (
 	"encoding/json"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -12,8 +13,8 @@ import (
 // work took and how many times it was started. Every value comes from the
 // bead's own row and its own events.
 type IssueTiming struct {
-	// StatusSince is the time of the bead's most recent status_changed event;
-	// nil when it has none.
+	// StatusSince is the time of the bead's most recent move into a status: a
+	// status_changed, claimed or unclaimed event. Nil when it has none.
 	StatusSince *time.Time `json:"statusSince"`
 	// FirstStartedAt is when the bead first entered a working status; nil when
 	// it never did.
@@ -29,9 +30,25 @@ type IssueTiming struct {
 const (
 	eventCreated       = "created"
 	eventStatusChanged = "status_changed"
+	eventClaimed       = "claimed"
+	eventUnclaimed     = "unclaimed"
 	eventClosed        = "closed"
 	eventReopened      = "reopened"
 )
+
+// statusSinceEvents are the event types whose time StatusSince takes: a
+// status change, a claim (`bd update --claim`), which moves the bead into a
+// working status without writing a status_changed event, and the claim's
+// release (`bd unclaim`), which moves it back to open the same way.
+var statusSinceEvents = []string{eventStatusChanged, eventClaimed, eventUnclaimed}
+
+func statusSinceEventIn(alias string) string {
+	col := "event_type"
+	if alias != "" {
+		col = alias + ".event_type"
+	}
+	return col + " IN ('" + strings.Join(statusSinceEvents, "', '") + "')"
+}
 
 // chainSearchLimit bounds the exact ordering search of one same-second group.
 // Past it the group is ordered by the greedy chain instead.
@@ -103,7 +120,7 @@ func ComputeTiming(status string, created time.Time, closed *time.Time, events [
 
 	var creations, moves []statusMove
 	for _, e := range events {
-		if e.Type == eventStatusChanged && (t.StatusSince == nil || e.Created.After(*t.StatusSince)) {
+		if slices.Contains(statusSinceEvents, e.Type) && (t.StatusSince == nil || e.Created.After(*t.StatusSince)) {
 			at := e.Created.UTC()
 			t.StatusSince = &at
 		}

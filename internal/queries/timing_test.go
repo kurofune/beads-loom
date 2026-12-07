@@ -42,6 +42,11 @@ func claimed(at int) queries.Event {
 		NewValue: patch(map[string]any{"assignee": "worker-1", "status": "in_progress"}), Created: sec(at)}
 }
 
+func unclaimed(at int) queries.Event {
+	return queries.Event{Type: "unclaimed", Actor: "worker-1", OldValue: snapshot("in_progress"),
+		NewValue: patch(map[string]any{"assignee": "", "status": "open"}), Created: sec(at)}
+}
+
 func closedEvent(at int) queries.Event {
 	return queries.Event{Type: "closed", Actor: "nate", NewValue: "Closed", Created: sec(at)}
 }
@@ -113,7 +118,15 @@ func TestTimingStartedOnce(t *testing.T) {
 func TestTimingStartedOnceByClaim(t *testing.T) {
 	got := queries.ComputeTiming("in_progress", sec(0), nil,
 		[]queries.Event{createdEvent(0), claimed(60)}, reviewingWorking)
-	checkTiming(t, got, wantTiming{firstStartedAt: at(60), attempts: 1})
+	checkTiming(t, got, wantTiming{statusSince: at(60), firstStartedAt: at(60), attempts: 1})
+}
+
+// `bd unclaim` moves the bead back to open with an unclaimed event: its time
+// in status is from the release, not the claim.
+func TestTimingReleasedClaimIsInStatusFromTheRelease(t *testing.T) {
+	got := queries.ComputeTiming("open", sec(0), nil,
+		[]queries.Event{createdEvent(0), claimed(60), unclaimed(120)}, reviewingWorking)
+	checkTiming(t, got, wantTiming{statusSince: at(120), firstStartedAt: at(60), attempts: 1})
 }
 
 func TestTimingMovedBetweenTwoWorkingStatuses(t *testing.T) {
@@ -159,7 +172,7 @@ func TestTimingClosedReopenedAndClaimedAgain(t *testing.T) {
 	got := queries.ComputeTiming("in_progress", sec(0), nil, []queries.Event{
 		createdEvent(0), claimed(60), closedEvent(120), reopenedEvent(180), claimed(240),
 	}, reviewingWorking)
-	checkTiming(t, got, wantTiming{firstStartedAt: at(60), attempts: 2})
+	checkTiming(t, got, wantTiming{statusSince: at(240), firstStartedAt: at(60), attempts: 2})
 }
 
 func TestTimingClosed(t *testing.T) {
@@ -204,7 +217,7 @@ func TestTimingCreatedInAWorkingStatus(t *testing.T) {
 	got := queries.ComputeTiming("in_progress", sec(0), nil, []queries.Event{
 		createdEvent(0), titleEdit(10, "in_progress"), closedEvent(20), reopenedEvent(30), claimed(40),
 	}, reviewingWorking)
-	checkTiming(t, got, wantTiming{firstStartedAt: at(0), attempts: 2})
+	checkTiming(t, got, wantTiming{statusSince: at(40), firstStartedAt: at(0), attempts: 2})
 }
 
 func TestTimingStatusChangeWithNoDestinationIsNotAnAttempt(t *testing.T) {
@@ -213,7 +226,7 @@ func TestTimingStatusChangeWithNoDestinationIsNotAnAttempt(t *testing.T) {
 		{Type: "status_changed", OldValue: snapshot("in_progress"), Created: sec(10)},
 		closedEvent(20), reopenedEvent(30), claimed(40),
 	}, reviewingWorking)
-	checkTiming(t, got, wantTiming{statusSince: at(10), firstStartedAt: at(0), attempts: 2})
+	checkTiming(t, got, wantTiming{statusSince: at(40), firstStartedAt: at(0), attempts: 2})
 }
 
 func TestTimingWorkSeenAfterAStatusChangeWithNoDestination(t *testing.T) {
@@ -248,7 +261,7 @@ func TestTimingCreatedEventRecordsAWorkingStatus(t *testing.T) {
 		{Type: "created", NewValue: `{"status":"in_progress"}`, Created: sec(0)},
 		closedEvent(20), reopenedEvent(30), claimed(40),
 	}, reviewingWorking)
-	checkTiming(t, got, wantTiming{firstStartedAt: at(0), attempts: 2})
+	checkTiming(t, got, wantTiming{statusSince: at(40), firstStartedAt: at(0), attempts: 2})
 }
 
 func TestTimingSevenRoundTripsInOneSecond(t *testing.T) {
@@ -269,7 +282,7 @@ func TestTimingChainsASecondAgainstTheNextEvent(t *testing.T) {
 		statusChanged(60, "open", "in_progress"),
 		claimed(120),
 	}, reviewingWorking)
-	checkTiming(t, got, wantTiming{statusSince: at(60), firstStartedAt: at(60), attempts: 2})
+	checkTiming(t, got, wantTiming{statusSince: at(120), firstStartedAt: at(60), attempts: 2})
 }
 
 func TestTimingChainsTheCreationSecond(t *testing.T) {
@@ -277,7 +290,7 @@ func TestTimingChainsTheCreationSecond(t *testing.T) {
 	got := queries.ComputeTiming("in_progress", sec(0), nil, []queries.Event{
 		titleEdit(0, "in_progress"), claimed(0), createdEvent(0),
 	}, reviewingWorking)
-	checkTiming(t, got, wantTiming{firstStartedAt: at(0), attempts: 1})
+	checkTiming(t, got, wantTiming{statusSince: at(0), firstStartedAt: at(0), attempts: 1})
 }
 
 func TestTimingJSONShape(t *testing.T) {

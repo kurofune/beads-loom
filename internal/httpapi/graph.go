@@ -198,6 +198,7 @@ func (s *Server) hydrateQueryResults(ctx context.Context, project string, result
 			Estimate: r.Estimated,
 			Created:  derefTime(r.CreatedAt), Updated: derefTime(r.UpdatedAt),
 			Closed: r.ClosedAt, Due: r.DueAt, DeferUntil: r.DeferUntil,
+			Liveness: queries.Liveness{Lease: queries.Lease{State: queries.LeaseNone}},
 		}, BlockedBy: []queries.BlockerRef{}})
 	}
 	return out

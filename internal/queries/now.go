@@ -9,17 +9,12 @@ import (
 	"time"
 )
 
-// StaleAfter is how long an issue may sit untouched in a working status before
-// Loom flags it. A day is the point at which "someone is working on this right
-// now" stops being a credible claim — an agent run that has not written
-// anything in 24h has almost certainly died.
+// StaleAfter is how long an issue may sit in a working status with no activity
+// and no live lease before Loom flags it. A day is the point at which "someone
+// is working on this right now" stops being a credible claim — an agent run
+// that has not written or heartbeated anything in 24h has almost certainly
+// died. JudgeActivity applies it; Now, the list and the detail all judge by it.
 const StaleAfter = 24 * time.Hour
-
-// StaleClaim is the stale rule: a bead in a working status that nothing has
-// written to for StaleAfter. Now and the issue detail both judge by it.
-func StaleClaim(working bool, updated, now time.Time) bool {
-	return working && now.Sub(updated) >= StaleAfter
-}
 
 // HumanLabel is the label bd puts on a bead that asks for a person
 // (`bd human list`).
@@ -40,11 +35,15 @@ type NowIssue struct {
 type NowEntry struct {
 	Project string   `json:"project"`
 	Issue   NowIssue `json:"issue"`
-	// InStatusSince is the most recent status_changed event, falling back to
-	// started_at and finally to updated_at.
+	// InStatusSince is the most recent status_changed or claimed event,
+	// falling back to started_at and finally to updated_at.
 	InStatusSince *time.Time `json:"inStatusSince"`
-	// Stale means nothing has touched the issue in StaleAfter.
+	// Liveness is JudgeActivity at the time of the request.
+	Liveness
+	// Stale is whether Activity is ActivityStale.
 	Stale bool `json:"stale"`
+	// IsContainer is Issue.IsContainer: working with open direct children.
+	IsContainer bool `json:"isContainer"`
 }
 
 // NeedsYouReason is why a bead is waiting on a person.
@@ -63,7 +62,8 @@ type NeedsYouEntry struct {
 	Issue   NowIssue         `json:"issue"`
 	Reasons []NeedsYouReason `json:"reasons"`
 	// Since is the earliest of the reasons' own times: updated_at for human,
-	// the most recent status_changed event (else updated_at) for the others.
+	// the most recent status_changed or claimed event (else updated_at) for
+	// the others.
 	Since time.Time `json:"since"`
 }
 
@@ -83,10 +83,13 @@ SELECT
   COALESCE(i.assignee, ''),
   i.started_at,
   (SELECT MAX(e.created_at) FROM events e
-    WHERE e.issue_id = i.id AND e.event_type = 'status_changed') AS status_changed_at,
+    WHERE e.issue_id = i.id AND %s) AS status_changed_at,
   i.updated_at,
   (r.id IS NOT NULL) AS ready,
-  EXISTS (SELECT 1 FROM labels l WHERE l.issue_id = i.id AND l.label = ?) AS asks_human
+  EXISTS (SELECT 1 FROM labels l WHERE l.issue_id = i.id AND l.label = ?) AS asks_human,
+  EXISTS (SELECT 1 FROM dependencies d JOIN issues c ON c.id = d.issue_id
+    WHERE d.type = 'parent-child' AND d.depends_on_issue_id = i.id
+      AND c.status NOT IN ('%s', '%s') AND %s) AS open_children
 FROM issues i
 LEFT JOIN ready_issues r ON r.id = i.id
 WHERE %s
@@ -101,6 +104,8 @@ type nowRow struct {
 	statusChangedAt *time.Time
 	updatedAt       time.Time
 	asksHuman       bool
+	openChildren    bool
+	lease           Lease
 }
 
 // NowFor returns one project's working beads and the beads that need a person.
@@ -121,7 +126,7 @@ func NowFor(ctx context.Context, db *sql.DB, project string, now time.Time) (Now
 	args = append(args, StatusClosed, HumanLabel)
 
 	rows, err := db.QueryContext(ctx,
-		fmt.Sprintf(nowSelect, VisiblePredicate("i"), placeholders(len(candidates))), args...)
+		fmt.Sprintf(nowSelect, statusSinceEventIn("e"), StatusClosed, StatusPinned, VisiblePredicate("c"), VisiblePredicate("i"), placeholders(len(candidates))), args...)
 	if err != nil {
 		return NowResult{}, fmt.Errorf("now query: %w", err)
 	}
@@ -132,7 +137,10 @@ func NowFor(ctx context.Context, db *sql.DB, project string, now time.Time) (Now
 		isWorking[st] = true
 	}
 
-	out := NowResult{Entries: []NowEntry{}, NeedsYou: []NeedsYouEntry{}}
+	var (
+		read       []nowRow
+		workingIDs []string
+	)
 	for rows.Next() {
 		var (
 			r         nowRow
@@ -142,7 +150,7 @@ func NowFor(ctx context.Context, db *sql.DB, project string, now time.Time) (Now
 		)
 		if err := rows.Scan(
 			&r.issue.ID, &r.issue.Title, &r.issue.Status, &r.issue.Priority,
-			&r.issue.Assignee, &started, &changed, &r.updatedAt, &readyFlag, &r.asksHuman,
+			&r.issue.Assignee, &started, &changed, &r.updatedAt, &readyFlag, &r.asksHuman, &r.openChildren,
 		); err != nil {
 			return NowResult{}, fmt.Errorf("scan now row: %w", err)
 		}
@@ -150,7 +158,23 @@ func NowFor(ctx context.Context, db *sql.DB, project string, now time.Time) (Now
 		r.issue.StartedAt = nullTime(started)
 		r.statusChangedAt = nullTime(changed)
 		r.updatedAt = r.updatedAt.UTC()
+		read = append(read, r)
+		if isWorking[r.issue.Status] {
+			workingIDs = append(workingIDs, r.issue.ID)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return NowResult{}, err
+	}
+	rows.Close()
 
+	leases, err := leasesFor(ctx, db, "issues", workingIDs)
+	if err != nil {
+		return NowResult{}, fmt.Errorf("now query: %w", err)
+	}
+	out := NowResult{Entries: []NowEntry{}, NeedsYou: []NeedsYouEntry{}}
+	for _, r := range read {
+		r.lease = leases[r.issue.ID]
 		entry, need := classifyNow(r, project, isWorking[r.issue.Status], now)
 		if entry != nil {
 			out.Entries = append(out.Entries, *entry)
@@ -158,9 +182,6 @@ func NowFor(ctx context.Context, db *sql.DB, project string, now time.Time) (Now
 		if need != nil {
 			out.NeedsYou = append(out.NeedsYou, *need)
 		}
-	}
-	if err := rows.Err(); err != nil {
-		return NowResult{}, err
 	}
 	SortNowEntries(out.Entries)
 	SortNeedsYou(out.NeedsYou)
@@ -170,7 +191,8 @@ func NowFor(ctx context.Context, db *sql.DB, project string, now time.Time) (Now
 // classifyNow decides whether a candidate is a working entry, needs a person,
 // or both.
 func classifyNow(r nowRow, project string, working bool, now time.Time) (*NowEntry, *NeedsYouEntry) {
-	stale := StaleClaim(working, r.updatedAt, now)
+	live := judgeLiveness(working, r.updatedAt, r.lease, now)
+	stale := live.Activity == ActivityStale
 
 	var entry *NowEntry
 	if working {
@@ -181,7 +203,7 @@ func classifyNow(r nowRow, project string, working bool, now time.Time) (*NowEnt
 		case r.issue.StartedAt != nil:
 			since = *r.issue.StartedAt
 		}
-		entry = &NowEntry{Project: project, Issue: r.issue, InStatusSince: &since, Stale: stale}
+		entry = &NowEntry{Project: project, Issue: r.issue, InStatusSince: &since, Liveness: live, Stale: stale, IsContainer: r.openChildren}
 	}
 
 	statusSince := r.updatedAt

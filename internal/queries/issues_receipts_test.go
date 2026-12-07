@@ -67,6 +67,9 @@ func (issueReceiptsConn) QueryContext(_ context.Context, query string, _ []drive
 	case strings.HasPrefix(query, blockersQueryPrefix):
 		return &scriptedRows{columns: []string{"issue_id", "id", "title"}}, nil
 	default:
+		if rows, ok := livenessReads(query); ok {
+			return rows, nil
+		}
 		return nil, errors.New("unexpected query: " + query)
 	}
 }

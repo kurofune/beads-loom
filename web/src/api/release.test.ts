@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { NowIssue, NowResponse } from './types'
+import type { NowEntry, NowIssue, NowResponse } from './types'
 import { withoutStaleClaim } from './release'
 
 const issue = (id: string): NowIssue => ({
@@ -12,11 +12,18 @@ const issue = (id: string): NowIssue => ({
   startedAt: null,
 })
 
+const staleLiveness: Pick<NowEntry, 'lastActivity' | 'lease' | 'activity' | 'isContainer'> = {
+  lastActivity: '2026-11-29T00:00:00Z',
+  lease: { state: 'none', heartbeatAt: null, expiresAt: null },
+  activity: 'stale',
+  isContainer: false,
+}
+
 describe('withoutStaleClaim', () => {
   const now: NowResponse = {
     entries: [
-      { project: 'loom', issue: issue('loom-1'), inStatusSince: null, stale: true },
-      { project: 'forge', issue: issue('loom-1'), inStatusSince: null, stale: true },
+      { project: 'loom', issue: issue('loom-1'), inStatusSince: null, ...staleLiveness, stale: true },
+      { project: 'forge', issue: issue('loom-1'), inStatusSince: null, ...staleLiveness, stale: true },
     ],
     needsYou: [
       { project: 'loom', issue: issue('loom-1'), reasons: ['human', 'stale'], since: '2026-12-01T00:00:00Z' },

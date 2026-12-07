@@ -48,6 +48,10 @@ const issue = (values: Partial<Issue> & { id: string }): Issue => ({
   blockedBy: [],
   parent: null,
   childStats: null,
+  lastActivity: null,
+  lease: { state: 'none', heartbeatAt: null, expiresAt: null },
+  activity: null,
+  isContainer: false,
   ...values,
 })
 

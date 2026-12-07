@@ -310,8 +310,14 @@ normal way (port file + metadata.json at query time). With discovery enabled,
 GET  /api/projects                          → [{name, db, reachable, health:{ready,inProgress,blocked,total}, pending? (reachable with null health), integrations:{<provider>:{capabilities[], reasons?{<capability>:why}}}, doltSync, source:"config"|"discovered"}]
 GET  /api/projects/{p}/issues?<filters>       accepted keys: internal/httpapi/api.go `knownIssueParams`
      → {issues:[Issue], groups?} — Issue includes labels[], depCounts{blockedBy,blocks},
-       ready:boolean (from ready_issues), parent{id,title}?, childStats{total,closed}?;
+       ready:boolean (from ready_issues), parent{id,title}?, childStats{total,closed}?,
+       statusSince (latest status_changed or claimed event), liveness, isContainer;
        epic scopes to transitive descendants and excludes the epic row
+     liveness (list, detail, Now entries) = lastActivity (later of updated_at and the lease
+       heartbeat), lease{state: none|live|expired, heartbeatAt, expiresAt} read from bd's
+       leases table or older bd's issues.lease_expires_at/heartbeat_at (none when neither),
+       activity: active|quiet|stale (queries.JudgeActivity; null when not working), judged
+       when served; isContainer (list, detail, Now entries) = working with open direct children
 GET  /api/projects/{p}/issues/{id}          → full Issue + deps{blocks[],blockedBy[],children[],discoveredFrom[],parent}
                                               + comments[] + events[]
                                               + timing{statusSince, firstStartedAt, closedAt, attempts} —
@@ -338,7 +344,7 @@ GET  /api/projects/{p}/memories             → [{key, content}] sorted by key: 
 POST /api/projects/{p}/memories             → {content, key?} via bd remember --key (no key: the one bd would derive from the content) → 201 {key, content}; 409 if the key is taken. Memory writes to one workspace run one at a time
 PUT  /api/projects/{p}/memories/{key}       → {content} via bd remember --key (create or replace) → {key, content}
 DELETE /api/projects/{p}/memories/{key}     → bd forget → {deleted, key}; 404 if no such memory
-GET  /api/now                               → cross-project {entries: working beads (in_progress, hooked, custom wip) [{project, issue, inStatusSince, stale}], needsYou: [{project, issue, reasons: human|blocked|stale, since}], skipped}
+GET  /api/now                               → cross-project {entries: working beads (in_progress, hooked, custom wip) [{project, issue, inStatusSince, lastActivity, lease, activity, stale (activity is stale)}], needsYou: [{project, issue, reasons: human|blocked|stale, since}], skipped}
 GET  /api/shipped?since=<RFC 3339>&project= → cross-project, or one project with ?project= (404 if unknown; an unreachable one lands in skipped) {tickets: closed at/after since, at most 7 days before the db clock (the default), newest first, max 300 [{project, id, title, type, priority, closedAt, closeReason, parent {id,title}|null, commits (count by the /commits rule, one git log per project; null when git finds no repository, or when it could not read one), followUps [{id,title,status}] (discovered-from)}], since, more, skipped, commitsFailed (projects whose history could not be read: git missing, a repository git refuses such as a worktree whose main checkout moved, or a timeout)}
 GET  /api/events                            → SSE stream (db-invalidated | project-health | projects-changed | run-* | bead-state)
 

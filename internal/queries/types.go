@@ -47,6 +47,28 @@ type Issue struct {
 	Parent *ParentRef `json:"parent"`
 	// ChildStats is nil unless this issue has children.
 	ChildStats *ChildStats `json:"childStats"`
+
+	// Liveness is how recently the issue was worked on, while its status is a
+	// working one (Schema.WorkingStatuses). It is judged when the issue is
+	// read and again by WithActivity or WithStale when it is served.
+	Liveness
+	// IsContainer is true for an issue in a working status with open direct
+	// children (ChildStats.Total above ChildStats.Closed): its work is its
+	// children's, so views can list it apart from the beads being worked.
+	IsContainer bool `json:"isContainer"`
+}
+
+func (iss *Issue) workingFacts(working bool, lease Lease, now time.Time) {
+	iss.Liveness = judgeLiveness(working, iss.Updated, lease, now)
+	iss.IsContainer = working && iss.ChildStats != nil && iss.ChildStats.Total > iss.ChildStats.Closed
+}
+
+func (iss *Issue) judgedAt(now time.Time) {
+	if iss.LastActivity == nil {
+		iss.Liveness = notWorking()
+		return
+	}
+	iss.Liveness = judgeLiveness(true, iss.Updated, iss.Lease, now)
 }
 
 // DepCounts summarizes an issue's blocking relationships.
@@ -113,14 +135,16 @@ type IssueDetail struct {
 	// Working is whether the status is one of the project's working statuses
 	// (Schema.WorkingStatuses).
 	Working bool `json:"working"`
-	// Stale is StaleClaim at the time of the response. It depends on the
-	// clock, so it is set by WithStale when the detail is served, never cached.
+	// Stale is whether the issue's activity is ActivityStale at the time of
+	// the response. It depends on the clock, so it is set by WithStale when
+	// the detail is served, never cached.
 	Stale bool `json:"stale"`
 }
 
-// WithStale returns a copy of d with Stale judged at now.
+// WithStale returns a copy of d with its Liveness and Stale judged at now.
 func (d IssueDetail) WithStale(now time.Time) *IssueDetail {
-	d.Stale = StaleClaim(d.Working, d.Updated, now)
+	d.judgedAt(now)
+	d.Stale = d.Activity == ActivityStale
 	return &d
 }
 
@@ -160,11 +184,24 @@ type IssueList struct {
 	Total  int           `json:"total"`
 }
 
+// WithActivity returns a copy of l with every issue's Liveness judged at now.
+// It leaves l unchanged, so a cached list stays as it was read.
+func (l IssueList) WithActivity(now time.Time) *IssueList {
+	issues := make([]ListedIssue, len(l.Issues))
+	copy(issues, l.Issues)
+	l.Issues = issues
+	for i := range l.Issues {
+		l.Issues[i].judgedAt(now)
+	}
+	return &l
+}
+
 // ListedIssue is an Issue as the list responses carry it.
 type ListedIssue struct {
 	Issue
-	// StatusSince is the time of the issue's most recent status_changed
-	// event; nil when it has none. It equals IssueTiming.StatusSince.
+	// StatusSince is the time of the issue's most recent move into a status:
+	// a status_changed or claimed event. Nil when it has none. It equals
+	// IssueTiming.StatusSince.
 	StatusSince *time.Time `json:"statusSince"`
 	// BlockedBy names the unresolved blockers DepCounts.BlockedBy counts, in
 	// id order; never nil. The detail lists blockers as Deps.BlockedBy instead:

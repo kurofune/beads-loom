@@ -160,6 +160,10 @@ describe('optimistic writes over a paged list cache', () => {
       blockedBy: [],
       parent: null,
       childStats: null,
+      lastActivity: null,
+      lease: { state: 'none', heartbeatAt: null, expiresAt: null },
+      activity: null,
+      isContainer: false,
     }) as Issue
 
   /** Populate the cache the way the app does — through `useIssues`, two pages

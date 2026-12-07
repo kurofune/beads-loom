@@ -357,7 +357,7 @@ func (s *Server) handleIssues(w http.ResponseWriter, r *http.Request) {
 		s.writeRegistryError(w, project, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, list)
+	writeJSON(w, http.StatusOK, list.WithActivity(time.Now()))
 }
 
 func (s *Server) handleIssue(w http.ResponseWriter, r *http.Request) {

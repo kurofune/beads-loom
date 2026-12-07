@@ -221,6 +221,10 @@ describe('the App with zero integrations registered', () => {
     blockedBy: [],
     parent: null,
     childStats: null,
+    lastActivity: null,
+    lease: { state: 'none', heartbeatAt: null, expiresAt: null },
+    activity: null,
+    isContainer: false,
   })
   const ISSUES: IssueList = {
     issues: [row('plain-1', 'open'), row('plain-2', 'open'), row('plain-3', 'in_progress')],

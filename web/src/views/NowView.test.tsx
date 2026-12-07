@@ -27,7 +27,11 @@ const entry = (project: string, id: string, status: string, stale = false): NowE
   project,
   issue: nowIssue(id, status),
   inStatusSince: minutesAgo(30),
+  lastActivity: minutesAgo(30),
+  lease: { state: 'none', heartbeatAt: null, expiresAt: null },
+  activity: stale ? 'stale' : 'active',
   stale,
+  isContainer: false,
 })
 
 const need = (project: string, id: string, status: string, reasons: NeedsYouEntry['reasons'], since: string) => ({

@@ -69,6 +69,10 @@ const issue = (id: string, parent: Issue['parent']): Issue => ({
   blockedBy: [],
   parent,
   childStats: null,
+  lastActivity: null,
+  lease: { state: 'none', heartbeatAt: null, expiresAt: null },
+  activity: null,
+  isContainer: false,
 })
 
 let root: Root | undefined

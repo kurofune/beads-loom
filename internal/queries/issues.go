@@ -229,7 +229,35 @@ func listIssues(ctx context.Context, db queryer, f Filter) (*IssueList, error) {
 	if err := hydrateBlockedBy(ctx, db, listed); err != nil {
 		return nil, err
 	}
+	if err := hydrateLiveness(ctx, db, listed, time.Now()); err != nil {
+		return nil, err
+	}
 	return &IssueList{Issues: listed, Total: total}, nil
+}
+
+func hydrateLiveness(ctx context.Context, db queryer, issues []ListedIssue, now time.Time) error {
+	if len(issues) == 0 {
+		return nil
+	}
+	schema, err := SchemaFor(ctx, db)
+	if err != nil {
+		return fmt.Errorf("load liveness: %w", err)
+	}
+	working := schema.WorkingStatuses()
+	var ids []string
+	for _, iss := range issues {
+		if slices.Contains(working, iss.Status) {
+			ids = append(ids, iss.ID)
+		}
+	}
+	leases, err := leasesFor(ctx, db, "issues", ids)
+	if err != nil {
+		return err
+	}
+	for i := range issues {
+		issues[i].workingFacts(slices.Contains(working, issues[i].Status), leases[issues[i].ID], now)
+	}
+	return nil
 }
 
 // hydrateBlockedBy fills BlockedBy on every issue with one query: the
@@ -269,8 +297,8 @@ func hydrateBlockedBy(ctx context.Context, db queryer, issues []ListedIssue) err
 }
 
 // hydrateStatusSince fills StatusSince on every issue with one query, by the
-// rule IssueTiming.StatusSince follows: the latest status_changed event,
-// whatever its old and new values hold.
+// rule IssueTiming.StatusSince follows: the latest status_changed or claimed
+// event, whatever its old and new values hold.
 func hydrateStatusSince(ctx context.Context, db queryer, issues []ListedIssue) error {
 	if len(issues) == 0 {
 		return nil
@@ -282,8 +310,8 @@ func hydrateStatusSince(ctx context.Context, db queryer, issues []ListedIssue) e
 		index[issues[i].ID] = &issues[i]
 	}
 
-	q := "SELECT issue_id, created_at FROM events WHERE event_type = '" + eventStatusChanged +
-		"' AND issue_id IN (" + placeholders(len(ids)) + ")"
+	q := "SELECT issue_id, created_at FROM events WHERE " + statusSinceEventIn("") +
+		" AND issue_id IN (" + placeholders(len(ids)) + ")"
 	rows, err := db.QueryContext(ctx, q, ids...)
 	if err != nil {
 		return fmt.Errorf("load status changes: %w", err)
@@ -562,7 +590,7 @@ func getIssue(ctx context.Context, q queryer, id string) (*IssueDetail, error) {
 	if d.Events, err = getEvents(ctx, q, "events", id); err != nil {
 		return nil, err
 	}
-	if err := fillTiming(ctx, q, &d); err != nil {
+	if err := fillTiming(ctx, q, &d, "issues"); err != nil {
 		return nil, err
 	}
 	return &d, nil
@@ -699,7 +727,7 @@ func getWisp(ctx context.Context, q queryer, id string) (*IssueDetail, error) {
 	if d.Events, err = getEvents(ctx, q, "wisp_events", id); err != nil {
 		return nil, err
 	}
-	if err := fillTiming(ctx, q, &d); err != nil {
+	if err := fillTiming(ctx, q, &d, "wisps"); err != nil {
 		return nil, err
 	}
 	return &d, nil
@@ -707,7 +735,7 @@ func getWisp(ctx context.Context, q queryer, id string) (*IssueDetail, error) {
 
 // fillTiming sums up d's own row and events, reading which statuses count as
 // working from the project's schema, and records whether d is in one of them.
-func fillTiming(ctx context.Context, q queryer, d *IssueDetail) error {
+func fillTiming(ctx context.Context, q queryer, d *IssueDetail, ownTable string) error {
 	schema, err := SchemaFor(ctx, q)
 	if err != nil {
 		return fmt.Errorf("get timing for %s: %w", d.ID, err)
@@ -715,6 +743,16 @@ func fillTiming(ctx context.Context, q queryer, d *IssueDetail) error {
 	working := schema.WorkingStatuses()
 	d.Timing = ComputeTiming(d.Status, d.Created, d.Closed, d.Events, working)
 	d.Working = slices.Contains(working, d.Status)
+
+	var lease Lease
+	if d.Working {
+		leases, err := leasesFor(ctx, q, ownTable, []string{d.ID})
+		if err != nil {
+			return fmt.Errorf("get lease for %s: %w", d.ID, err)
+		}
+		lease = leases[d.ID]
+	}
+	d.workingFacts(d.Working, lease, time.Now())
 	return nil
 }
 
