@@ -28,7 +28,7 @@ const project: Project = {
   writable: true,
   writeReason: '',
   integrations: { djinn: { capabilities: ['runs', 'evidence', 'dispatch'] } },
-  health: { ready: 1, inProgress: 0, blocked: 0, open: 3, total: 3 },
+  health: { ready: 1, inProgress: 0, blocked: 0, open: 3, notClosed: 3, total: 3 },
 }
 
 const issue = (values: Partial<Issue>): Issue => ({

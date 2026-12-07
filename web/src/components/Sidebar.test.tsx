@@ -50,11 +50,11 @@ const project = (name: string, source: Project['source']): Project => ({
   writable: true,
   writeReason: '',
   integrations: {},
-  health: { ready: 1, inProgress: 0, blocked: 0, open: 1, total: 1 },
+  health: { ready: 1, inProgress: 0, blocked: 0, open: 1, notClosed: 1, total: 1 },
 })
 
 describe('Sidebar project source', () => {
-  it('badges only automatically discovered projects', () => {
+  const renderRows = (projects: Project[]) => {
     const qc = new QueryClient()
     const container = document.createElement('div')
     const root = createRoot(container)
@@ -63,7 +63,7 @@ describe('Sidebar project source', () => {
         <QueryClientProvider client={qc}>
           <MemoryRouter initialEntries={['/alpha/backlog']}>
             <Sidebar
-              projects={[project('alpha', 'discovered'), project('beta', 'config')]}
+              projects={projects}
               loading={false}
               onReorder={() => undefined}
               currentProject=""
@@ -77,11 +77,46 @@ describe('Sidebar project source', () => {
         </QueryClientProvider>,
       )
     })
+    const row = (name: string) =>
+      [...container.querySelectorAll('nav[title="Drag to reorder"] a')].find((a) => a.textContent?.includes(name))
+    return { row, unmount: () => act(() => root.unmount()) }
+  }
 
-    const badges = [...container.querySelectorAll('[title="Discovered automatically — manage in Settings"]')]
-    expect(badges).toHaveLength(1)
-    expect(badges[0]?.textContent).toBe('auto')
-    act(() => root.unmount())
+  it('puts no auto badge on a discovered project', () => {
+    const { row, unmount } = renderRows([project('alpha', 'discovered'), project('beta', 'config')])
+    expect(row('alpha')?.textContent).not.toContain('auto')
+    expect(row('alpha')?.querySelector('[title*="Discovered automatically"]')).toBeNull()
+    unmount()
+  })
+
+  it('counts every bead that is not closed, so work in progress is not a zero', () => {
+    const { row, unmount } = renderRows([
+      {
+        ...project('alpha', 'config'),
+        health: { ready: 0, inProgress: 1, blocked: 0, open: 0, notClosed: 1, total: 3 },
+      },
+      {
+        ...project('beta', 'config'),
+        health: { ready: 2, inProgress: 3, blocked: 1, open: 4, notClosed: 9, total: 20 },
+      },
+    ])
+    const count = (name: string) => row(name)?.querySelector('[title$="not closed — open, in work or blocked"]')
+    expect(count('alpha')?.textContent).toBe('1')
+    expect(count('alpha')?.getAttribute('title')).toBe('1 not closed — open, in work or blocked')
+    expect(count('beta')?.textContent).toBe('9')
+    unmount()
+  })
+
+  it('names the three coloured numbers in one tooltip', () => {
+    const { row, unmount } = renderRows([
+      {
+        ...project('beta', 'config'),
+        health: { ready: 2, inProgress: 3, blocked: 1, open: 4, notClosed: 9, total: 20 },
+      },
+    ])
+    const numbers = row('beta')?.querySelector('[title="2 ready · 3 in work · 1 blocked"]')
+    expect(numbers?.textContent).toBe('231')
+    unmount()
   })
 
   it('opens a project on its Work view and marks the current project on any of its views', () => {
@@ -331,7 +366,7 @@ describe('Sidebar project groups', () => {
 
   const at = (name: string, open: number, inProgress = 0): Project => ({
     ...project(name, 'config'),
-    health: { ready: open, inProgress, blocked: 0, open, total: open + inProgress + 2 },
+    health: { ready: open, inProgress, blocked: 0, open, notClosed: open + inProgress, total: open + inProgress + 2 },
   })
   const down = (name: string): Project => ({
     ...project(name, 'config'),

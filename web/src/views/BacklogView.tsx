@@ -45,6 +45,7 @@ export function BacklogView({ projects }: { projects: Project[] }) {
   const [showClosed, setShowClosed] = useState(false)
   const [query, setQuery] = useState('')
   const [staleOnly, setStaleOnly] = useState(false)
+  const [readyOnly, setReadyOnly] = useState(false)
   const [hierarchy, setHierarchy] = useState<HierarchyMode>('all')
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
   const [focusIndex, setFocusIndex] = useState(-1)
@@ -72,7 +73,10 @@ export function BacklogView({ projects }: { projects: Project[] }) {
   } = useIssues(projectName, {
     includeClosed: showClosed,
     epic: epicId || undefined,
-    filter: noReceipt ? { noReceipt: true } : undefined,
+    filter: {
+      ...(noReceipt ? { noReceipt: true } : {}),
+      ...(readyOnly ? { ready: true } : {}),
+    },
     // Keep serving whatever we already have while the server is away; the
     // query simply stops refetching.
     enabled: reachable,
@@ -135,23 +139,38 @@ export function BacklogView({ projects }: { projects: Project[] }) {
   /** What the table is showing: the backlog, or a bd query's result set. */
   const source = raw ? (bdQuery.data?.issues ?? []) : issues
 
+  const readyFilteredByServer = !raw
   const filtered = useMemo(() => {
-    const base = staleOnly ? source.filter((i) => staleIds.has(i.id)) : source
+    const base = source.filter(
+      (i) =>
+        (!staleOnly || staleIds.has(i.id)) && (!readyOnly || readyFilteredByServer || i.ready),
+    )
     // In raw mode bd has already answered; a substring filter on top would be
     // a second, invisible predicate.
     return raw ? base : quickFilter(base, query)
-  }, [source, raw, query, staleOnly, staleIds])
+  }, [source, raw, query, staleOnly, staleIds, readyOnly, readyFilteredByServer])
   const scoped = useMemo(
     () => filterByHierarchy(filtered, hierarchy),
     [filtered, hierarchy],
   )
+  const readyHidesEpicAncestors = readyOnly && readyFilteredByServer && groupMode === 'epic'
+  const backlogWithoutReady = useIssues(projectName, {
+    includeClosed: showClosed,
+    epic: epicId || undefined,
+    filter: noReceipt ? { noReceipt: true } : {},
+    enabled: reachable && readyHidesEpicAncestors,
+  })
+  const ancestry = useMemo(
+    () => (readyHidesEpicAncestors ? [...backlogWithoutReady.issues, ...source] : source),
+    [readyHidesEpicAncestors, backlogWithoutReady.issues, source],
+  )
   const rows: Row[] = useMemo(
-    // `source`, not `scoped`, is the second argument: epic grouping resolves each
+    // `ancestry`, not `scoped`, is the second argument: epic grouping resolves each
     // row's epic from the whole page, and every filter above this line can remove
     // the epic rows while leaving their children on screen — "Leaves" removes
-    // every epic by definition.
-    () => toRows(groupIssues(scoped, groupMode, source), collapsed),
-    [scoped, source, groupMode, collapsed],
+    // every epic by definition, and the server's Ready drops every epic under way.
+    () => toRows(groupIssues(scoped, groupMode, ancestry), collapsed),
+    [scoped, ancestry, groupMode, collapsed],
   )
   /**
    * The three numbers the status line reconciles.
@@ -303,6 +322,7 @@ export function BacklogView({ projects }: { projects: Project[] }) {
       setGroupMode(view.group)
       setShowClosed(view.includeClosed)
       setStaleOnly(view.staleOnly)
+      setReadyOnly(view.readyOnly ?? false)
       setHierarchy(view.hierarchy ?? 'all')
     }
     const next = new URLSearchParams(urlParams)
@@ -440,6 +460,7 @@ export function BacklogView({ projects }: { projects: Project[] }) {
           group: groupMode,
           includeClosed: showClosed,
           staleOnly,
+          readyOnly,
           hierarchy,
         }}
       />
@@ -568,7 +589,7 @@ export function BacklogView({ projects }: { projects: Project[] }) {
       )
     }
 
-    if (rows.length === 0 && raw) {
+    if (rows.length === 0 && raw && source.length === 0) {
       return (
         <EmptyState
           title="No issues match that query"
@@ -580,6 +601,50 @@ export function BacklogView({ projects }: { projects: Project[] }) {
           action={
             <button type="button" className="btn" onClick={() => setQuery('')}>
               Back to the backlog
+            </button>
+          }
+        />
+      )
+    }
+
+    const narrowedTo = [readyOnly && 'ready', staleOnly && 'stale'].filter(Boolean).join(' and ')
+
+    if (rows.length === 0 && raw) {
+      return (
+        <EmptyState
+          title={`No ${narrowedTo} results`}
+          detail={
+            <>
+              <span className="mono">bd query {expression}</span>{' '}
+              {source.length === 1
+                ? `matched 1 issue, and it is not ${narrowedTo}.`
+                : `matched ${source.length} issues, and none of them is ${narrowedTo}.`}
+            </>
+          }
+          action={
+            <button
+              type="button"
+              className="btn"
+              onClick={() => {
+                setReadyOnly(false)
+                setStaleOnly(false)
+              }}
+            >
+              Show every result
+            </button>
+          }
+        />
+      )
+    }
+
+    if (rows.length === 0 && readyOnly && issues.length === 0) {
+      return (
+        <EmptyState
+          title="Nothing ready"
+          detail={<>No issue in this backlog can start now: each is waiting on something, deferred or already under way.</>}
+          action={
+            <button type="button" className="btn" onClick={() => setReadyOnly(false)}>
+              Show every issue
             </button>
           }
         />
@@ -603,14 +668,26 @@ export function BacklogView({ projects }: { projects: Project[] }) {
         />
       ) : (
         <EmptyState
-          title="No issues match"
+          title={readyOnly ? 'No ready issues match' : 'No issues match'}
           detail={
-            <>
-              Nothing in this backlog matches <span className="mono">{query}</span>.
-            </>
+            query ? (
+              <>
+                No {narrowedTo && `${narrowedTo} `}issue in this backlog matches{' '}
+                <span className="mono">{query}</span>.
+              </>
+            ) : (
+              <>No {readyOnly && 'ready '}issue in this backlog is stale.</>
+            )
           }
           action={
-            <button type="button" className="btn" onClick={() => setQuery('')}>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => {
+                setQuery('')
+                setStaleOnly(false)
+              }}
+            >
               Clear filter
             </button>
           }
@@ -693,7 +770,8 @@ export function BacklogView({ projects }: { projects: Project[] }) {
           onRetry={() => void stats.refetch()}
           staleCount={stale.data?.issues.length}
           onFilterStale={() => setStaleOnly((v) => !v)}
-          onFilterReady={() => setQuery('')}
+          onFilterReady={() => setReadyOnly((v) => !v)}
+          readyOnly={readyOnly}
         />
       )}
 

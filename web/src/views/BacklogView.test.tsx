@@ -8,7 +8,7 @@ import { qk } from '@/api/hooks'
 import type { Issue, IssueDetail, IssueList, Project } from '@/api/types'
 import { ToastProvider } from '@/components/Toast'
 import { IntegrationRoots } from '@/integrations'
-import { clearViews, saveView } from '@/lib/saved-views'
+import { clearViews, loadViews, saveView } from '@/lib/saved-views'
 import { BacklogView } from './BacklogView'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
@@ -43,7 +43,7 @@ const project: Project = {
   writable: true,
   writeReason: '',
   integrations: {},
-  health: { ready: 1, inProgress: 0, blocked: 0, open: 1, total: 1 },
+  health: { ready: 1, inProgress: 0, blocked: 0, open: 1, notClosed: 1, total: 1 },
 }
 
 const issue = (id: string, parent: Issue['parent']): Issue => ({
@@ -888,6 +888,251 @@ describe('BacklogView', () => {
     expect(container.querySelector('[data-row="scale-001.001"]')).not.toBeNull()
     expect(header()?.textContent).toContain('scale-001')
     expect(container.textContent).not.toContain('No epic')
+  })
+})
+
+describe('BacklogView ready filter', () => {
+  const readyButton = (container: HTMLElement) => {
+    const button = [...container.querySelectorAll('[data-testid="stats-strip"] button')].find((b) =>
+      b.textContent?.includes('ready'),
+    )
+    if (!(button instanceof HTMLButtonElement)) throw new Error('no ready count in the stats strip')
+    return button
+  }
+  const shownRows = (container: HTMLElement) =>
+    [...container.querySelectorAll('[data-row]')].map((row) => row.getAttribute('data-row'))
+  const settle = () =>
+    act(async () => {
+      await new Promise((resolve) => window.setTimeout(resolve, 20))
+    })
+  const click = async (button: HTMLButtonElement) => {
+    await act(async () => button.click())
+    await settle()
+  }
+  const buttonNamed = (container: HTMLElement, text: string) => {
+    const button = [...container.querySelectorAll('button')].find((b) => b.textContent === text)
+    if (!(button instanceof HTMLButtonElement)) throw new Error(`no button named ${text}`)
+    return button
+  }
+  const type = async (container: HTMLElement, text: string) => {
+    const search = container.querySelector<HTMLInputElement>('input[type="search"]')!
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+    await act(async () => {
+      setter.call(search, text)
+      search.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await settle()
+    return search
+  }
+
+  /**
+   * A backlog answered the way the server answers it: `ready` narrows the rows
+   * before the page is cut, and `total` counts what matched.
+   */
+  async function renderBacklogOf(all: Issue[], initial = '/loom-scale/backlog') {
+    vi.spyOn(api, 'issues').mockImplementation((_project, filter = {}) => {
+      const matching = filter.ready ? all.filter((i) => i.ready) : all
+      const offset = filter.offset ?? 0
+      return Promise.resolve({
+        issues: matching.slice(offset, offset + (filter.limit ?? matching.length)),
+        total: matching.length,
+      })
+    })
+    vi.spyOn(api, 'stats').mockResolvedValue({
+      byStatus: { open: all.length },
+      ready: all.filter((i) => i.ready).length,
+      depBlocked: 0,
+      closedLast7d: 0,
+    })
+    vi.spyOn(api, 'stale').mockResolvedValue({ issues: [], days: 14 })
+    vi.spyOn(api, 'issue').mockRejectedValue(new Error('not needed'))
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    client = qc
+    const container = document.createElement('div')
+    document.body.append(container)
+    root = createRoot(container)
+    await act(async () => {
+      root?.render(
+        <QueryClientProvider client={qc}>
+          <ToastProvider>
+            <IntegrationRoots>
+              <MemoryRouter initialEntries={[initial]}>
+                <Routes>
+                  <Route path="/:project/backlog" element={<BacklogView projects={[project]} />} />
+                </Routes>
+              </MemoryRouter>
+            </IntegrationRoots>
+          </ToastProvider>
+        </QueryClientProvider>,
+      )
+    })
+    await settle()
+    return container
+  }
+
+  const unready = (id: string): Issue => ({ ...issue(id, null), ready: false, notReady: 'deps' })
+
+  it('filters the list to ready issues and shows the filter as on, and a second click clears it', async () => {
+    const container = await renderBacklogOf([
+      issue('scale-1', null),
+      { ...unready('scale-2'), depCounts: { blockedBy: 1, blocks: 0 } },
+      { ...issue('scale-3', null), status: 'in_progress', ready: false },
+      issue('scale-4', null),
+    ])
+    expect(shownRows(container).sort()).toEqual(['scale-1', 'scale-2', 'scale-3', 'scale-4'])
+    expect(readyButton(container).getAttribute('aria-pressed')).toBe('false')
+
+    await click(readyButton(container))
+    expect(shownRows(container).sort()).toEqual(['scale-1', 'scale-4'])
+    expect(readyButton(container).getAttribute('aria-pressed')).toBe('true')
+
+    await click(readyButton(container))
+    expect(shownRows(container).sort()).toEqual(['scale-1', 'scale-2', 'scale-3', 'scale-4'])
+    expect(readyButton(container).getAttribute('aria-pressed')).toBe('false')
+  })
+
+  it('asks the server for ready issues, so a ready bead past the first page is shown', async () => {
+    const all = [
+      ...Array.from({ length: 200 }, (_, n) => unready(`scale-${String(n + 1).padStart(3, '0')}`)),
+      issue('scale-201', null),
+    ]
+    const container = await renderBacklogOf(all)
+    expect(shownRows(container)).toHaveLength(200)
+    expect(shownRows(container)).not.toContain('scale-201')
+    expect(readyButton(container).textContent).toContain('1')
+
+    await click(readyButton(container))
+    expect(api.issues).toHaveBeenLastCalledWith('loom-scale', { ready: true, limit: 200 })
+    expect(shownRows(container)).toEqual(['scale-201'])
+    expect(container.textContent).not.toContain('Nothing ready')
+  })
+
+  it('keeps a ready task under its in-progress epic when grouped by epic', async () => {
+    const epic: Issue = {
+      ...issue('scale-ep', null),
+      title: 'Scale epic',
+      type: 'epic',
+      status: 'in_progress',
+      ready: false,
+    }
+    const container = await renderBacklogOf([
+      epic,
+      issue('scale-1', { id: 'scale-ep', title: 'Scale epic' }),
+      { ...unready('scale-2'), parent: { id: 'scale-ep', title: 'Scale epic' } },
+    ])
+    await click(buttonNamed(container, 'Epic'))
+    const epicHeader = () =>
+      [...container.querySelectorAll('button[aria-expanded]')].find((b) =>
+        b.textContent?.includes('Scale epic'),
+      )
+    expect(epicHeader()).toBeDefined()
+
+    await click(readyButton(container))
+    expect(shownRows(container)).toEqual(['scale-1'])
+    expect(epicHeader()?.textContent).toContain('scale-ep')
+    expect(container.textContent).not.toContain('No epic')
+  })
+
+  it('leaves the search text alone when the ready filter is toggled', async () => {
+    const container = await renderBacklogOf([issue('scale-1', null), unready('scale-2')])
+    const search = await type(container, 'scale')
+
+    await click(readyButton(container))
+    expect(search.value).toBe('scale')
+    expect(shownRows(container)).toEqual(['scale-1'])
+  })
+
+  it('says nothing is ready, and offers the way back, when the backlog has no ready issue', async () => {
+    const container = await renderBacklogOf([unready('scale-2')])
+    await click(readyButton(container))
+    expect(shownRows(container)).toEqual([])
+    expect(container.textContent).toContain('Nothing ready')
+    expect(container.textContent).not.toContain('No issues match')
+
+    await click(buttonNamed(container, 'Show every issue'))
+    expect(shownRows(container)).toEqual(['scale-2'])
+    expect(readyButton(container).getAttribute('aria-pressed')).toBe('false')
+  })
+
+  it('blames the search, not readiness, when ready issues exist but none matches the text', async () => {
+    const container = await renderBacklogOf([issue('scale-1', null), unready('scale-2')])
+    await click(readyButton(container))
+    await type(container, 'no-such-id')
+
+    expect(shownRows(container)).toEqual([])
+    expect(container.textContent).not.toContain('Nothing ready')
+    expect(container.textContent).toContain('No ready issues match')
+    expect(container.textContent).toContain('no-such-id')
+
+    await click(buttonNamed(container, 'Clear filter'))
+    expect(shownRows(container)).toEqual(['scale-1'])
+    expect(readyButton(container).getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('in bd query mode, says the results exist but none is ready, and brings them back', async () => {
+    vi.spyOn(api, 'query').mockResolvedValue({
+      issues: [unready('scale-2'), unready('scale-3')],
+      total: 2,
+      query: 'status=open',
+    })
+    const container = await renderBacklogOf([issue('scale-1', null), unready('scale-2'), unready('scale-3')])
+    await type(container, '>status=open')
+    expect(shownRows(container).sort()).toEqual(['scale-2', 'scale-3'])
+
+    await click(readyButton(container))
+    expect(shownRows(container)).toEqual([])
+    expect(container.textContent).not.toContain('returned nothing')
+    expect(container.textContent).toContain('matched 2 issues, and none of them is ready')
+
+    await click(buttonNamed(container, 'Show every result'))
+    expect(shownRows(container).sort()).toEqual(['scale-2', 'scale-3'])
+    expect(readyButton(container).getAttribute('aria-pressed')).toBe('false')
+  })
+
+  it('keeps only the ready issues of a bd query result while the filter is on', async () => {
+    vi.spyOn(api, 'query').mockResolvedValue({
+      issues: [issue('scale-1', null), unready('scale-2')],
+      total: 2,
+      query: 'status=open',
+    })
+    const container = await renderBacklogOf([issue('scale-1', null), unready('scale-2')])
+    await type(container, '>status=open')
+    await click(readyButton(container))
+    expect(shownRows(container)).toEqual(['scale-1'])
+  })
+
+  it('saves the ready filter with a view and restores it when the view is opened', async () => {
+    clearViews(project.name)
+    const container = await renderBacklogOf([issue('scale-1', null), unready('scale-2')])
+    const save = buttonNamed(container, 'Save view')
+    expect(save.disabled).toBe(true)
+
+    await click(readyButton(container))
+    expect(save.disabled).toBe(false)
+
+    saveView(project.name, {
+      name: 'Ready now',
+      query: '',
+      raw: false,
+      group: 'status',
+      includeClosed: false,
+      staleOnly: false,
+      readyOnly: true,
+      hierarchy: 'all',
+    })
+    const id = loadViews(project.name)[0]!.id
+    if (root) act(() => root?.unmount())
+    document.body.replaceChildren()
+
+    const reopened = await renderBacklogOf(
+      [issue('scale-1', null), unready('scale-2')],
+      `/loom-scale/backlog?view=${id}`,
+    )
+    await settle()
+    expect(readyButton(reopened).getAttribute('aria-pressed')).toBe('true')
+    expect(shownRows(reopened)).toEqual(['scale-1'])
+    clearViews(project.name)
   })
 })
 

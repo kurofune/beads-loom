@@ -542,7 +542,8 @@ function healthOf(issues: Issue[]): Project['health'] {
     ready: issues.filter((i) => i.ready).length,
     inProgress: issues.filter((i) => i.status === 'in_progress').length,
     blocked: issues.filter((i) => i.status === 'blocked').length,
-    open: issues.filter((i) => i.status !== 'closed').length,
+    open: issues.filter((i) => i.status === 'open').length,
+    notClosed: issues.filter((i) => i.status !== 'closed').length,
     total: issues.length,
   }
 }
@@ -599,7 +600,7 @@ const PROJECTS: Project[] = [
         reasons: { dispatch: 'the summoner binary was not found on PATH; install it to dispatch from Loom' },
       },
     },
-    health: { ready: 0, inProgress: 0, blocked: 0, open: 0, total: 0 },
+    health: { ready: 0, inProgress: 0, blocked: 0, open: 0, notClosed: 0, total: 0 },
   },
 ]
 
@@ -1460,10 +1461,11 @@ export const mockClient: LoomClient = {
     const all = BY_PROJECT[project]
     if (!all) return Promise.reject(new Error(`unknown project ${project}`))
     const wanted = filter.status?.split(',').filter(Boolean)
-    const matching = wanted?.length
+    const byStatus = wanted?.length
       ? all.filter((i) => wanted.includes(i.status))
       : // Matches the backend default: closed is excluded unless asked for.
         all.filter((i) => filter.includeClosed || i.status !== 'closed')
+    const matching = filter.ready ? byStatus.filter((i) => i.ready) : byStatus
     // `total` counts what matches, and the page is cut from it — the backend's
     // countSelect ignores LIMIT/OFFSET but not the WHERE clause. A mock that
     // reported `all.length` against a closed-excluding page would show the

@@ -56,7 +56,7 @@ const project: Project = {
   writable: true,
   writeReason: '',
   integrations: {},
-  health: { ready: 2, inProgress: 0, blocked: 1, open: 3, total: 3 },
+  health: { ready: 2, inProgress: 0, blocked: 1, open: 3, notClosed: 3, total: 3 },
 }
 
 const initiative = (id: string, values: Partial<Initiative> = {}): Initiative => ({

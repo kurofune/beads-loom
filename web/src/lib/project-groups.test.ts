@@ -16,6 +16,7 @@ const counts = (open: number, inProgress: number): ProjectHealth => ({
   inProgress,
   blocked: 0,
   open,
+  notClosed: open + inProgress,
   total: open + inProgress + 3,
 })
 

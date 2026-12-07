@@ -136,18 +136,15 @@ function ProjectRow({
             >
               {project.name}
             </span>
-            {project.source === 'discovered' && (
-              <span
-                className="mono shrink-0 rounded-xs bg-raised px-1 py-px text-[9px] text-faint"
-                title="Discovered automatically — manage in Settings"
-              >
-                auto
-              </span>
-            )}
             <ProjectBadges project={project} placement="sidebar" />
             <ReadOnlyBadge project={project} />
             {reachable && health ? (
-              <span className="mono text-[10.5px] text-faint">{health.open}</span>
+              <span
+                className="mono text-[10.5px] text-faint"
+                title={`${health.notClosed} not closed — open, in work or blocked`}
+              >
+                {health.notClosed}
+              </span>
             ) : (
               <span className="chip" data-tone="warn" title={reason}>
                 off
@@ -174,23 +171,14 @@ function ProjectRow({
           {reachable && health && (
             <span className="mt-1.5 flex items-center gap-2">
               <HealthBar health={health} />
-              <span className="mono flex shrink-0 items-center gap-1.5 text-[10px]">
-                <span style={{ color: 'var(--accent)' }} title={`${health.ready} ready`}>
-                  {health.ready}
-                </span>
-                <span
-                  style={{ color: 'var(--status-in-progress)' }}
-                  title={`${health.inProgress} in progress`}
-                >
-                  {health.inProgress}
-                </span>
+              <span
+                className="mono flex shrink-0 items-center gap-1.5 text-[10px]"
+                title={`${health.ready} ready · ${health.inProgress} in work · ${health.blocked} blocked`}
+              >
+                <span style={{ color: 'var(--accent)' }}>{health.ready}</span>
+                <span style={{ color: 'var(--status-in-progress)' }}>{health.inProgress}</span>
                 {health.blocked > 0 && (
-                  <span
-                    style={{ color: 'var(--status-blocked)' }}
-                    title={`${health.blocked} blocked`}
-                  >
-                    {health.blocked}
-                  </span>
+                  <span style={{ color: 'var(--status-blocked)' }}>{health.blocked}</span>
                 )}
               </span>
             </span>

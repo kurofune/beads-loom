@@ -2,7 +2,7 @@
 
 **Mode:** post-launch.
 **Goal:** keep Loom working for any beads user: public CI green, review follow-ups worked down.
-**Last change:** lm-wsu: the sweep reads its dismissal rows over SQL inside its database read and runs no bd, so `GET /sweep` answers on an embedded-Dolt project instead of timing out on its own lock, a busy store still answers 503 with Retry-After, and the open, SQL and git reads share one 30s deadline; no other handler runs bd inside `registry.Do`.
+**Last change:** lm-oma: Backlog's ready count toggles a ready-only filter shown pressed; the sidebar's project number is `health.notClosed` (every bead not closed — `open` counts status open only) and its coloured numbers share one tooltip; the sidebar's auto badge and Settings' theme contributor notes are gone; Now states projects not counted once, in its header, merging /now's and /shipped's skipped lists, and opens them with reasons.
 
 ## State
 

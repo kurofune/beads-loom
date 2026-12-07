@@ -24,8 +24,7 @@ import { NOW_SECTION } from './nowSections'
 export const shippedKey = (project: string, id: string) => `${project}/${id}`
 
 const NOTHING_DRAWN: ShippedProjectGroup[] = []
-
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+const NOTHING_SKIPPED: string[] = []
 
 /**
  * Shipped — what closed in the chosen window, grouped by project and epic,
@@ -39,13 +38,16 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
  * or by Now when it passes `expanded`, so the minute poll never folds a ticket
  * the owner is reading. Now also walks the rows with the keyboard: it is told
  * the rows on screen, in drawn order, through `onGroups` (none while an error
- * stands in for them), and passes the highlighted row's key.
+ * stands in for them), and passes the highlighted row's key. The projects this
+ * answer could not read go to Now through `onSkipped`, which states them once
+ * in its header.
  */
 export function NowShipped({
   now,
   onOpenIssue,
   onCount,
   onGroups,
+  onSkipped,
   expanded: heldExpanded,
   onToggle,
   focusKey = null,
@@ -58,6 +60,8 @@ export function NowShipped({
   onCount?: (count: string | null) => void
   /** Told the tickets grouped as drawn, as they change. */
   onGroups?: (groups: ShippedProjectGroup[]) => void
+  /** Told the projects this answer could not read, as they change. Now states them. */
+  onSkipped?: (projects: string[]) => void
   /** Expanded tickets by shippedKey, when the caller holds them. */
   expanded?: ReadonlySet<string>
   onToggle?: (key: string) => void
@@ -90,7 +94,7 @@ export function NowShipped({
 
   const data = query.data
   const tickets = data?.tickets ?? []
-  const skipped = data?.skipped ?? []
+  const skipped = data?.skipped ?? NOTHING_SKIPPED
   const commitsFailed = new Set(data?.commitsFailed ?? [])
   const count = data ? `${tickets.length}${data.more ? '+' : ''}` : null
   const groups = useMemo(() => groupShipped(data?.tickets ?? []), [data])
@@ -98,6 +102,7 @@ export function NowShipped({
 
   useEffect(() => onCount?.(count), [onCount, count])
   useEffect(() => onGroups?.(drawn), [onGroups, drawn])
+  useEffect(() => onSkipped?.(skipped), [onSkipped, skipped])
 
   return (
     <section id={NOW_SECTION.shipped} tabIndex={-1} className="mb-5 outline-none" aria-labelledby="now-shipped" data-section="shipped">
@@ -111,15 +116,6 @@ export function NowShipped({
           </span>
         }
       >
-        {skipped.length > 0 && (
-          <span
-            className="chip shrink-0"
-            data-tone="warn"
-            title={`Could not be read, so excluded from Shipped: ${skipped.join(', ')}`}
-          >
-            {plural(skipped.length, 'project', 'projects')} not counted
-          </span>
-        )}
         <div className="flex shrink-0 items-center gap-1.5" role="group" aria-label="Shipped window">
           {SHIPPED_WINDOWS.map((w) => {
             const active = w.id === chosen

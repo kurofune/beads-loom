@@ -824,3 +824,48 @@ describe('NowView', () => {
     expect(row('forge-2').textContent).not.toContain('in_progress')
   })
 })
+
+describe('NowView: projects not counted', () => {
+  const down: Project = { ...testProject('mill'), reachable: false, reason: 'dial tcp 127.0.0.1:3309: connect: connection refused', health: null }
+  const notCounted = () => view?.container.querySelector<HTMLButtonElement>('header [data-not-counted]') ?? null
+
+  it('states the projects left out once, in the page header, counting each project once', async () => {
+    await renderNow(
+      { entries: [], needsYou: [], skipped: ['mill'] },
+      { '/api/shipped': () => ({ status: 200, body: { tickets: [], since: null, more: false, skipped: ['forge', 'mill'], commitsFailed: [] } }) },
+      [forge, loom, down],
+    )
+    await until(() => notCounted()?.textContent === '2 projects not counted')
+    expect(view!.container.textContent?.match(/not counted/g)).toHaveLength(1)
+    expect(notCounted()!.tagName).toBe('BUTTON')
+    expect(notCounted()!.getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('opens the list of those projects with each one’s reason, and closes it again', async () => {
+    await renderNow(
+      { entries: [], needsYou: [], skipped: ['mill'] },
+      { '/api/shipped': () => ({ status: 200, body: { tickets: [], since: null, more: false, skipped: ['forge', 'mill'], commitsFailed: [] } }) },
+      [forge, loom, down],
+    )
+    await until(() => notCounted()?.textContent === '2 projects not counted')
+    expect(dialog()).toBeNull()
+
+    await click(notCounted()!)
+    expect(dialog()).not.toBeNull()
+    expect(notCounted()!.getAttribute('aria-expanded')).toBe('true')
+    const items = [...dialog()!.querySelectorAll('li')].map((li) => li.textContent)
+    expect(items).toEqual([
+      'forgeCould not be read just now, so it is missing from Shipped',
+      'millUnreachable — dial tcp 127.0.0.1:3309: connect: connection refused',
+    ])
+
+    await click(buttonIn(dialog(), 'Close'))
+    expect(dialog()).toBeNull()
+  })
+
+  it('says nothing about coverage when every project was read', async () => {
+    await renderNow({ entries: [], needsYou: [], skipped: [] })
+    expect(notCounted()).toBeNull()
+    expect(view!.container.textContent).not.toContain('not counted')
+  })
+})

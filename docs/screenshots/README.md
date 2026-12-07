@@ -130,3 +130,46 @@ bd 1.3.4) with real git history. One finding had been dismissed through the API 
 | File | Shows |
 |---|---|
 | `sweep-embedded.png` | `/demo/sweep` after Sweep again: three untracked commits, and the empty-ac-close finding dismissed through the API hidden, its dismissal read over SQL. The same sweep while another process held the store's lock answered 503 with `Retry-After: 1` in 1.5s; the first lm-wsu binary answered 500 `bd kv list --json timed out` after 30s |
+
+## `lm-oma/` — Backlog's ready filter, one "not counted" on Now, no contributor text in Settings
+
+Captured with Playwright (headless Chromium, 1440×900) against `npm run dev:mock`;
+each `before-` shot is the parent commit served the same way.
+
+| File | Shows |
+|---|---|
+| `before-backlog-ready-on.png` | `/loom/backlog` after clicking `5 ready`: the list is unchanged, 20 of 20 |
+| `after-backlog-ready-on.png` | The same click now filters to the 5 ready issues (`5 of 20 issues`) and the count is drawn pressed; a second click shows all 20 again |
+| `before-now.png` | `/now` says `1 project not counted` twice: the page header and the Shipped bar |
+| `after-now.png` | Once, in the page header |
+| `after-now-not-counted-open.png` | That statement clicked: the list of projects left out, each with its reason |
+| `before-settings.png` | Settings' Theme section carrying the `<html data-theme>` and "Adding a theme is data-only" notes |
+| `after-settings.png` | Theme with only what the reader needs; the contributor notes live in `web/src/themes/README.md` |
+
+### `lm-oma/` second round — the ready filter runs in the server, before paging
+
+Captured with Playwright (headless Chromium, 1440×900) against a built `loom`
+binary serving one throwaway `bd init` project (embedded Dolt, bd 1.3.4): 200
+P1 beads waiting on a deferred one, and a single ready P4 bead that sorts 202nd,
+past the first page of 200. Each `before-` shot is the first-round commit's binary.
+
+| File | Shows |
+|---|---|
+| `before-backlog-ready-later-page.png` | `1 ready` clicked: the filter ran over the 200 loaded rows only and said `Nothing ready` |
+| `after-backlog-ready-later-page.png` | The same click asks `/issues?ready=true`: the one ready bead, `1 issue` |
+| `after-backlog-ready-search-miss.png` | Ready on and a search for `no-such-id`: `No ready issues match`, and Clear filter keeps Ready on and brings the bead back |
+| `after-backlog-raw-none-ready.png` | `>id=demo-999` with Ready on: bd's one result is named and not ready, with Show every result, instead of "returned nothing" |
+
+### `lm-oma/` third round — Ready keeps each task under its epic
+
+Captured with Playwright (headless Chromium shell, 1440×900) against a built
+`loom` binary serving one throwaway `bd init` project (bd 1.3.4): an epic
+`Checkout rework` in progress with one ready child and one child blocked by it,
+plus a ready task with no parent. Grouped by Epic. The `before-` shot is the
+second-round commit's binary.
+
+| File | Shows |
+|---|---|
+| `after-backlog-epic-group-ready-off.png` | Ready off: three rows under `Checkout rework`, one under `No epic` |
+| `before-backlog-ready-epic-group.png` | `2 ready` clicked: the server drops the in-progress epic, so `Wire the payment form` falls into `No epic` |
+| `after-backlog-ready-epic-group.png` | The same click: `Wire the payment form` stays under `Checkout rework`, ancestry read from the backlog Ready-off shows |

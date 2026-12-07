@@ -463,7 +463,7 @@ func (s *Server) writeRegistryError(w http.ResponseWriter, project string, err e
 // unfiltered page with 200 is worse than an error (review finding N7).
 var knownIssueParams = map[string]bool{
 	"status": true, "type": true, "label": true, "assignee": true,
-	"q": true, "sort": true, "includeClosed": true, "epic": true, "noReceipt": true,
+	"q": true, "sort": true, "includeClosed": true, "epic": true, "noReceipt": true, "ready": true,
 	"priority": true, "priorityMin": true, "priorityMax": true,
 	"limit": true, "offset": true,
 }
@@ -503,6 +503,13 @@ func filterFromQuery(r *http.Request) (queries.Filter, error) {
 			return f, errInvalid("noReceipt", v, "expected true or false")
 		}
 		f.NoReceipt = b
+	}
+	if v := strings.TrimSpace(q.Get("ready")); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return f, errInvalid("ready", v, "expected true or false")
+		}
+		f.Ready = b
 	}
 
 	// priority accepts either an explicit list (priority=0,1) or a range

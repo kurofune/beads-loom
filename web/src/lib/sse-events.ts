@@ -74,6 +74,7 @@ function isHealth(value: unknown): value is ProjectHealth {
     typeof h.inProgress === 'number' &&
     typeof h.blocked === 'number' &&
     typeof h.open === 'number' &&
+    typeof h.notClosed === 'number' &&
     typeof h.total === 'number'
   )
 }

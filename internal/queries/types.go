@@ -268,7 +268,11 @@ type Health struct {
 	// "blocked" status.
 	Blocked int `json:"blocked"`
 	Open    int `json:"open"`
-	Total   int `json:"total"`
+	// NotClosed is every visible bead whose status is not closed: open, in
+	// progress, blocked, deferred and the rest. Open counts status open only,
+	// so a project with all its work in progress reads zero there.
+	NotClosed int `json:"notClosed"`
+	Total     int `json:"total"`
 }
 
 // Health derives the project-switcher rollup from a Stats result.
@@ -282,6 +286,7 @@ func (s Stats) Health() Health {
 		InProgress: s.ByStatus[StatusInProgress],
 		Blocked:    s.DepBlocked,
 		Open:       s.ByStatus[StatusOpen],
+		NotClosed:  total - s.ByStatus[StatusClosed],
 		Total:      total,
 	}
 }

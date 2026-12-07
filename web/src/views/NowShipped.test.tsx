@@ -305,10 +305,13 @@ describe('Now: Shipped', () => {
     expect(words()).toBe('in the last 7 days')
   })
 
-  it('says when the cap cut the list and names projects it could not read', async () => {
+  it('says when the cap cut the list, and leaves the projects it could not read to the page header', async () => {
     await renderNow(shipped([ticket('loom', 'loom-1', 1)], { more: true, skipped: ['forge'] }))
     expect(shippedSection()!.querySelector('[data-count]')?.textContent).toBe('1+')
     expect(shippedSection()!.textContent).toContain('more closed in this window')
-    expect(shippedSection()!.textContent).toContain('1 project not counted')
+    expect(shippedSection()!.textContent).not.toContain('not counted')
+    await until(() => Boolean(view!.container.querySelector('header [data-not-counted]')))
+    expect(view!.container.querySelector('header [data-not-counted]')?.textContent).toBe('1 project not counted')
+    expect(view!.container.textContent?.match(/not counted/g)).toHaveLength(1)
   })
 })

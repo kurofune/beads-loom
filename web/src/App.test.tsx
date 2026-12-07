@@ -474,6 +474,16 @@ describe('opening on Now (lm-jrg)', () => {
     },
   )
 
+  it('keeps contributor notes out of the Theme setting', async () => {
+    await mountApp(withProjects(), '/settings')
+    await until(() => [...container.querySelectorAll('h2')].some((h) => h.textContent === 'Theme'))
+    const theme = [...container.querySelectorAll('section')].find((s) => s.querySelector('h2')?.textContent === 'Theme')
+
+    expect(theme?.textContent).not.toContain('data-theme')
+    expect(theme?.textContent).not.toContain('data-only')
+    expect(theme?.textContent).not.toContain('README')
+  })
+
   it('marks the project current in the sidebar on any of its views, not only Work', async () => {
     await mountApp(withProjects(), '/alpha/board')
     await until(() => projectLink('alpha') !== undefined)

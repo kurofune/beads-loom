@@ -88,6 +88,16 @@ func TestFilterFromQuery(t *testing.T) {
 			want:  queries.Filter{Epic: "loom-g1v", NoReceipt: true},
 		},
 		{
+			name:  "ready only",
+			query: "ready=true",
+			want:  queries.Filter{Ready: true},
+		},
+		{
+			name:    "bad ready",
+			query:   "ready=maybe",
+			wantErr: "invalid ready",
+		},
+		{
 			name:    "bad includeClosed",
 			query:   "includeClosed=maybe",
 			wantErr: "invalid includeClosed",

@@ -82,7 +82,10 @@ export interface ProjectHealth {
   ready: number
   inProgress: number
   blocked: number
+  /** Status `open` only — in-progress and blocked work is not in it. */
   open: number
+  /** Every bead whose status is not closed. Truth: internal/queries/types.go Health. */
+  notClosed: number
   total: number
 }
 
@@ -516,6 +519,8 @@ export interface IssueFilter {
   epic?: string
   /** Closed issues missing acceptance criteria or a close reason. */
   noReceipt?: boolean
+  /** Only the ready frontier — the same set Stats.ready counts. */
+  ready?: boolean
   limit?: number
   offset?: number
   sort?: 'priority' | 'created' | 'updated'

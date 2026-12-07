@@ -146,7 +146,16 @@ describe('matchesView', () => {
     expect(matchesView(view, input({ group: 'priority' }))).toBe(false)
     expect(matchesView(view, input({ includeClosed: true }))).toBe(false)
     expect(matchesView(view, input({ staleOnly: true }))).toBe(false)
+    expect(matchesView(view, input({ readyOnly: true }))).toBe(false)
     expect(matchesView(view, input({ raw: true }))).toBe(false)
+  })
+
+  it('reads a view saved before the ready filter existed as not ready-only', () => {
+    saveView('loom', input())
+    const legacy = loadViews('loom')[0]!
+    expect(legacy.readyOnly).toBeUndefined()
+    expect(matchesView(legacy, input({ readyOnly: false }))).toBe(true)
+    expect(matchesView(legacy, input({ readyOnly: true }))).toBe(false)
   })
 
   it('distinguishes a top-level lens from all issues', () => {
@@ -185,6 +194,10 @@ describe('describeView', () => {
     expect(text).toContain('grouped by priority')
     expect(text).toContain('including closed')
     expect(text).toContain('stale only')
+  })
+
+  it('mentions the ready filter', () => {
+    expect(describeView(view({ query: '', readyOnly: true }))).toBe('ready only')
   })
 
   it('mentions hierarchy lenses only when set', () => {

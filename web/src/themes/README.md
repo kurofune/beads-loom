@@ -24,6 +24,11 @@ far its chroma was cut to stay inside).
 
 That is the claim this document exists to make checkable.
 
+The chosen theme is applied as `<html data-theme="…">` and remembered in
+`localStorage`; on first run, with nothing stored, Loom follows the OS's
+light/dark setting. Adding a theme is data-only — see
+[Adding a theme](#adding-a-theme).
+
 ---
 
 ## The rule components obey

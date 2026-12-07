@@ -49,18 +49,8 @@ export function SettingsView({
 
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-[720px] px-6 py-6">
-          <Section
-            legend="Theme"
-            note="Applied to <html data-theme> and remembered here. First run follows your OS setting."
-          >
+          <Section legend="Theme" note="Remembered in this browser. First run follows your OS setting.">
             <ThemeChoice theme={theme} onSetTheme={onSetTheme} />
-            <p className="mt-2 text-[11px] leading-relaxed text-faint">
-              Adding a theme is data-only — one CSS file in{' '}
-              <span className="mono">web/src/themes</span> assigning the same tokens under a new{' '}
-              <span className="mono">[data-theme]</span> selector, plus one entry in{' '}
-              <span className="mono">THEMES</span>. See{' '}
-              <span className="mono">web/src/themes/README.md</span>.
-            </p>
           </Section>
 
           <Section

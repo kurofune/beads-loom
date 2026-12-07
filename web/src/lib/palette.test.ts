@@ -101,7 +101,7 @@ const project = (name: string, over: Partial<Project> = {}): Project =>
     reachable: true,
     reason: '',
     integrations: {},
-    health: { ready: 1, inProgress: 0, blocked: 0, open: 4, total: 9 },
+    health: { ready: 1, inProgress: 0, blocked: 0, open: 4, notClosed: 4, total: 9 },
     ...over,
   }) as Project
 

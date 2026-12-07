@@ -7,6 +7,7 @@ import { qk, useWriteBlock } from '@/api/hooks'
 import type { NeedsYouEntry, NeedsYouReason, NowEntry, NowIssue, NowResponse, Project } from '@/api/types'
 import { BacklogSkeleton, ErrorState } from '@/components/states'
 import { CloseDialog } from '@/components/CloseDialog'
+import { Dialog } from '@/components/Dialog'
 import { useInteractionLock } from '@/components/Live'
 import { Assignee, PriorityBadge, StatusDot } from '@/components/primitives'
 import { ProjectBadges } from '@/components/ProjectBadges'
@@ -66,10 +67,12 @@ export function NowView({ projects }: { projects: Project[] }) {
   const [closing, setClosing] = useState<StaleClaim | null>(null)
   const [shippedCount, setShippedCount] = useState<string | null>(null)
   const [shippedGroups, setShippedGroups] = useState<ShippedProjectGroup[]>([])
+  const [shippedSkipped, setShippedSkipped] = useState<string[]>([])
+  const [showingUncounted, setShowingUncounted] = useState(false)
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
   const [focusKey, setFocusKey] = useState<string | null>(null)
   const overlayOpen = useOverlayOpen()
-  useInteractionLock(closing !== null)
+  useInteractionLock(closing !== null || showingUncounted)
   const stopReleasing = useCallback(() => setReleasing(null), [])
   const stopClosing = useCallback(() => setClosing(null), [])
 
@@ -77,9 +80,9 @@ export function NowView({ projects }: { projects: Project[] }) {
     queryKey: qk.now,
     queryFn: () => api.now(),
     // Cross-project, so no single db-invalidated covers it; a slow poll is the
-    // honest mechanism here. Held while a release or close is being confirmed,
-    // so the rows do not move under the dialog.
-    refetchInterval: releasing || closing ? false : 20_000,
+    // honest mechanism here. Held while a dialog is up, so the rows do not move
+    // under it.
+    refetchInterval: releasing || closing || showingUncounted ? false : 20_000,
     staleTime: 10_000,
   })
 
@@ -141,7 +144,7 @@ export function NowView({ projects }: { projects: Project[] }) {
             if (!isTyping(event.target)) setFocusKey(null)
           },
         },
-    releasing === null && closing === null && !overlayOpen,
+    releasing === null && closing === null && !showingUncounted && !overlayOpen,
   )
 
   useLayoutEffect(() => {
@@ -157,9 +160,16 @@ export function NowView({ projects }: { projects: Project[] }) {
     />
   )
 
+  const uncounted = notCounted(projects, data?.skipped ?? [], shippedSkipped)
+  const anyUncounted = uncounted.length > 0
+  useEffect(() => {
+    if (!anyUncounted) setShowingUncounted(false)
+  }, [anyUncounted])
+  const frame = { uncounted, showing: showingUncounted && anyUncounted, onShow: setShowingUncounted }
+
   if (query.isLoading) {
     return (
-      <Frame>
+      <Frame {...frame}>
         <BacklogSkeleton />
         {dialog}
         {sheetPanel}
@@ -168,7 +178,7 @@ export function NowView({ projects }: { projects: Project[] }) {
   }
   if (query.error) {
     return (
-      <Frame>
+      <Frame {...frame}>
         <ErrorState error={query.error} onRetry={() => void query.refetch()} />
         {dialog}
         {sheetPanel}
@@ -187,7 +197,7 @@ export function NowView({ projects }: { projects: Project[] }) {
   }
 
   return (
-    <Frame skipped={data?.skipped ?? []}>
+    <Frame {...frame}>
       <div className="flex h-full flex-col">
         <SectionCounts
           counts={[
@@ -203,6 +213,7 @@ export function NowView({ projects }: { projects: Project[] }) {
             now={now}
             onCount={setShippedCount}
             onGroups={setShippedGroups}
+            onSkipped={setShippedSkipped}
             expanded={expanded}
             onToggle={toggleShipped}
             focusKey={focusKey}
@@ -257,7 +268,41 @@ function rowElement(key: string): Element | null {
   return null
 }
 
-function Frame({ children, skipped = [] }: { children: React.ReactNode; skipped?: string[] }) {
+interface Uncounted {
+  name: string
+  reason: string
+}
+
+function notCounted(projects: Project[], nowSkipped: string[], shippedSkipped: string[]): Uncounted[] {
+  const fromNow = new Set(nowSkipped)
+  const fromShipped = new Set(shippedSkipped)
+  return [...new Set([...nowSkipped, ...shippedSkipped])].sort().map((name) => {
+    const project = projects.find((p) => p.name === name)
+    if (!project || !project.reachable) {
+      return { name, reason: `Unreachable — ${project?.reason || 'its server did not answer'}` }
+    }
+    const missing = !fromShipped.has(name)
+      ? 'Asked of you, In work and Stale claims'
+      : !fromNow.has(name)
+        ? 'Shipped'
+        : 'every list on Now'
+    return { name, reason: `Could not be read just now, so it is missing from ${missing}` }
+  })
+}
+
+function Frame({
+  children,
+  uncounted,
+  showing,
+  onShow,
+}: {
+  children: React.ReactNode
+  uncounted: Uncounted[]
+  showing: boolean
+  onShow: (showing: boolean) => void
+}) {
+  const close = useCallback(() => onShow(false), [onShow])
+  const statement = `${uncounted.length} project${uncounted.length === 1 ? '' : 's'} not counted`
   return (
     <div className="flex h-full min-w-0 flex-1 flex-col">
       <header
@@ -270,19 +315,45 @@ function Frame({ children, skipped = [] }: { children: React.ReactNode; skipped?
           j k to move · Enter to open · x to expand
         </span>
 
-        {skipped.length > 0 && (
+        {uncounted.length > 0 && (
           // Coverage, stated. "Nothing is running" and "I could not ask" are
           // different answers and must not look the same.
-          <span
-            className="chip"
+          <button
+            type="button"
+            className="chip cursor-pointer hover:underline"
             data-tone="warn"
-            title={`Unreachable, so excluded from this answer: ${skipped.join(', ')}`}
+            data-not-counted=""
+            aria-haspopup="dialog"
+            aria-expanded={showing}
+            title={`Left out of Now: ${uncounted.map((u) => u.name).join(', ')} — show why`}
+            onClick={() => onShow(true)}
           >
-            {skipped.length} project{skipped.length === 1 ? '' : 's'} not counted
-          </span>
+            {statement}
+          </button>
         )}
       </header>
       <div className="min-h-0 flex-1">{children}</div>
+      {showing && (
+        <Dialog
+          title={statement}
+          subtitle="Now's lists leave these projects out until they can be read."
+          onClose={close}
+          footer={
+            <button type="button" className="btn" onClick={close}>
+              Close
+            </button>
+          }
+        >
+          <ul className="space-y-2" data-not-counted-list="">
+            {uncounted.map((u) => (
+              <li key={u.name} className="text-[12px]">
+                <span className="mono text-ink">{u.name}</span>
+                <p className="mt-0.5 text-[11.5px] leading-relaxed break-words text-muted">{u.reason}</p>
+              </li>
+            ))}
+          </ul>
+        </Dialog>
+      )}
     </div>
   )
 }

@@ -28,7 +28,7 @@ const project: Project = {
   writable: true,
   writeReason: '',
   integrations: { djinn: { capabilities: ['runs', 'evidence', 'dispatch'] } },
-  health: { ready: 1, inProgress: 0, blocked: 0, open: 1, total: 1 },
+  health: { ready: 1, inProgress: 0, blocked: 0, open: 1, notClosed: 1, total: 1 },
 }
 
 const emptyReport: SweepReport = {
