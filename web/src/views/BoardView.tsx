@@ -14,6 +14,7 @@ import {
 import clsx from 'clsx'
 import type { Issue, IssueStatus, Project } from '@/api/types'
 import { useInitiatives, useIssues, useProjectSchema } from '@/api/hooks'
+import { ACTIVITY_LOOK } from '@/components/ActivityMark'
 import { usePatchIssue, useReopenIssue } from '@/api/mutations'
 import { TopBar } from '@/components/TopBar'
 import { BoardCard } from '@/components/BoardCard'
@@ -47,6 +48,7 @@ import {
   stepRow,
   SWIMLANE_MODES,
   type BoardScope,
+  type ColumnDivider,
   type HierarchyMode,
   type SwimlaneMode,
 } from '@/lib/board'
@@ -57,6 +59,8 @@ import {
   type ClosedWindow,
 } from '@/lib/closed-window'
 import { useTextScale } from '@/lib/text-size'
+import { workingStatuses } from '@/lib/stale'
+import { containerCount, type ContainerCount } from '@/lib/activity'
 
 /**
  * The narrowest a board column goes — and, below the width where every column
@@ -137,13 +141,19 @@ export function BoardView({ projects }: { projects: Project[] }) {
     () => filterByCloseWindow(scoped, closedWindow),
     [scoped, closedWindow],
   )
-  const schema = useProjectSchema(projectName).statuses
+  const projectSchema = useProjectSchema(projectName)
+  const schema = projectSchema.statuses
+  const working = useMemo(() => workingStatuses(projectSchema), [projectSchema])
   const statuses = useMemo(() => boardStatuses(windowed, schema), [windowed, schema])
   const lanes = useMemo(
-    () => buildLanes(windowed, lanesMode, statuses),
-    [windowed, lanesMode, statuses],
+    () => buildLanes(windowed, lanesMode, statuses, working),
+    [windowed, lanesMode, statuses, working],
   )
   const order = useMemo(() => boardOrder(lanes), [lanes])
+  const containerCounts = useMemo(
+    () => new Map(issues.filter((i) => i.isContainer).map((c) => [c.id, containerCount(c, issues, working)])),
+    [issues, working],
+  )
 
   const toRoute = useCallback(
     (id?: string) =>
@@ -479,7 +489,9 @@ export function BoardView({ projects }: { projects: Project[] }) {
                         status={column.status}
                         label={column.label}
                         ready={column.ready}
-                        depBlocked={column.depBlocked}
+                        active={column.active}
+                        dividers={column.dividers}
+                        containerCounts={containerCounts}
                         scope={scope}
                         closedWindow={closedWindow}
                         onClosedWindow={setClosedWindow}
@@ -506,7 +518,11 @@ export function BoardView({ projects }: { projects: Project[] }) {
         <DragOverlay dropAnimation={null}>
           {dragged && (
             <div className="w-[248px] rotate-[1.5deg] opacity-95" style={{ boxShadow: 'var(--shadow-overlay)' }}>
-              <BoardCard issue={dragged} staged={ws.isStaged(dragged.id)} />
+              <BoardCard
+                issue={dragged}
+                staged={ws.isStaged(dragged.id)}
+                containerCount={containerCounts.get(dragged.id)}
+              />
             </div>
           )}
         </DragOverlay>
@@ -575,7 +591,9 @@ function Column({
   status,
   label,
   ready,
-  depBlocked,
+  active,
+  dividers,
+  containerCounts,
   scope,
   closedWindow,
   onClosedWindow,
@@ -595,9 +613,13 @@ function Column({
   status: IssueStatus
   label: string
   ready: number
-  /** How many cards at the foot of `issues` wait on a dependency; they sit
-   *  under a divider of their own. */
-  depBlocked: number
+  /** Cards being worked on with activity `active`; null outside a working column. */
+  active: number | null
+  /** Where the list breaks into labelled groups, top to bottom. */
+  dividers: ColumnDivider[]
+  /** Each container's 'N of M in work', read from every row the board loaded
+   *  and the project's working statuses. */
+  containerCounts: ReadonlyMap<string, ContainerCount>
   /** Whether the board's rows are the project or a page of it — the column's
    *  count and its "N ready" figure are both derived from `issues`. */
   scope: BoardScope
@@ -646,8 +668,18 @@ function Column({
         <StatusDot status={status} />
         <span className="text-[11px] font-semibold tracking-[0.04em]" style={{ color: 'var(--c)' }}>
           {label}
+        </span>{' '}
+        <span className="mono text-[10.5px] text-faint" data-column-count="">
+          {countLabel(issues.length, scope)}
+          {active !== null && (
+            <>
+              {' · '}
+              <span style={{ color: active > 0 ? ACTIVITY_LOOK.active.color : undefined }} data-active-count={active}>
+                {active} active
+              </span>
+            </>
+          )}
         </span>
-        <span className="mono text-[10.5px] text-faint">{countLabel(issues.length, scope)}</span>
         {status === 'open' && showsReady(ready, scope) && (
           <span className="mono ml-auto text-[10.5px]" style={{ color: 'var(--accent)' }}>
             {ready} ready
@@ -700,25 +732,17 @@ function Column({
       >
         {issues.map((issue, row) => (
           <Fragment key={issue.id}>
-            {row === issues.length - depBlocked && (
-              <div
-                className="flex shrink-0 items-center gap-2 px-1 pt-1.5"
-                data-divider="blocked"
-                role="separator"
-                aria-label={`Blocked ${countLabel(depBlocked, scope)}`}
-              >
-                <span className="text-[10.5px] font-semibold tracking-[0.04em]" style={{ color: 'var(--danger)' }}>
-                  Blocked
-                </span>{' '}
-                <span className="mono text-[10.5px] text-faint">{countLabel(depBlocked, scope)}</span>
-                <span className="hairline flex-1 opacity-60" aria-hidden="true" />
-              </div>
-            )}
+            {dividers
+              .filter((d) => d.at === row)
+              .map((d) => (
+                <Divider key={d.kind} divider={d} scope={scope} />
+              ))}
             <BoardCard
               issue={issue}
               focused={issue.id === focusId}
               selected={isSelected(issue.id)}
               staged={isStaged(issue.id)}
+              containerCount={containerCounts.get(issue.id)}
               dragging={issue.id === dragId}
               onOpen={() => onOpen(issue.id)}
               onFocus={() => onFocus(issue.id)}
@@ -736,6 +760,45 @@ function Column({
           </p>
         )}
       </div>
+    </div>
+  )
+}
+
+const DIVIDER_LOOK: Record<ColumnDivider['kind'], { label: string; color: string; title?: string }> = {
+  blocked: { label: 'Blocked', color: 'var(--danger)' },
+  quiet: {
+    label: 'Quiet',
+    color: ACTIVITY_LOOK.quiet.color,
+    title: 'No live lease, and no bead write or heartbeat for 2 to 24 hours',
+  },
+  stale: {
+    label: 'Stale',
+    color: ACTIVITY_LOOK.stale.color,
+    title: 'No live lease, and no bead write or heartbeat for 24 hours or more',
+  },
+  containers: {
+    label: 'Containers',
+    color: 'var(--text-muted)',
+    title: 'In progress with open children: their work is the children’s',
+  },
+}
+
+function Divider({ divider, scope }: { divider: ColumnDivider; scope: BoardScope }) {
+  const look = DIVIDER_LOOK[divider.kind]
+  const count = countLabel(divider.count, scope)
+  return (
+    <div
+      className="flex shrink-0 items-center gap-2 px-1 pt-1.5"
+      data-divider={divider.kind}
+      role="separator"
+      aria-label={`${look.label} ${count}`}
+      title={look.title}
+    >
+      <span className="text-[10.5px] font-semibold tracking-[0.04em]" style={{ color: look.color }}>
+        {look.label}
+      </span>{' '}
+      <span className="mono text-[10.5px] text-faint">{count}</span>
+      <span className="hairline flex-1 opacity-60" aria-hidden="true" />
     </div>
   )
 }

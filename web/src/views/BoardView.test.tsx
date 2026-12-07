@@ -1071,3 +1071,135 @@ describe('BoardView', () => {
     })
   })
 })
+
+describe('In progress by activity (lm-gqp)', () => {
+  const hoursAgo = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString()
+  const working = (id: string, activity: 'active' | 'quiet' | 'stale', hours: number, values: Partial<Issue> = {}) =>
+    issue({ id, title: `Work ${id}`, status: 'in_progress', ready: false, activity, lastActivity: hoursAgo(hours), ...values })
+
+  /** The In progress column's list, top to bottom: card ids and dividers' text. */
+  const progressRows = (container: HTMLElement) =>
+    [
+      ...container.querySelectorAll<HTMLElement>(
+        'div[data-status="in_progress"] [data-scroll="column"] > [data-card], div[data-status="in_progress"] [data-scroll="column"] > [data-divider]',
+      ),
+    ].map((el) => el.dataset.card ?? `-- ${el.textContent} --`)
+
+  const card = (container: HTMLElement, id: string) => {
+    const el = container.querySelector<HTMLElement>(`[data-card="${id}"]`)
+    if (!el) throw new Error(`no card ${id}`)
+    return el
+  }
+
+  const mixed = () => [
+    working('stale-1', 'stale', 30, { priority: 0 }),
+    working('quiet-1', 'quiet', 5, { priority: 1 }),
+    working('active-1', 'active', 0.2, { priority: 3 }),
+    working('quiet-2', 'quiet', 13, { priority: 2 }),
+    working('active-2', 'active', 1, {
+      priority: 2,
+      lease: { state: 'live', heartbeatAt: hoursAgo(1), expiresAt: hoursAgo(-20) },
+    }),
+    working('stale-2', 'stale', 40, {
+      priority: 3,
+      lease: { state: 'expired', heartbeatAt: hoursAgo(40), expiresAt: hoursAgo(39) },
+    }),
+    issue({ id: 'open-1' }),
+  ]
+
+  it('lists active cards, then Quiet and Stale under dividers with their counts, each in the column order', async () => {
+    const container = await renderBoard(mixed())
+    expect(progressRows(container)).toEqual([
+      'active-2',
+      'active-1',
+      '-- Quiet 2 --',
+      'quiet-1',
+      'quiet-2',
+      '-- Stale 2 --',
+      'stale-1',
+      'stale-2',
+    ])
+  })
+
+  it('counts the active cards in the heading', async () => {
+    const container = await renderBoard(mixed())
+    expect(columnHeader(container, 'in_progress')).toBe('In progress 6 · 2 active')
+    expect(columnHeader(container, 'open')).not.toContain('active')
+  })
+
+  it('draws no divider for a value no card has', async () => {
+    const container = await renderBoard(mixed().filter((i) => i.activity !== 'quiet'))
+    expect(progressRows(container)).toEqual(['active-2', 'active-1', '-- Stale 2 --', 'stale-1', 'stale-2'])
+  })
+
+  it('draws no divider when every card is active', async () => {
+    const container = await renderBoard(mixed().filter((i) => i.activity === 'active'))
+    expect(container.querySelector('div[data-status="in_progress"] [data-divider]')).toBeNull()
+    expect(columnHeader(container, 'in_progress')).toBe('In progress 2 · 2 active')
+  })
+
+  it('shows each card’s last activity and its lease when it holds one', async () => {
+    const container = await renderBoard(mixed())
+    expect(card(container, 'quiet-2').querySelector('[data-last-activity]')?.textContent).toBe('last activity 13h ago')
+    expect(card(container, 'quiet-2').querySelector('[data-lease]')).toBeNull()
+    expect(card(container, 'active-2').querySelector('[data-lease]')?.textContent).toContain('lease live')
+    expect(card(container, 'stale-2').querySelector('[data-lease]')?.textContent).toContain('lease expired')
+    const mark = card(container, 'stale-1').querySelector('[data-activity]')
+    expect(mark?.getAttribute('data-activity')).toBe('stale')
+    expect(mark?.getAttribute('title')).toContain('no bead write or heartbeat for 30h')
+  })
+
+  it('walks j down the column in the order on screen, across the dividers', async () => {
+    const container = await renderBoard(mixed().filter((i) => i.status === 'in_progress'))
+    const landed: (string | undefined)[] = []
+    for (let n = 0; n < 6; n++) {
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'j' }))
+      })
+      landed.push(container.querySelector<HTMLElement>('[data-card][data-focused="true"]')?.dataset.card)
+    }
+    expect(landed).toEqual(['active-2', 'active-1', 'quiet-1', 'quiet-2', 'stale-1', 'stale-2'])
+  })
+
+  it('leaves a container out by default, and under All shows it as N of M in work, not among the worked beads', async () => {
+    const parent = working('box', 'stale', 50, {
+      title: 'Secondary-motion solver',
+      isContainer: true,
+      childStats: { total: 7, closed: 0, started: 2 },
+    })
+    const container = await renderBoard([parent, ...mixed().map((i) => (i.status === 'in_progress' ? { ...i, parent: { id: 'box', title: 'Secondary-motion solver' } } : i))])
+    expect(container.querySelector('[data-card="box"]')).toBeNull()
+
+    act(() => buttonByText(container, 'All').click())
+    expect(progressRows(container).slice(-2)).toEqual(['-- Containers 1 --', 'box'])
+    expect(columnHeader(container, 'in_progress')).toBe('In progress 7 · 2 active')
+    expect(card(container, 'box').querySelector('[data-container-count]')?.textContent).toBe('6 of 7 in work')
+    expect(card(container, 'box').querySelector('[data-activity]')).toBeNull()
+    expect(container.querySelector('[data-divider="stale"]')?.textContent).toBe('Stale 2')
+  })
+
+  it('counts a container\'s children in the project\'s own working statuses', async () => {
+    const steps: ProjectSchema = {
+      ...BUILTIN_SCHEMA,
+      statuses: [...BUILTIN_SCHEMA.statuses, { name: 'implementing', category: 'wip' }],
+    }
+    const parent = working('box', 'quiet', 5, {
+      title: 'Secondary-motion solver',
+      isContainer: true,
+      childStats: { total: 1, closed: 0, started: 0 },
+    })
+    const child = working('box.1', 'active', 0.5, {
+      status: 'implementing',
+      parent: { id: 'box', title: 'Secondary-motion solver' },
+    })
+    const container = await renderBoard([parent, child], [], undefined, steps)
+    act(() => buttonByText(container, 'All').click())
+    expect(container.querySelector('div[data-status="implementing"] [data-card="box.1"]')).not.toBeNull()
+    expect(card(container, 'box').querySelector('[data-container-count]')?.textContent).toBe('1 of 1 in work')
+  })
+
+  it('counts no active ones in an empty In progress column', async () => {
+    const container = await renderBoard([issue({ id: 'open-1' })])
+    expect(columnHeader(container, 'in_progress')).toBe('In progress 0 · 0 active')
+  })
+})

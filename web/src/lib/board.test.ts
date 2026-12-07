@@ -929,3 +929,72 @@ describe('blockerChip', () => {
     )
   })
 })
+
+describe('working columns by activity (lm-gqp)', () => {
+  const row = (id: string, values: Partial<Issue>): Issue => ({
+    id,
+    title: id,
+    type: 'task',
+    status: 'in_progress',
+    priority: 2,
+    assignee: '',
+    labels: [],
+    estimate: null,
+    created: '2026-08-01T00:00:00Z',
+    updated: '2026-08-02T00:00:00Z',
+    closed: null,
+    due: null,
+    deferUntil: null,
+    statusSince: null,
+    ready: false,
+    depCounts: { blockedBy: 0, blocks: 0 },
+    blockedBy: [],
+    parent: null,
+    childStats: null,
+    lastActivity: null,
+    lease: { state: 'none', heartbeatAt: null, expiresAt: null },
+    activity: null,
+    isContainer: false,
+    ...values,
+    missingAcceptance: values.missingAcceptance ?? false,
+    missingCloseReason: values.missingCloseReason ?? false,
+    pinned: values.pinned ?? false,
+  })
+  const statuses: IssueStatus[] = ['open', 'in_progress', 'reviewing', 'closed']
+  const list = [
+    row('s', { activity: 'stale', priority: 0 }),
+    row('box', { activity: 'active', isContainer: true, childStats: { total: 2, closed: 0, started: 1 } }),
+    row('q', { activity: 'quiet', priority: 1 }),
+    row('a', { activity: 'active', priority: 3 }),
+    row('r-q', { status: 'reviewing', activity: 'quiet' }),
+    row('r-a', { status: 'reviewing', activity: 'active' }),
+    row('o', { status: 'open', ready: true }),
+  ]
+  const column = (status: string, working?: ReadonlySet<string>) =>
+    buildLanes(list, 'none', statuses, working)[0]!.columns.find((c) => c.status === status)!
+
+  it('puts active cards first, then quiet, then stale, then containers, each under a counted divider', () => {
+    const progress = column('in_progress')
+    expect(progress.issues.map((i) => i.id)).toEqual(['a', 'q', 's', 'box'])
+    expect(progress.dividers).toEqual([
+      { kind: 'quiet', at: 1, count: 1 },
+      { kind: 'stale', at: 2, count: 1 },
+      { kind: 'containers', at: 3, count: 1 },
+    ])
+    expect(progress.active).toBe(1)
+  })
+
+  it('leaves columns that are not working ones alone', () => {
+    expect(column('open').active).toBeNull()
+    expect(column('open').dividers).toEqual([])
+    expect(column('reviewing').issues.map((i) => i.id)).toEqual(['r-a', 'r-q'])
+    expect(column('reviewing').active).toBeNull()
+  })
+
+  it('orders a project’s own working status the same way', () => {
+    const reviewing = column('reviewing', new Set(['in_progress', 'reviewing']))
+    expect(reviewing.issues.map((i) => i.id)).toEqual(['r-a', 'r-q'])
+    expect(reviewing.dividers).toEqual([{ kind: 'quiet', at: 1, count: 1 }])
+    expect(reviewing.active).toBe(1)
+  })
+})

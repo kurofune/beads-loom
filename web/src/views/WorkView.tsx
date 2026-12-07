@@ -5,7 +5,12 @@ import clsx from 'clsx'
 import { api, ApiError } from '@/api/client'
 import type { Issue, Project, ShippedResponse } from '@/api/types'
 import { qk, useIssues, useProjectSchema } from '@/api/hooks'
+import { ActivityMark } from '@/components/ActivityMark'
+import { CloseDialog } from '@/components/CloseDialog'
+import { useInteractionLock } from '@/components/Live'
+import { ReleaseDialog, type StaleClaim } from '@/components/ReleaseDialog'
 import { ShippedRow } from '@/components/ShippedRow'
+import { StaleClaimActions } from '@/components/StaleClaimActions'
 import { TopBar } from '@/components/TopBar'
 import { SampleNotice } from '@/components/SampleNotice'
 import { StaleBanner } from '@/components/StaleBanner'
@@ -26,7 +31,8 @@ import {
   type ShippedWindow,
 } from '@/lib/shipped'
 import { workingStatuses } from '@/lib/stale'
-import { absoluteTime, formatDuration } from '@/lib/time'
+import { containerWords, lastActivityAgo } from '@/lib/activity'
+import { absoluteTime } from '@/lib/time'
 import {
   buildWorkBlocks,
   isFolded,
@@ -46,6 +52,7 @@ import {
   WAITING_SHOWN,
   type Ancestry,
   type Blocker,
+  type InWorkLine,
   type RowSection,
   type ShippedSummary,
   type WorkBlock,
@@ -151,6 +158,15 @@ function WorkScreen({ projects, projectName }: { projects: Project[]; projectNam
   const [focusKey, setFocusKey] = useState<string | null>(null)
   const focused = rows.find((r) => r.key === focusKey) ?? null
   const now = useTicker()
+  const [releasing, setReleasing] = useState<StaleClaim | null>(null)
+  const [closing, setClosing] = useState<StaleClaim | null>(null)
+  useInteractionLock(closing !== null)
+  const claimOf = (issue: Issue): StaleClaim => ({
+    project: projectName,
+    id: issue.id,
+    title: issue.title,
+    assignee: issue.assignee,
+  })
 
   const toRoute = useCallback(
     (id?: string) =>
@@ -182,7 +198,7 @@ function WorkScreen({ projects, projectName }: { projects: Project[]; projectNam
     },
     'view.backlog': () => navigate(`/${encodeURIComponent(projectName)}/backlog`),
     'view.board': () => navigate(`/${encodeURIComponent(projectName)}/board`),
-  })
+  }, releasing === null && closing === null)
 
   // Keyed on focus alone, as the board's is: a refetch must not drag the
   // viewport back to a row the reader scrolled away from.
@@ -254,6 +270,7 @@ function WorkScreen({ projects, projectName }: { projects: Project[]; projectNam
         {blocks.map((block) => (
           <BlockSection
             key={block.key}
+            project={projectName}
             block={block}
             folded={display.folded(block)}
             foldable={!noCommitsOnly}
@@ -273,6 +290,8 @@ function WorkScreen({ projects, projectName }: { projects: Project[]; projectNam
             }}
             onOpenIssue={toRoute}
             onFocus={steer}
+            onRelease={(issue) => setReleasing(claimOf(issue))}
+            onCloseIssue={(issue) => setClosing(claimOf(issue))}
           />
         ))}
       </div>
@@ -323,6 +342,16 @@ function WorkScreen({ projects, projectName }: { projects: Project[]; projectNam
 
       {openId && (
         <IssueDetail project={projectName} id={openId} onClose={() => toRoute()} onNavigate={(id) => toRoute(id)} />
+      )}
+
+      {releasing && <ReleaseDialog claims={[releasing]} onClose={() => setReleasing(null)} />}
+      {closing && (
+        <CloseDialog
+          project={projectName}
+          ids={[closing.id]}
+          onClose={() => setClosing(null)}
+          onClosed={() => setClosing(null)}
+        />
       )}
     </div>
   )
@@ -508,6 +537,7 @@ function useFoldChoices(project: string): [Record<string, boolean>, (key: string
 }
 
 function BlockSection({
+  project,
   block,
   folded,
   foldable,
@@ -524,7 +554,10 @@ function BlockSection({
   onOpen,
   onOpenIssue,
   onFocus,
+  onRelease,
+  onCloseIssue,
 }: {
+  project: string
   block: WorkBlock
   folded: boolean
   /** False under the no-commits filter, which holds every block open. */
@@ -542,6 +575,8 @@ function BlockSection({
   onOpen: (key: string, id: string) => void
   onOpenIssue: (id: string) => void
   onFocus: (key: string) => void
+  onRelease: (issue: Issue) => void
+  onCloseIssue: (issue: Issue) => void
 }) {
   const shown = shownRows(block, display)
   const rowProps = (section: RowSection, id: string) => {
@@ -554,8 +589,10 @@ function BlockSection({
     }
   }
   const label = block.epic ? block.epic.title : 'No epic'
-  const quiet = block.inWork.length === 0 && block.ready.length === 0 && block.waitingOn.length === 0
+  const quiet =
+    block.inWorkLines.length === 0 && block.ready.length === 0 && block.waitingOn.length === 0
   const listed = listedShipped(block, display)
+  const anyStale = block.inWork.some((i) => i.activity === 'stale')
 
   return (
     <section className="mb-4" data-block={block.key} data-folded={folded || undefined} aria-label={label}>
@@ -603,7 +640,12 @@ function BlockSection({
 
         <span className="ml-1 flex shrink-0 items-center gap-2.5 text-[10.5px] text-muted">
           {block.shipped.length > 0 && <Count n={block.shipped.length} name="shipped" tone="var(--status-closed)" />}
-          <Count n={block.inWork.length} name="in work" tone="var(--status-in-progress)" />
+          <Count
+            n={block.inWork.length}
+            name="in work"
+            tone="var(--status-in-progress)"
+            more={`${block.active} active`}
+          />
           <Count n={block.ready.length} name="ready" tone="var(--ok)" />
           <Count n={block.blocked} name="blocked" tone="var(--status-blocked)" />
         </span>
@@ -637,14 +679,47 @@ function BlockSection({
             <p className="px-2 py-1 text-[12px] text-faint">Nothing in work, ready or waiting here.</p>
           )}
 
-          {shown.inWork.length > 0 && (
+          {shown.inWorkLines.length > 0 && (
             <Part title="In work" count={block.inWork.length}>
-              {shown.inWork.map((issue) => (
-                <TicketRow key={issue.id} issue={issue} {...rowProps('work', issue.id)}>
-                  <Elapsed since={issue.statusSince} now={now} status={issue.status} />
-                  <Assignee name={issue.assignee} />
-                </TicketRow>
-              ))}
+              {shown.inWorkLines.map((line, at) =>
+                line.kind === 'container' ? (
+                  <ContainerLine
+                    key={`container ${line.issue.id} ${at}`}
+                    line={line}
+                    onOpen={() => onOpenIssue(line.issue.id)}
+                  />
+                ) : (
+                  <TicketRow
+                    key={line.issue.id}
+                    issue={line.issue}
+                    depth={line.depth}
+                    actions={
+                      anyStale && (
+                        <span className="flex w-[124px] shrink-0 justify-end gap-1">
+                          {line.issue.activity === 'stale' && (
+                            <StaleClaimActions
+                              project={project}
+                              id={line.issue.id}
+                              onRelease={() => onRelease(line.issue)}
+                              onClose={() => onCloseIssue(line.issue)}
+                            />
+                          )}
+                        </span>
+                      )
+                    }
+                    {...rowProps('work', line.issue.id)}
+                  >
+                    <ActivityMark
+                      activity={line.issue.activity}
+                      lastActivity={line.issue.lastActivity}
+                      lease={line.issue.lease}
+                      now={now}
+                    />
+                    <LastActivity at={line.issue.lastActivity} now={now} />
+                    <Assignee name={line.issue.assignee} />
+                  </TicketRow>
+                ),
+              )}
             </Part>
           )}
 
@@ -717,7 +792,7 @@ function Progress({ closed, total }: { closed: number; total: number }) {
   )
 }
 
-function Count({ n, name, tone }: { n: number; name: string; tone: string }) {
+function Count({ n, name, tone, more }: { n: number; name: string; tone: string; more?: string }) {
   return (
     <span className="flex items-center gap-1" data-count={name}>
       <span
@@ -726,6 +801,7 @@ function Count({ n, name, tone }: { n: number; name: string; tone: string }) {
         aria-hidden="true"
       />
       <span className="mono">{n}</span> {name}
+      {more !== undefined && <> · {more}</>}
     </span>
   )
 }
@@ -759,9 +835,26 @@ interface RowProps {
   onFocus: () => void
 }
 
-function TicketLine({ rowKey: key, focused, onOpen, onFocus, id, children }: RowProps & { id: string; children: ReactNode }) {
+/** How far a line in the In work list moves in per container line above it, in px. */
+const INDENT = 16
+
+function TicketLine({
+  rowKey: key,
+  focused,
+  onOpen,
+  onFocus,
+  id,
+  depth = 0,
+  actions,
+  children,
+}: RowProps & { id: string; depth?: number; actions?: ReactNode; children: ReactNode }) {
   return (
-    <li>
+    <li
+      className="flex items-center gap-1"
+      style={depth > 0 ? { paddingLeft: depth * INDENT } : undefined}
+      data-nested={depth > 0 || undefined}
+      data-depth={depth > 0 ? depth : undefined}
+    >
       <div
         role="link"
         tabIndex={-1}
@@ -771,18 +864,23 @@ function TicketLine({ rowKey: key, focused, onOpen, onFocus, id, children }: Row
         onClick={onOpen}
         onMouseEnter={onFocus}
         className={clsx(
-          'relative flex w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left outline-none transition-colors duration-[--dur-fast]',
+          'relative flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-2 text-left outline-none transition-colors duration-[--dur-fast]',
           focused ? 'bg-hover' : 'hover:bg-hover',
         )}
         style={{ height: 'var(--row-h)', boxShadow: focused ? 'inset 0 0 0 1px var(--accent)' : undefined }}
       >
         {children}
       </div>
+      {actions}
     </li>
   )
 }
 
-function TicketRow({ issue, children, ...row }: RowProps & { issue: Issue; children?: ReactNode }) {
+function TicketRow({
+  issue,
+  children,
+  ...row
+}: RowProps & { issue: Issue; depth?: number; actions?: ReactNode; children?: ReactNode }) {
   return (
     <TicketLine {...row} id={issue.id}>
       <PriorityBadge priority={issue.priority} />
@@ -818,17 +916,50 @@ function BlockerRow({ blocker, ...row }: RowProps & { blocker: Blocker }) {
   )
 }
 
-/** Time in the current status, counting up with the view's ticker. */
-function Elapsed({ since, now, status }: { since: string | null; now: number; status: string }) {
-  const at = since ? Date.parse(since) : NaN
-  const elapsed = Number.isNaN(at) ? null : Math.max(0, now - at)
+/**
+ * A container in a block's In work list: its id, title and how many of its
+ * open children are in work. Over its children when any is a row here, else
+ * muted. It opens the bead; the keyboard walks only the rows.
+ */
+function ContainerLine({ line, onOpen }: { line: Extract<InWorkLine, { kind: 'container' }>; onOpen: () => void }) {
+  const { issue, count, listed, depth } = line
+  return (
+    <li
+      data-container={issue.id}
+      data-container-listed={listed || undefined}
+      data-depth={depth > 0 ? depth : undefined}
+      style={depth > 0 ? { paddingLeft: depth * INDENT } : undefined}
+    >
+      <button
+        type="button"
+        onClick={onOpen}
+        title={`Open ${issue.id}: in ${issue.status} with open children, so its work is theirs`}
+        className={clsx(
+          'flex w-full min-w-0 items-center gap-2 rounded-md px-2 text-left hover:bg-hover',
+          listed ? 'pt-1 text-[11.5px] font-medium text-muted' : 'text-[11.5px] text-faint',
+        )}
+        style={{ height: 'var(--row-h)' }}
+      >
+        <span className="mono shrink-0 text-[11px]">{issue.id}</span>{' '}
+        <span className="min-w-0 truncate">{issue.title}</span>{' '}
+        <span className="mono shrink-0 text-[10.5px] font-normal" data-container-count="">
+          · {containerWords(count)}
+        </span>
+      </button>
+    </li>
+  )
+}
+
+/** When a bead was last written or heartbeated, counting up with the view's ticker. */
+function LastActivity({ at, now }: { at: string | null; now: number }) {
+  const ago = lastActivityAgo(at, now)
   return (
     <span
       className="mono w-[68px] shrink-0 text-right text-[10.5px] text-faint"
-      title={since ? `In ${status} since ${absoluteTime(since)}` : 'No status change recorded'}
-      data-elapsed=""
+      title={at ? `Last bead write or heartbeat ${absoluteTime(at)}` : 'No activity recorded'}
+      data-last-activity=""
     >
-      {elapsed === null ? '—' : formatDuration(elapsed)}
+      {ago ?? '—'}
     </span>
   )
 }

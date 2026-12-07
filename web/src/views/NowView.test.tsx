@@ -330,6 +330,46 @@ describe('NowView', () => {
     expect(view!.container.querySelector('[data-opened]')).toBeNull()
   })
 
+  it('marks each In work row with the activity value Board and Work draw (lm-gqp)', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    vi.setSystemTime(T0)
+    await renderNow({
+      entries: [{ ...entry('forge', 'forge-1', 'in_progress'), activity: 'quiet', lastActivity: minutesAgo(5 * 60) }],
+      needsYou: [],
+      skipped: [],
+    })
+    const mark = inWorkSection()!.querySelector('[data-activity]')
+    expect(mark?.textContent).toBe('quiet')
+    expect(mark?.getAttribute('title')).toBe('Quiet: no bead write or heartbeat for 5h')
+  })
+
+  it('marks a stale claim and a stale ask with the same value, reason and idle time as Board and Work (lm-gqp)', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    vi.setSystemTime(T0)
+    await renderNow({
+      entries: [
+        { ...entry('forge', 'forge-1', 'in_progress', true), lastActivity: minutesAgo(26 * 60) },
+        {
+          ...entry('loom', 'loom-4', 'in_progress', true),
+          lastActivity: minutesAgo(30 * 60),
+          lease: { state: 'expired', heartbeatAt: minutesAgo(30 * 60), expiresAt: minutesAgo(29 * 60) },
+        },
+      ],
+      needsYou: [
+        need('loom', 'loom-4', 'in_progress', ['human', 'stale'], minutesAgo(3000)),
+        need('forge', 'forge-1', 'in_progress', ['stale'], minutesAgo(2000)),
+      ],
+      skipped: [],
+    })
+    const claim = staleSection()!.querySelector('[data-activity]')
+    expect(claim?.textContent).toBe('stale')
+    expect(claim?.getAttribute('title')).toBe('Stale: no bead write or heartbeat for 26h')
+    const ask = askedSection()!.querySelector('[data-activity]')
+    expect(ask?.textContent).toBe('stale')
+    expect(ask?.getAttribute('title')).toBe('Stale: lease expired, no bead write or heartbeat for 30h')
+    expect(document.querySelector('[data-reason="stale"]')).toBeNull()
+  })
+
   it('keeps each section heading stuck to the top of the scrolling list', async () => {
     await renderNow({ entries: [entry('forge', 'forge-1', 'in_progress')], needsYou: [], skipped: [] })
     for (const section of [askedSection(), sectionTitled('Shipped'), inWorkSection(), staleSection()]) {

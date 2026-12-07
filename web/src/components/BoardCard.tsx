@@ -3,6 +3,8 @@ import { useDraggable } from '@dnd-kit/core'
 import type { Issue } from '@/api/types'
 import { notReadyReason, sortLabels } from '@/lib/beads'
 import { blockerChip } from '@/lib/board'
+import { containerCount, containerWords, lastActivityAgo, leaseWords, type ContainerCount } from '@/lib/activity'
+import { ActivityMark } from './ActivityMark'
 import { relativeTime, absoluteTime } from '@/lib/time'
 import {
   Assignee,
@@ -36,6 +38,7 @@ export function BoardCard({
   onFocus,
   onToggleSelect,
   onOpenMenu,
+  containerCount: count,
 }: {
   issue: Issue
   focused?: boolean
@@ -48,6 +51,9 @@ export function BoardCard({
   onFocus?: () => void
   onToggleSelect?: (shift: boolean) => void
   onOpenMenu?: (kind: 'status' | 'priority' | 'assignee' | 'labels', anchor: DOMRect) => void
+  /** A container's 'N of M in work', counted from the board's rows; without
+   *  it the card reads the server's child counts alone. */
+  containerCount?: ContainerCount
 }) {
   const labelRules = useLabelRules()
   const { attributes, listeners, setNodeRef } = useDraggable({
@@ -163,6 +169,8 @@ export function BoardCard({
           </span>
         )}
 
+        <Liveness issue={issue} count={count} />
+
         {(issue.labels.length > 0 || issue.childStats) && (
           <div className="flex flex-wrap items-center gap-1">
             {issue.childStats && (
@@ -230,6 +238,45 @@ export function BoardCard({
         </div>
       </div>
     </article>
+  )
+}
+
+const NO_STATUSES: ReadonlySet<string> = new Set()
+
+/**
+ * How recently a working card was worked on: its activity dot, 'last activity
+ * 13h ago' and its lease when it holds one. A container reads 'N of M in
+ * work' instead, since its work is its children's. Nothing for other cards.
+ */
+function Liveness({ issue, count }: { issue: Issue; count?: ContainerCount }) {
+  const now = Date.now()
+  if (issue.isContainer) {
+    return (
+      <span className="mono self-start text-[10.5px] text-muted" data-container-count="">
+        {containerWords(count ?? containerCount(issue, [], NO_STATUSES))}
+      </span>
+    )
+  }
+  if (!issue.activity) return null
+  const ago = lastActivityAgo(issue.lastActivity, now)
+  const lease = leaseWords(issue.lease)
+  return (
+    <span className="flex flex-wrap items-center gap-x-1.5 text-[10.5px] text-muted" data-liveness="">
+      <ActivityMark activity={issue.activity} lastActivity={issue.lastActivity} lease={issue.lease} now={now} dot />
+      <span className="mono whitespace-nowrap" data-last-activity="">
+        {ago ? `last activity ${ago}` : 'no activity recorded'}
+      </span>
+      {lease && (
+        <span
+          className="mono whitespace-nowrap"
+          data-lease={issue.lease.state}
+          style={issue.lease.state === 'expired' ? { color: 'var(--warn)' } : undefined}
+          title={issue.lease.expiresAt ? `Lease ${issue.lease.state === 'live' ? 'runs out' : 'ran out'} ${absoluteTime(issue.lease.expiresAt)}` : undefined}
+        >
+          · {lease}
+        </span>
+      )}
+    </span>
   )
 }
 

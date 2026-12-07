@@ -211,7 +211,7 @@ describe('WorkView', () => {
     expect(header.textContent).toContain('Pilot')
     expect(header.textContent).toContain('kas-p')
     expect(header.querySelector('[data-progress]')?.textContent).toBe('1/13')
-    expect(header.querySelector('[data-count="in work"]')?.textContent).toBe('1 in work')
+    expect(header.querySelector('[data-count="in work"]')?.textContent).toBe('1 in work · 0 active')
     expect(header.querySelector('[data-count="ready"]')?.textContent).toBe('7 ready')
     expect(header.querySelector('[data-count="blocked"]')?.textContent).toBe('3 blocked')
     expect(blockEl(container, '').querySelector('[data-progress]')).toBeNull()
@@ -234,12 +234,12 @@ describe('WorkView', () => {
     expect(JSON.parse(sessionStorage.getItem('loom:work:folds:kas') ?? '{}')).toEqual({ 'kas-d': false, 'kas-p': true })
   })
 
-  it('lists in-work rows with priority, type and time in status', async () => {
+  it('lists in-work rows with priority, type and last activity', async () => {
     const container = await renderWork()
     const row = blockEl(container, 'kas-p').querySelector('[data-part="In work"] [data-row]') as HTMLElement
     expect(row.querySelector('[data-priority]')?.textContent).toBe('P2')
     expect(row.querySelector('svg title')?.textContent).toBe('task')
-    expect(row.querySelector('[data-elapsed]')?.textContent).toMatch(/^1h 3\dm$/)
+    expect(row.querySelector('[data-last-activity]')?.textContent).toBe('—')
   })
 
   it('lists ready next in board order, five first, then show all N, with unblocks N', async () => {
@@ -382,7 +382,7 @@ describe('WorkView', () => {
     const container = await renderWork({ issues: [epic, issue({ id: 'kas-loose' })] })
     const block = blockEl(container, 'kas-solo')
     expect(block.hasAttribute('data-folded')).toBe(false)
-    expect(block.querySelector('[data-count="in work"]')?.textContent).toBe('1 in work')
+    expect(block.querySelector('[data-count="in work"]')?.textContent).toBe('1 in work · 0 active')
     expect(rowIds(block, 'In work')).toEqual(['kas-solo'])
     await pressFocused('j')
     await pressFocused('Enter')
@@ -470,5 +470,180 @@ describe('WorkView', () => {
     expect(container.textContent).toContain('server unreachable')
     expect(container.textContent).toContain('dial tcp: connection refused')
     expect(api.issues).not.toHaveBeenCalled()
+  })
+})
+
+describe('WorkView in work by activity (lm-gqp)', () => {
+  const hoursAgo = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString()
+  const working = (id: string, activity: 'active' | 'quiet' | 'stale', hours: number, values: Partial<Issue> = {}) =>
+    issue({
+      id,
+      status: 'in_progress',
+      ready: false,
+      assignee: 'worker-1',
+      activity,
+      lastActivity: hoursAgo(hours),
+      ...values,
+    })
+
+  const BUSY: Issue[] = [
+    issue({ id: 'kas-e', title: 'Engine', type: 'epic', childStats: { total: 6, closed: 0, started: 4 } }),
+    working('kas-e.1', 'stale', 26, { ...under('kas-e'), priority: 0 }),
+    working('kas-e.2', 'quiet', 5, { ...under('kas-e'), priority: 1 }),
+    working('kas-e.3', 'active', 0.5, { ...under('kas-e'), priority: 3 }),
+    working('kas-e.4', 'active', 1, { ...under('kas-e'), priority: 2 }),
+  ]
+
+  const inWorkRows = (block: HTMLElement) =>
+    [...block.querySelectorAll('[data-part="In work"] li')].map((li) =>
+      li.hasAttribute('data-container')
+        ? `== ${li.textContent} ==`
+        : `${li.querySelector('[data-row]')?.getAttribute('data-row')} ${li.querySelector('[data-activity]')?.textContent}`,
+    )
+
+  it('lists active rows first, then quiet, then stale, each naming its value', async () => {
+    const container = await renderWork({ issues: BUSY })
+    expect(inWorkRows(blockEl(container, 'kas-e'))).toEqual([
+      'kas-e.4 active',
+      'kas-e.3 active',
+      'kas-e.2 quiet',
+      'kas-e.1 stale',
+    ])
+  })
+
+  it('shows the last activity in the time column, and the value’s reason on hover', async () => {
+    const container = await renderWork({ issues: BUSY })
+    const row = container.querySelector('[data-row="kas-e.1"]') as HTMLElement
+    expect(row.querySelector('[data-last-activity]')?.textContent).toBe('26h ago')
+    expect(row.querySelector('[data-activity]')?.getAttribute('title')).toBe('Stale: no bead write or heartbeat for 26h')
+  })
+
+  it('counts the active rows in the block header', async () => {
+    const container = await renderWork({ issues: BUSY })
+    const header = blockEl(container, 'kas-e').querySelector('header') as HTMLElement
+    expect(header.querySelector('[data-count="in work"]')?.textContent).toBe('4 in work · 2 active')
+  })
+
+  it('walks j through the rows in the order on screen', async () => {
+    const container = await renderWork({ issues: BUSY })
+    const seen: (string | null | undefined)[] = []
+    for (let n = 0; n < 4; n++) {
+      await press('j')
+      seen.push(focusedRow(container))
+    }
+    expect(seen).toEqual(['kas-e.4', 'kas-e.3', 'kas-e.2', 'kas-e.1'])
+  })
+
+  it('gives a stale row Now’s release and close controls, and only a stale row', async () => {
+    vi.spyOn(api, 'projects').mockResolvedValue([project])
+    const release = vi.spyOn(api, 'releaseIssue').mockResolvedValue({ id: 'kas-e.1' } as never)
+    const container = await renderWork({ issues: BUSY })
+    const stale = container.querySelector('[data-row="kas-e.1"]')?.closest('li') as HTMLElement
+    expect(button(stale, 'release').getAttribute('aria-label')).toBe('Release kas-e.1')
+    expect(button(stale, 'close').getAttribute('aria-label')).toBe('Close kas-e.1')
+    for (const id of ['kas-e.2', 'kas-e.3', 'kas-e.4']) {
+      expect(container.querySelector(`[data-row="${id}"]`)?.closest('li')?.querySelector('button')).toBeNull()
+    }
+
+    await act(async () => button(stale, 'release').click())
+    expect(location).toBe('/kas/work')
+    const confirm = document.querySelector('[role="dialog"][aria-label="Release kas-e.1?"]') as HTMLElement
+    expect(confirm).not.toBeNull()
+    await act(async () => button(confirm, 'Release').click())
+    await settle()
+    expect(release).toHaveBeenCalledWith('kas', 'kas-e.1', { assignee: 'worker-1' })
+  })
+
+  it('opens the close dialog from a stale row’s close', async () => {
+    const container = await renderWork({ issues: BUSY })
+    const stale = container.querySelector('[data-row="kas-e.1"]')?.closest('li') as HTMLElement
+    await act(async () => button(stale, 'close').click())
+    expect(document.querySelector('[role="dialog"][aria-label="Close kas-e.1"]')).not.toBeNull()
+    expect(location).toBe('/kas/work')
+  })
+
+  it('draws a container as a line over its children with N of M in work, not as a row', async () => {
+    const container = await renderWork({
+      issues: [
+        ...BUSY.slice(0, 2),
+        working('bp-dbw.2.34', 'stale', 40, {
+          title: 'Secondary-motion solver',
+          ...under('kas-e'),
+          isContainer: true,
+          childStats: { total: 7, closed: 0, started: 2 },
+        }),
+        working('bp-dbw.2.34.1', 'quiet', 4, under('bp-dbw.2.34')),
+        working('bp-dbw.2.34.2', 'active', 0.1, under('bp-dbw.2.34')),
+        ...BUSY.slice(2),
+      ],
+    })
+    const block = blockEl(container, 'kas-e')
+    expect(inWorkRows(block)).toEqual([
+      '== bp-dbw.2.34 Secondary-motion solver · 2 of 7 in work ==',
+      'bp-dbw.2.34.2 active',
+      'kas-e.4 active',
+      'kas-e.3 active',
+      'kas-e.2 quiet',
+      '== bp-dbw.2.34 Secondary-motion solver · 2 of 7 in work ==',
+      'bp-dbw.2.34.1 quiet',
+      'kas-e.1 stale',
+    ])
+    expect(rowIds(block, 'In work')).not.toContain('bp-dbw.2.34')
+    expect(block.querySelector('[data-container="bp-dbw.2.34"]')?.hasAttribute('data-container-listed')).toBe(true)
+    expect(block.querySelector('[data-count="in work"]')?.textContent).toBe('6 in work · 3 active')
+  })
+
+  it('draws a container none of whose children is in work as one muted line, after the rows', async () => {
+    const container = await renderWork({
+      issues: [
+        ...BUSY,
+        working('kas-e.5', 'stale', 40, {
+          title: 'Holder',
+          ...under('kas-e'),
+          isContainer: true,
+          childStats: { total: 3, closed: 1, started: 0 },
+        }),
+        issue({ id: 'kas-e.5.1', ...under('kas-e.5') }),
+      ],
+    })
+    const block = blockEl(container, 'kas-e')
+    const lines = inWorkRows(block)
+    expect(lines[lines.length - 1]).toBe('== kas-e.5 Holder · 0 of 2 in work ==')
+    expect(block.querySelector('[data-container="kas-e.5"]')?.hasAttribute('data-container-listed')).toBe(false)
+    expect(rowIds(block, 'In work')).toEqual(['kas-e.4', 'kas-e.3', 'kas-e.2', 'kas-e.1'])
+
+    await act(async () => (block.querySelector('[data-container="kas-e.5"] button') as HTMLButtonElement).click())
+    expect(location).toBe('/kas/work/issue/kas-e.5')
+  })
+
+  it('draws a working container above the working container inside it, each over its rows', async () => {
+    const container = await renderWork({
+      issues: [
+        ...BUSY,
+        working('kas-e.6', 'active', 1, {
+          title: 'Outer',
+          ...under('kas-e'),
+          isContainer: true,
+          childStats: { total: 1, closed: 0, started: 1 },
+        }),
+        working('kas-e.6.1', 'active', 1, {
+          title: 'Inner',
+          ...under('kas-e.6'),
+          isContainer: true,
+          childStats: { total: 1, closed: 0, started: 1 },
+        }),
+        working('kas-e.6.1.1', 'active', 0.1, { ...under('kas-e.6.1'), priority: 0 }),
+      ],
+    })
+    const block = blockEl(container, 'kas-e')
+    const lines = inWorkRows(block)
+    expect(lines.slice(0, 3)).toEqual([
+      '== kas-e.6 Outer · 1 of 1 in work ==',
+      '== kas-e.6.1 Inner · 1 of 1 in work ==',
+      'kas-e.6.1.1 active',
+    ])
+    expect(lines.filter((l) => l.startsWith('=='))).toHaveLength(2)
+    expect(block.querySelector('[data-container="kas-e.6.1"]')?.getAttribute('data-depth')).toBe('1')
+    expect(rowEl(container, 'kas-e work kas-e.6.1.1').closest('li')?.getAttribute('data-depth')).toBe('2')
   })
 })

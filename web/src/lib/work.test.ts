@@ -5,6 +5,7 @@ import { workingStatuses } from './stale'
 import {
   assignBlocks,
   buildWorkBlocks,
+  inWorkLines,
   isFolded,
   issueFromDetail,
   missingAncestors,
@@ -723,5 +724,100 @@ describe('shipped work whose epic is beyond the list page', () => {
     expect(row.blockedBy).toEqual([{ id: 'b1', title: 'open one' }])
     expect(row.statusSince).toBeNull()
     expect(row.type).toBe('epic')
+  })
+})
+
+describe('in work lines (lm-gqp)', () => {
+  const working = (id: string, activity: 'active' | 'quiet' | 'stale', values: Partial<Issue> = {}) =>
+    issue({ id, status: 'in_progress', ready: false, activity, ...values })
+  const lines = (list: Issue[]) =>
+    inWorkLines(list, WORKING, list).map((l) =>
+      l.kind === 'row'
+        ? `${'  '.repeat(l.depth)}${l.issue.id}`
+        : `${'  '.repeat(l.depth)}[${l.issue.id} ${l.count.inWork}/${l.count.of}${l.listed ? '' : ' muted'}]`,
+    )
+
+  it('lists rows active, quiet, stale, with a container over its children of each value', () => {
+    const list = [
+      working('s', 'stale', { priority: 0 }),
+      working('box', 'stale', { isContainer: true, childStats: { total: 3, closed: 0, started: 2 } }),
+      working('box.1', 'quiet', under('box')),
+      working('box.2', 'active', { ...under('box'), priority: 3 }),
+      working('a', 'active', { priority: 1 }),
+      working('q', 'quiet', { priority: 0 }),
+      working('idle', 'stale', { isContainer: true, childStats: { total: 1, closed: 0, started: 0 } }),
+      issue({ id: 'idle.1', ...under('idle') }),
+    ]
+    expect(lines(list)).toEqual(['a', '[box 2/3]', '  box.2', 'q', '[box 2/3]', '  box.1', 's', '[idle 0/1 muted]'])
+  })
+
+  it('never lets a child pull a sibling of a later value ahead of another active row', () => {
+    const list = [
+      working('box', 'active', { isContainer: true, childStats: { total: 2, closed: 0, started: 2 } }),
+      working('box.1', 'active', { ...under('box'), priority: 0 }),
+      working('box.2', 'stale', { ...under('box'), priority: 0 }),
+      working('other', 'active', { priority: 2 }),
+    ]
+    const drawn = inWorkLines(list, WORKING, list)
+    const rows = drawn.flatMap((l) => (l.kind === 'row' ? [l.issue] : []))
+    expect(rows.map((r) => r.id)).toEqual(['box.1', 'other', 'box.2'])
+    expect(rows.map((r) => r.activity)).toEqual(['active', 'active', 'stale'])
+    expect(lines(list)).toEqual(['[box 2/2]', '  box.1', 'other', '[box 2/2]', '  box.2'])
+  })
+
+  it('draws a working container above the working containers and rows inside it', () => {
+    const list = [
+      working('epic', 'active', { type: 'epic', isContainer: true, childStats: { total: 2, closed: 0, started: 1 } }),
+      working('epic.1', 'active', { ...under('epic'), isContainer: true, childStats: { total: 1, closed: 0, started: 1 } }),
+      working('epic.1.1', 'active', under('epic.1')),
+      issue({ id: 'epic.2', ...under('epic') }),
+    ]
+    expect(lines(list)).toEqual(['[epic 1/2]', '  [epic.1 1/1]', '    epic.1.1'])
+  })
+
+  it('draws a container with no rows under the working container it is in, never above it', () => {
+    const list = [
+      working('epic', 'active', { type: 'epic', priority: 2, isContainer: true, childStats: { total: 1, closed: 0, started: 1 } }),
+      working('epic.1', 'active', { ...under('epic'), priority: 1, isContainer: true, childStats: { total: 1, closed: 0, started: 0 } }),
+      issue({ id: 'epic.1.1', ...under('epic.1'), status: 'open' }),
+    ]
+    expect(lines(list)).toEqual(['[epic 1/1 muted]', '  [epic.1 0/1 muted]'])
+  })
+
+  it('draws a container with no rows under its parent container’s first run', () => {
+    const list = [
+      working('epic', 'active', { type: 'epic', isContainer: true, childStats: { total: 2, closed: 0, started: 2 } }),
+      working('epic.1', 'stale', under('epic')),
+      working('epic.2', 'active', { ...under('epic'), priority: 0, isContainer: true, childStats: { total: 1, closed: 0, started: 0 } }),
+      issue({ id: 'epic.2.1', ...under('epic.2'), status: 'open' }),
+      working('other', 'active', { priority: 0 }),
+    ]
+    expect(lines(list)).toEqual(['other', '[epic 2/2]', '  epic.1', '  [epic.2 0/1 muted]'])
+  })
+
+  it('keeps a container over its rows when the bead between them is not a container', () => {
+    const list = [
+      working('box', 'quiet', { isContainer: true, childStats: { total: 1, closed: 0, started: 0 } }),
+      issue({ id: 'box.1', ...under('box') }),
+      working('box.1.1', 'quiet', under('box.1')),
+    ]
+    expect(lines(list)).toEqual(['[box 0/1]', '  box.1.1'])
+  })
+
+  it('counts only rows in work, and the active ones among them', () => {
+    const list = [
+      issue({ id: 'E', type: 'epic', childStats: { total: 3, closed: 0, started: 2 } }),
+      working('E.1', 'active', { ...under('E'), isContainer: true, childStats: { total: 1, closed: 0, started: 1 } }),
+      working('E.1.1', 'stale', under('E.1')),
+      working('E.2', 'active', under('E')),
+    ]
+    const [block] = buildWorkBlocks(list, WORKING)
+    expect(ids(block!.inWork)).toEqual(['E.2', 'E.1.1'])
+    expect(block!.active).toBe(1)
+    expect(block!.inWorkLines.map((l) => l.kind)).toEqual(['row', 'container', 'row'])
+    expect(walkOrder([block!], { folded: () => false, allReady: new Set(), allWaiting: new Set() }).map((r) => r.id)).toEqual([
+      'E.2',
+      'E.1.1',
+    ])
   })
 })

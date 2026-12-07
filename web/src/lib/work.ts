@@ -1,4 +1,5 @@
 import type { BlockerRef, Issue, IssueDetail, IssueStatus, ShippedTicket } from '@/api/types'
+import { activityRank, byActivity, containerCount, type ContainerCount } from './activity'
 import { waitsOnDependency } from './board'
 import { byWorkOrder } from './ordering'
 
@@ -43,8 +44,15 @@ export interface WorkBlock {
   members: Issue[]
   /** Closed over all descendants; null for 'No epic', which has no scope to finish. */
   progress: { closed: number; total: number } | null
-  /** In a working status, in the shared work order; the epic itself counts. */
+  /** Being worked on: in a working status and not a container, the epic
+   *  itself included; in the order `inWorkLines` draws them. */
   inWork: Issue[]
+  /** How many of `inWork` have activity `active`. */
+  active: number
+  /** The In work list as drawn: rows, with each container's line above its
+   *  children, and each container none of whose children are rows muted under
+   *  the container it is in, or last. */
+  inWorkLines: InWorkLine[]
   /** Open, ready and childless, in the board's Open-column order; the epic
    *  itself counts while it has no children. */
   ready: Issue[]
@@ -56,6 +64,123 @@ export interface WorkBlock {
   waitingOn: Blocker[]
   /** Closed in the Shipped window, the epic itself included, newest first. */
   shipped: ShippedTicket[]
+}
+
+/** One line of a block's In work list. A row is a bead being worked on; a
+ *  container is a working bead with open children, drawn as a line over its
+ *  rows here (`listed`), else as one muted line. `depth` is how many container
+ *  lines a line sits under. */
+export type InWorkLine =
+  | { kind: 'row'; issue: Issue; depth: number; nested: boolean }
+  | { kind: 'container'; issue: Issue; count: ContainerCount; listed: boolean; depth: number }
+
+/** A container's place in one activity's run: its rows and inner containers,
+ *  in the order their first row came. `listed` is false for a container none
+ *  of whose children are rows. */
+interface Branch {
+  issue: Issue
+  listed: boolean
+  items: (Issue | Branch)[]
+}
+
+/**
+ * The In work lines of `tickets`. Rows run active, then quiet, then stale,
+ * each in the shared work order, and no row of one value comes after a row of
+ * a later one. Within a value, the rows under the same container gather below
+ * its line, at the place of the first of them, and containers nest the same
+ * way; so a container with children of two values heads a run in each. A
+ * container none of whose children are rows is a muted line under the nearest
+ * working container above it, at the end of that container's first run, or
+ * after every run when there is none; so no container ever sits above the
+ * container it is in. `listed` is the whole list page, which the containers'
+ * counts read their children from.
+ */
+export function inWorkLines(
+  tickets: readonly Issue[],
+  working: ReadonlySet<string>,
+  listed: readonly Issue[],
+): InWorkLine[] {
+  const inStatus = tickets.filter((i) => working.has(i.status))
+  const containers = new Map(
+    inStatus
+      .filter((i) => i.isContainer)
+      .sort(byWorkOrder)
+      .map((c) => [c.id, c]),
+  )
+  const rows = inStatus.filter((i) => !i.isContainer).sort(byActivity)
+  const byId = new Map(tickets.map((i) => [i.id, i]))
+  const counts = new Map<string, ContainerCount>()
+  const countOf = (issue: Issue) => {
+    const known = counts.get(issue.id)
+    if (known) return known
+    const count = containerCount(issue, listed, working)
+    counts.set(issue.id, count)
+    return count
+  }
+  const lines: InWorkLine[] = []
+  const emit = (items: readonly (Issue | Branch)[], depth: number) => {
+    for (const item of items) {
+      if ('items' in item) {
+        lines.push({ kind: 'container', issue: item.issue, count: countOf(item.issue), listed: item.listed, depth })
+        emit(item.items, depth + 1)
+      } else {
+        lines.push({ kind: 'row', issue: item, depth, nested: depth > 0 })
+      }
+    }
+  }
+  const runs: (Issue | Branch)[][] = []
+  const firstBranch = new Map<string, Branch>()
+  for (let start = 0; start < rows.length; ) {
+    const rank = activityRank(rows[start]!.activity)
+    let end = start
+    while (end < rows.length && activityRank(rows[end]!.activity) === rank) end += 1
+    const top: (Issue | Branch)[] = []
+    const branches = new Map<string, Branch>()
+    for (const row of rows.slice(start, end)) {
+      let items = top
+      for (const head of containerChain(row, byId, containers)) {
+        let branch = branches.get(head.id)
+        if (!branch) {
+          branch = { issue: head, listed: true, items: [] }
+          branches.set(head.id, branch)
+          items.push(branch)
+          if (!firstBranch.has(head.id)) firstBranch.set(head.id, branch)
+        }
+        items = branch.items
+      }
+      items.push(row)
+    }
+    runs.push(top)
+    start = end
+  }
+  const trailing: (Issue | Branch)[] = []
+  const unlisted = [...containers.values()]
+    .filter((c) => !firstBranch.has(c.id))
+    .map((c) => ({ issue: c, chain: containerChain(c, byId, containers) }))
+    .sort((a, b) => a.chain.length - b.chain.length || byWorkOrder(a.issue, b.issue))
+  for (const { issue, chain } of unlisted) {
+    const branch: Branch = { issue, listed: false, items: [] }
+    const nearest = chain[chain.length - 1]
+    const parentBranch = nearest && firstBranch.get(nearest.id)
+    if (parentBranch) parentBranch.items.push(branch)
+    else trailing.push(branch)
+    firstBranch.set(issue.id, branch)
+  }
+  for (const top of runs) emit(top, 0)
+  emit(trailing, 0)
+  return lines
+}
+
+/** The working containers above `row` among these tickets, outermost first.
+ *  The walk goes on through ancestors that are not containers; cycle-safe. */
+function containerChain(
+  row: Issue,
+  byId: ReadonlyMap<string, Issue>,
+  containers: ReadonlyMap<string, Issue>,
+): Issue[] {
+  return ancestors(row, byId)
+    .filter((node) => containers.has(node.id))
+    .reverse()
 }
 
 const isOpenEpic = (issue: Issue) => issue.type === 'epic' && issue.status !== 'closed'
@@ -324,6 +449,8 @@ export function buildWorkBlocks(
   for (const [key, members] of assigned) {
     const epic = key === NO_EPIC ? null : (byId.get(key) ?? null)
     const tickets = epic ? [epic, ...members] : members
+    const lines = inWorkLines(tickets, working, issues)
+    const inWork = lines.flatMap((line) => (line.kind === 'row' ? [line.issue] : []))
     blocks.push({
       key,
       epic,
@@ -331,7 +458,9 @@ export function buildWorkBlocks(
       progress: epic
         ? { closed: members.filter((i) => i.status === 'closed').length, total: members.length }
         : null,
-      inWork: tickets.filter((i) => working.has(i.status)).sort(byWorkOrder),
+      inWork,
+      active: inWork.filter((i) => i.activity === 'active').length,
+      inWorkLines: lines,
       ready: readyNext(tickets, parents),
       blocked: tickets.filter((i) => i.status === 'blocked' || waitsOnDependency(i)).length,
       waitingOn: waitingOn(tickets, byId),
@@ -412,11 +541,12 @@ export const listedShipped = (block: WorkBlock, display: Pick<WorkDisplay, 'noCo
 export function shownRows(block: WorkBlock, display: WorkDisplay) {
   const listed = listedShipped(block, display)
   const shipped = display.allShipped?.has(block.key) ? listed : listed.slice(0, SHIPPED_SHOWN)
-  if (display.noCommitsOnly) return { shipped, inWork: [], ready: [], waitingOn: [] }
-  if (display.folded(block)) return { shipped: [], inWork: [], ready: [], waitingOn: [] }
+  if (display.noCommitsOnly) return { shipped, inWork: [], inWorkLines: [], ready: [], waitingOn: [] }
+  if (display.folded(block)) return { shipped: [], inWork: [], inWorkLines: [], ready: [], waitingOn: [] }
   return {
     shipped,
     inWork: block.inWork,
+    inWorkLines: block.inWorkLines,
     ready: display.allReady.has(block.key) ? block.ready : block.ready.slice(0, READY_SHOWN),
     waitingOn: display.allWaiting.has(block.key) ? block.waitingOn : block.waitingOn.slice(0, WAITING_SHOWN),
   }

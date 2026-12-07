@@ -1,4 +1,5 @@
 import { BUILTIN_SCHEMA, type Issue, type IssueStatus, type StatusDef } from '@/api/types'
+import { activityRank } from './activity'
 import { notReadyReason, statusLabel } from './beads'
 // Column order is the shared issue-ordering rule, not a board-local one: the
 // Backlog's status groups ask the same question and must get the same answer.
@@ -164,6 +165,18 @@ export function filterByHierarchy(issues: Issue[], mode: HierarchyMode): Issue[]
   }
 }
 
+/**
+ * A labelled break in a column's list: the cards from `at` on, `count` of them,
+ * belong to `kind`. Open breaks off the cards that wait on a dependency; a
+ * working column breaks off its quiet cards, its stale ones, and the
+ * containers it holds, in that order. A kind with no cards gets no divider.
+ */
+export interface ColumnDivider {
+  kind: 'blocked' | 'quiet' | 'stale' | 'containers'
+  at: number
+  count: number
+}
+
 export interface BoardColumn {
   status: IssueStatus
   label: string
@@ -174,6 +187,10 @@ export interface BoardColumn {
   /** How many of `issues`, at the end of the list, wait on a dependency. Only
    *  the Open column has any: they sit under a "Blocked" divider. */
   depBlocked: number
+  /** Cards being worked on with activity `active`, in a working column; null
+   *  in any other column. */
+  active: number | null
+  dividers: ColumnDivider[]
 }
 
 /**
@@ -243,7 +260,45 @@ export function boardStatuses(
   return visibleStatuses(issues, schema).filter((s) => flagged || s !== 'blocked')
 }
 
-function toColumns(issues: Issue[], statuses: IssueStatus[]): BoardColumn[] {
+/** bd's own working statuses: the board's default when no schema says more. */
+const BUILTIN_WORKING: ReadonlySet<string> = new Set(
+  BUILTIN_SCHEMA.statuses.filter((s) => s.category === 'wip' && s.name !== 'blocked').map((s) => s.name),
+)
+
+/** Consecutive runs of `list`, in order, keyed by `kindOf`; null keys draw no divider. */
+function divide(list: Issue[], kindOf: (issue: Issue) => ColumnDivider['kind'] | null): ColumnDivider[] {
+  const dividers: ColumnDivider[] = []
+  list.forEach((issue, at) => {
+    const kind = kindOf(issue)
+    if (kind === null) return
+    const last = dividers[dividers.length - 1]
+    if (last?.kind === kind) last.count += 1
+    else dividers.push({ kind, at, count: 1 })
+  })
+  return dividers
+}
+
+/**
+ * A working column, top to bottom: the cards being worked on, active first,
+ * then quiet, then stale, each in the column's own order; then containers,
+ * whose work is their children's.
+ */
+function workingColumn(sorted: Issue[]): Pick<BoardColumn, 'issues' | 'active' | 'dividers'> {
+  const rank = (issue: Issue) => (issue.isContainer ? Number.MAX_SAFE_INTEGER : activityRank(issue.activity))
+  const list = sorted
+    .map((issue, n) => ({ issue, n }))
+    .sort((a, b) => rank(a.issue) - rank(b.issue) || a.n - b.n)
+    .map(({ issue }) => issue)
+  return {
+    issues: list,
+    active: list.filter((i) => !i.isContainer && i.activity === 'active').length,
+    dividers: divide(list, (i) =>
+      i.isContainer ? 'containers' : i.activity === 'quiet' || i.activity === 'stale' ? i.activity : null,
+    ),
+  }
+}
+
+function toColumns(issues: Issue[], statuses: IssueStatus[], working: ReadonlySet<string>): BoardColumn[] {
   const buckets = new Map<string, Issue[]>(statuses.map((s) => [s, []]))
   for (const issue of issues) {
     const bucket = buckets.get(issue.status)
@@ -251,6 +306,15 @@ function toColumns(issues: Issue[], statuses: IssueStatus[]): BoardColumn[] {
   }
   return statuses.map((status) => {
     const sorted = (buckets.get(status) ?? []).sort(sortFor(status))
+    if (working.has(status)) {
+      return {
+        status,
+        label: statusLabel(status),
+        ready: sorted.filter((i) => i.ready).length,
+        depBlocked: 0,
+        ...workingColumn(sorted),
+      }
+    }
     // A ticket that has not started stays in Open even when it cannot start;
     // the column separates what can start from what waits, each group keeping
     // the column's own order.
@@ -262,6 +326,8 @@ function toColumns(issues: Issue[], statuses: IssueStatus[]): BoardColumn[] {
       issues: list,
       ready: list.filter((i) => i.ready).length,
       depBlocked: waiting.length,
+      active: null,
+      dividers: waiting.length > 0 ? [{ kind: 'blocked', at: list.length - waiting.length, count: waiting.length }] : [],
     }
   })
 }
@@ -304,10 +370,13 @@ export function headsLane(issue: Issue): boolean {
   return issue.type === 'epic' || issue.childStats !== null
 }
 
+/** `working` is the project's working statuses: their columns order and
+ *  count their cards by activity. */
 export function buildLanes(
   allIssues: Issue[],
   mode: SwimlaneMode,
   statuses: IssueStatus[],
+  working: ReadonlySet<string> = BUILTIN_WORKING,
 ): Swimlane[] {
   // An issue whose status has no column cannot be rendered, so it must not be
   // counted either — a lane header promising cards the lane does not show is
@@ -315,7 +384,7 @@ export function buildLanes(
   const issues = allIssues.filter((i) => statuses.includes(i.status))
 
   if (mode === 'none') {
-    return [{ key: 'all', title: 'All', columns: toColumns(issues, statuses), count: issues.length }]
+    return [{ key: 'all', title: 'All', columns: toColumns(issues, statuses, working), count: issues.length }]
   }
 
   const groups = new Map<string, { title: string; subtitle?: string; issues: Issue[] }>()
@@ -358,7 +427,7 @@ export function buildLanes(
           key: k || '__none__',
           title: group.title,
           ...(group.subtitle ? { subtitle: group.subtitle } : {}),
-          columns: toColumns(cards, statuses),
+          columns: toColumns(cards, statuses, working),
           count: cards.length,
         }
       })

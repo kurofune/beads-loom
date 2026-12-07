@@ -504,6 +504,17 @@ const FORGE_ISSUES: Issue[] = [
     ready: false,
   }),
   issue({
+    id: 'forge-r3s',
+    title: 'Retry budget for the ingest worker',
+    type: 'task',
+    status: 'implementing',
+    priority: 2,
+    assignee: 'builder-3',
+    // Last written thirteen hours ago: quiet, not yet stale.
+    updated: ago(60 * 13),
+    ready: false,
+  }),
+  issue({
     id: 'forge-t7n',
     title: 'Move secrets loading behind one interface',
     type: 'chore',

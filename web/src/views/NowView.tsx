@@ -3,7 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import clsx from 'clsx'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, ApiError } from '@/api/client'
-import { qk, useWriteBlock } from '@/api/hooks'
+import { qk } from '@/api/hooks'
 import type { NeedsYouEntry, NeedsYouReason, NowEntry, NowIssue, NowResponse, Project } from '@/api/types'
 import { BacklogSkeleton, ErrorState } from '@/components/states'
 import { CloseDialog } from '@/components/CloseDialog'
@@ -11,6 +11,9 @@ import { Dialog } from '@/components/Dialog'
 import { useInteractionLock } from '@/components/Live'
 import { Assignee, PriorityBadge, StatusDot } from '@/components/primitives'
 import { ProjectBadges } from '@/components/ProjectBadges'
+import { ActivityMark } from '@/components/ActivityMark'
+import { NO_LEASE } from '@/lib/activity'
+import { StaleClaimActions } from '@/components/StaleClaimActions'
 import { ReleaseDialog, type StaleClaim } from '@/components/ReleaseDialog'
 import { SectionHeading } from '@/components/SectionHeading'
 import { useOverlayOpen } from '@/keyboard/overlay'
@@ -102,6 +105,8 @@ export function NowView({ projects }: { projects: Project[] }) {
   const data = query.data
   const needsYou = data?.needsYou ?? []
   const working = inWork(data?.entries ?? [], needsYou)
+  const entryAt = new Map((data?.entries ?? []).map((e) => [`${e.project}\u0000${e.issue.id}`, e]))
+  const workingOf: WorkingOf = (project, id) => entryAt.get(`${project}\u0000${id}`)
   const { askedOfYou, staleClaims } = splitNeedsYou(needsYou)
   const byProject = inWorkByProject(working)
   const rows = nowRows({ asked: askedOfYou, shipped: shippedGroups, inWork: byProject, stale: staleClaims })
@@ -208,7 +213,7 @@ export function NowView({ projects }: { projects: Project[] }) {
           ]}
         />
         <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-3" data-scroll="now">
-          <AskedOfYou list={askedOfYou} now={now} rowProps={rowProps} />
+          <AskedOfYou list={askedOfYou} now={now} rowProps={rowProps} workingOf={workingOf} />
           <NowShipped
             now={now}
             onCount={setShippedCount}
@@ -242,6 +247,7 @@ export function NowView({ projects }: { projects: Project[] }) {
             list={staleClaims}
             now={now}
             rowProps={rowProps}
+            workingOf={workingOf}
             onRelease={setReleasing}
             onCloseIssue={setClosing}
           />
@@ -405,14 +411,27 @@ function SectionCounts({ counts }: { counts: { key: NowSectionKey; count: string
   )
 }
 
-/** How each reason reads as a chip, in the order the backend lists them. */
-const REASON_CHIP: Record<NeedsYouReason, { label: string; tone: string; title: string }> = {
+/** How each reason but stale reads as a chip, in the order the backend lists
+ *  them; stale is the bead's activity, drawn by ActivityMark. */
+const REASON_CHIP: Record<Exclude<NeedsYouReason, 'stale'>, { label: string; tone: string; title: string }> = {
   human: { label: 'asked for you', tone: 'accent', title: 'Labelled human: someone asked for a person' },
   blocked: { label: 'blocked', tone: 'danger', title: 'Status is blocked' },
-  stale: { label: 'stale', tone: 'warn', title: 'Working, and nothing has touched it in over 24 hours' },
 }
 
-function AskedOfYou({ list, now, rowProps }: { list: NeedsYouEntry[]; now: number; rowProps: RowPropsFor }) {
+/** A needs-you bead's working entry, which carries its last activity and lease. */
+type WorkingOf = (project: string, id: string) => NowEntry | undefined
+
+function AskedOfYou({
+  list,
+  now,
+  rowProps,
+  workingOf,
+}: {
+  list: NeedsYouEntry[]
+  now: number
+  rowProps: RowPropsFor
+  workingOf: WorkingOf
+}) {
   return (
     <section id={NOW_SECTION.asked} tabIndex={-1} className="mb-5 outline-none" aria-labelledby="now-asked-of-you">
       <SectionHeading id="now-asked-of-you" title="Asked of you" count={list.length} />
@@ -422,7 +441,12 @@ function AskedOfYou({ list, now, rowProps }: { list: NeedsYouEntry[]; now: numbe
         <ul className="space-y-0.5">
           {list.map((entry) => (
             <li key={`${entry.project}/${entry.issue.id}`}>
-              <NeedsYouRow entry={entry} now={now} {...rowProps('asked', entry.project, entry.issue.id)} />
+              <NeedsYouRow
+                entry={entry}
+                now={now}
+                working={workingOf(entry.project, entry.issue.id)}
+                {...rowProps('asked', entry.project, entry.issue.id)}
+              />
             </li>
           ))}
         </ul>
@@ -442,12 +466,14 @@ function StaleClaims({
   list,
   now,
   rowProps,
+  workingOf,
   onRelease,
   onCloseIssue,
 }: {
   list: NeedsYouEntry[]
   now: number
   rowProps: RowPropsFor
+  workingOf: WorkingOf
   onRelease: (claims: StaleClaim[]) => void
   onCloseIssue: (claim: StaleClaim) => void
 }) {
@@ -477,6 +503,7 @@ function StaleClaims({
               key={`${entry.project}/${entry.issue.id}`}
               entry={entry}
               now={now}
+              working={workingOf(entry.project, entry.issue.id)}
               row={rowProps('stale', entry.project, entry.issue.id)}
               onRelease={() => onRelease([claimOf(entry)])}
               onCloseIssue={() => onCloseIssue(claimOf(entry))}
@@ -491,63 +518,60 @@ function StaleClaims({
 function StaleClaimRow({
   entry,
   now,
+  working,
   row,
   onRelease,
   onCloseIssue,
 }: {
   entry: NeedsYouEntry
   now: number
+  working: NowEntry | undefined
   row: RowProps
   onRelease: () => void
   onCloseIssue: () => void
 }) {
-  const { id } = entry.issue
-  const writeBlock = useWriteBlock(entry.project)
   return (
     <li className="flex items-center gap-1">
       <div className="min-w-0 flex-1">
-        <NeedsYouRow entry={entry} now={now} {...row} />
+        <NeedsYouRow entry={entry} now={now} working={working} {...row} />
       </div>
-      <button
-        type="button"
-        className="btn h-6 shrink-0 text-[11.5px]"
-        aria-label={`Release ${id}`}
-        title={`Release ${id}: set it back to open and clear the assignee`}
-        onClick={onRelease}
-      >
-        release
-      </button>
-      <button
-        type="button"
-        className="btn h-6 shrink-0 text-[11.5px]"
-        aria-label={`Close ${id}`}
-        aria-disabled={writeBlock ? true : undefined}
-        title={writeBlock ?? `Close ${id} with a reason`}
-        style={writeBlock ? { opacity: 0.5, cursor: 'not-allowed' } : undefined}
-        onClick={writeBlock ? undefined : onCloseIssue}
-      >
-        close
-      </button>
+      <StaleClaimActions project={entry.project} id={entry.issue.id} onRelease={onRelease} onClose={onCloseIssue} />
     </li>
   )
 }
 
-function NeedsYouRow({ entry, now, ...row }: RowProps & { entry: NeedsYouEntry; now: number }) {
+function NeedsYouRow({
+  entry,
+  now,
+  working,
+  ...row
+}: RowProps & { entry: NeedsYouEntry; now: number; working: NowEntry | undefined }) {
   const { issue } = entry
   return (
     <RowButton {...row}>
       <IssueLead issue={issue} />
-      {entry.reasons.map((reason) => (
-        <span
-          key={reason}
-          className="chip shrink-0"
-          data-tone={REASON_CHIP[reason].tone}
-          data-reason={reason}
-          title={REASON_CHIP[reason].title}
-        >
-          {REASON_CHIP[reason].label}
-        </span>
-      ))}
+      {entry.reasons.map((reason) =>
+        reason === 'stale' ? (
+          <ActivityMark
+            key={reason}
+            activity="stale"
+            lastActivity={working?.lastActivity ?? null}
+            lease={working?.lease ?? NO_LEASE}
+            now={now}
+            chip
+          />
+        ) : (
+          <span
+            key={reason}
+            className="chip shrink-0"
+            data-tone={REASON_CHIP[reason].tone}
+            data-reason={reason}
+            title={REASON_CHIP[reason].title}
+          >
+            {REASON_CHIP[reason].label}
+          </span>
+        ),
+      )}
       <span className="w-[88px] shrink-0 truncate text-right text-[11px] text-muted" title={entry.project}>
         {entry.project}
       </span>
@@ -657,6 +681,8 @@ function NowRow({ entry, now, ...row }: RowProps & { entry: NowEntry; now: numbe
     <li>
       <RowButton {...row}>
         <IssueLead issue={issue} />
+
+        <ActivityMark activity={entry.activity} lastActivity={entry.lastActivity} lease={entry.lease} now={now} />
 
         <Elapsed
           since={entry.inStatusSince}
