@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import {
   useInfiniteQuery,
+  useQueries,
   useQuery,
   type InfiniteData,
   type QueryKey,
@@ -9,6 +10,7 @@ import {
 import { api, ApiError } from './client'
 import { dedupeById, nextOffset, pageSizeAt, stalled } from '@/lib/paging'
 import { MIN_SEARCH_LENGTH } from '@/lib/palette'
+import type { DetailRead } from '@/lib/work'
 import type {
   DoltStatus,
   DiscoveryStatus,
@@ -343,6 +345,26 @@ export function useIssue(
     retry,
     enabled: Boolean(project && id),
     staleTime: 5_000,
+  })
+}
+
+const detailReads = (results: UseQueryResult<IssueDetail>[]): DetailRead[] =>
+  results.map(({ data, error }) => ({ data, error }))
+
+/**
+ * The details of these issues, one cached read each under `qk.issue`, so the
+ * change events that refetch an issue's detail refetch these too. Answers in
+ * the order of `ids`.
+ */
+export function useIssueDetails(project: string, ids: readonly string[], enabled: boolean): DetailRead[] {
+  return useQueries({
+    queries: ids.map((id) => ({
+      queryKey: qk.issue(project, id),
+      queryFn: () => api.issue(project, id),
+      enabled,
+      staleTime: 30_000,
+    })),
+    combine: detailReads,
   })
 }
 

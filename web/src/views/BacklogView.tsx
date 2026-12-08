@@ -2,9 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useVirtualizer } from '@tanstack/react-virtual'
+import { useQueryClient } from '@tanstack/react-query'
 import type { ApiError } from '@/api/client'
-import type { Project } from '@/api/types'
-import { useBdQuery, useIssue, useIssues, useStale, useStats } from '@/api/hooks'
+import type { IssueDetail as Detail, Project } from '@/api/types'
+import { qk, useBdQuery, useIssue, useIssueDetails, useIssues, useStale, useStats } from '@/api/hooks'
 import { TopBar } from '@/components/TopBar'
 import { BacklogRow, GroupHeader } from '@/components/BacklogRow'
 import { BacklogSkeleton, EmptyState, ErrorState, UnreachableState } from '@/components/states'
@@ -29,6 +30,7 @@ import {
 } from '@/lib/board'
 import { countSummary, loadMoreLabel, nextPageSize } from '@/lib/paging'
 import { idColumnChars } from '@/lib/idcolumn'
+import { NO_WALK, walkAncestors } from '@/lib/work'
 import { useTextScale } from '@/lib/text-size'
 
 const GROUP_H = 26
@@ -160,10 +162,31 @@ export function BacklogView({ projects }: { projects: Project[] }) {
     filter: noReceipt ? { noReceipt: true } : {},
     enabled: reachable && readyHidesEpicAncestors,
   })
-  const ancestry = useMemo(
+  const loadedAncestry = useMemo(
     () => (readyHidesEpicAncestors ? [...backlogWithoutReady.issues, ...source] : source),
     [readyHidesEpicAncestors, backlogWithoutReady.issues, source],
   )
+  const qc = useQueryClient()
+  const loadedById = useMemo(() => new Map(loadedAncestry.map((i) => [i.id, i])), [loadedAncestry])
+  const walking = readyHidesEpicAncestors && !backlogWithoutReady.isLoading
+  const askedKey = walking
+    ? walkAncestors(source, loadedById, (id) => qc.getQueryState<Detail, ApiError>(qk.issue(projectName, id)))
+        .asked.join('\n')
+    : ''
+  const asked = useMemo(() => (askedKey ? askedKey.split('\n') : []), [askedKey])
+  const details = useIssueDetails(projectName, asked, reachable && walking)
+  const beyondPages = useMemo(() => {
+    const read = new Map(asked.map((id, n) => [id, details[n]]))
+    return asked.length > 0 ? walkAncestors(source, loadedById, (id) => read.get(id)) : NO_WALK
+  }, [asked, details, source, loadedById])
+  const ancestry = useMemo(
+    () => (beyondPages.found.length > 0 ? [...beyondPages.found, ...loadedAncestry] : loadedAncestry),
+    [beyondPages, loadedAncestry],
+  )
+  const ancestorError = beyondPages.failed[0]?.error as ApiError | undefined
+  const retryAncestors = () => {
+    for (const { id } of beyondPages.failed) void qc.refetchQueries({ queryKey: qk.issue(projectName, id), exact: true })
+  }
   const rows: Row[] = useMemo(
     // `ancestry`, not `scoped`, is the second argument: epic grouping resolves each
     // row's epic from the whole page, and every filter above this line can remove
@@ -761,6 +784,15 @@ export function BacklogView({ projects }: { projects: Project[] }) {
         loom-9st names (loom-rz0).
       */}
       {!raw && refetchError && <RefetchNotice error={refetchError} onRetry={refetch} />}
+      {ancestorError && (
+        <RefetchNotice
+          error={ancestorError}
+          onRetry={retryAncestors}
+          kind="ancestors"
+          label="Epic lookup failed"
+          hint="some ready beads may sit under No epic"
+        />
+      )}
 
       {reachable && (
         <StatsStrip
@@ -828,24 +860,36 @@ export function BacklogView({ projects }: { projects: Project[] }) {
  * still true; the failure cost the reader nothing, and neither should the
  * report of it.
  */
-function RefetchNotice({ error, onRetry }: { error: ApiError; onRetry: () => void }) {
+function RefetchNotice({
+  error,
+  onRetry,
+  kind = 'refetch',
+  label = 'Refresh failed',
+  hint = 'showing the rows we already had',
+}: {
+  error: ApiError
+  onRetry: () => void
+  kind?: string
+  label?: string
+  hint?: string
+}) {
   return (
     <div
       className="flex shrink-0 items-center gap-2.5 border-b border-line px-4 py-1.5"
       data-tone="danger"
-      data-error="refetch"
+      data-error={kind}
       style={{ background: 'color-mix(in oklab, var(--danger) 12%, transparent)' }}
       role="status"
     >
       <span className="dot" data-status="blocked" data-filled="true" aria-hidden="true" />
 
-      <span className="text-[11.5px] font-medium text-ink">Refresh failed</span>
+      <span className="text-[11.5px] font-medium text-ink">{label}</span>
 
       <span className="mono min-w-0 flex-1 truncate text-[10.5px] text-muted" title={error.message}>
         {error.message}
       </span>
 
-      <span className="shrink-0 text-[10.5px] text-faint">showing the rows we already had</span>
+      <span className="shrink-0 text-[10.5px] text-faint">{hint}</span>
 
       <button
         type="button"

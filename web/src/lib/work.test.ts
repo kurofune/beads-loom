@@ -22,6 +22,7 @@ import {
   stepWork,
   topEpic,
   waitingOn,
+  walkAncestors,
   walkOrder,
   type WorkBlock,
   type WorkDisplay,
@@ -712,6 +713,23 @@ describe('shipped work whose epic is beyond the list page', () => {
     expect(placesAll(today, page, got)).toBe(true)
     expect(placesAll([...today, shipped('mid.2', 'mid')], page, got)).toBe(false)
     expect(placesAll([...today, shipped('fill-9', null)], page, got)).toBe(true)
+  })
+
+  it('walks through a detail read, but not through one whose last read failed with its old data still cached', () => {
+    const rows = [shipped('far.1', 'far')]
+    const ok = walkAncestors(rows, byId, (id) => (id === 'far' ? { data: detailOf(far), error: null } : undefined))
+    expect(ok.found.map((i) => i.id)).toEqual(['far'])
+    expect(ok.failed).toEqual([])
+
+    const boom = Object.assign(new Error('HTTP 500'), { status: 500 })
+    const failed = walkAncestors(rows, byId, (id) => (id === 'far' ? { data: detailOf(far), error: boom } : undefined))
+    expect(failed.found).toEqual([])
+    expect(failed.failed).toEqual([{ id: 'far', error: boom }])
+
+    const gone = Object.assign(new Error('HTTP 404'), { status: 404 })
+    const deleted = walkAncestors(rows, byId, (id) => (id === 'far' ? { data: detailOf(far), error: gone } : undefined))
+    expect(deleted.found).toEqual([])
+    expect(deleted.failed).toEqual([])
   })
 
   it('reads a detail as a list row with its unresolved blockers', () => {

@@ -1,10 +1,12 @@
 import { act } from 'react'
+import { flushSync } from 'react-dom'
 import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { api, ApiError } from '@/api/client'
 import { qk } from '@/api/hooks'
+import { applyActions } from '@/api/sse'
 import type { Issue, IssueDetail, IssueList, Project } from '@/api/types'
 import { ToastProvider } from '@/components/Toast'
 import { IntegrationRoots } from '@/integrations'
@@ -926,12 +928,12 @@ describe('BacklogView ready filter', () => {
   }
 
   /**
-   * A backlog answered the way the server answers it: `ready` narrows the rows
-   * before the page is cut, and `total` counts what matched.
+   * A backlog answered the way the server answers it: `ready` and the closed
+   * toggle narrow the rows before the page is cut, and `total` counts what matched.
    */
   async function renderBacklogOf(all: Issue[], initial = '/loom-scale/backlog') {
     vi.spyOn(api, 'issues').mockImplementation((_project, filter = {}) => {
-      const matching = filter.ready ? all.filter((i) => i.ready) : all
+      const matching = all.filter((i) => (!filter.ready || i.ready) && (filter.includeClosed || i.status !== 'closed'))
       const offset = filter.offset ?? 0
       return Promise.resolve({
         issues: matching.slice(offset, offset + (filter.limit ?? matching.length)),
@@ -1032,6 +1034,163 @@ describe('BacklogView ready filter', () => {
     expect(shownRows(container)).toEqual(['scale-1'])
     expect(epicHeader()?.textContent).toContain('scale-ep')
     expect(container.textContent).not.toContain('No epic')
+  })
+
+  it('keeps a ready task under its epic when grouped by epic and the epic is past the loaded pages', async () => {
+    const epic: Issue = {
+      ...issue('scale-ep', null),
+      title: 'Scale epic',
+      type: 'epic',
+      status: 'in_progress',
+      ready: false,
+    }
+    const container = await renderBacklogOf([
+      ...Array.from({ length: 200 }, (_, n) => unready(`scale-${String(n + 1).padStart(3, '0')}`)),
+      epic,
+      issue('scale-201', { id: 'scale-ep', title: 'Scale epic' }),
+    ])
+    vi.mocked(api.issue).mockImplementation((_project, id) =>
+      id === epic.id
+        ? Promise.resolve({ ...epic, deps: { blockedBy: [], blocks: [], children: [] } } as unknown as IssueDetail)
+        : Promise.reject(new ApiError('not found', 404)),
+    )
+    await click(buttonNamed(container, 'Epic'))
+    await click(readyButton(container))
+
+    const epicHeader = () =>
+      [...container.querySelectorAll('button[aria-expanded]')].find((b) => b.textContent?.includes('Scale epic'))
+    await act(async () => {
+      await vi.waitFor(() => {
+        flushSync(() => {})
+        expect(container.textContent).toContain('Scale epic')
+      })
+    })
+    expect(epicHeader()?.textContent).toContain('scale-ep')
+    expect(shownRows(container)).toEqual(['scale-201'])
+    expect(container.textContent).not.toContain('No epic')
+    expect(api.issue).toHaveBeenCalledWith('loom-scale', 'scale-ep')
+  })
+
+  describe('with ancestors past the loaded pages', () => {
+    const filler = (prefix: string) =>
+      Array.from({ length: 200 }, (_, n) => unready(`${prefix}-${String(n + 1).padStart(3, '0')}`))
+    const epicOf = (id: string, title: string, status: Issue['status'] = 'open'): Issue => ({
+      ...issue(id, null),
+      title,
+      type: 'epic',
+      status,
+      ready: false,
+    })
+    const detail = (i: Issue) => ({ ...i, deps: { blockedBy: [], blocks: [], children: [] } }) as unknown as IssueDetail
+    const serveDetails = (byId: () => ReadonlyMap<string, Issue>, failing: ReadonlySet<string> = new Set()) =>
+      vi.mocked(api.issue).mockImplementation((_project, id) => {
+        if (failing.has(id)) return Promise.reject(new ApiError('boom', 500))
+        const found = byId().get(id)
+        return found ? Promise.resolve(detail(found)) : Promise.reject(new ApiError('not found', 404))
+      })
+    const groupHeaders = (container: HTMLElement) =>
+      [...container.querySelectorAll('button[aria-expanded]')].map((b) => b.textContent ?? '')
+    const eventually = (check: () => void) =>
+      act(async () => {
+        await vi.waitFor(() => {
+          flushSync(() => {})
+          check()
+        })
+      })
+
+    it('still finds the epic through an off-page parent once a filter drops the epic from the page', async () => {
+      const epic = epicOf('g-ep', 'Closed epic', 'closed')
+      const parent: Issue = { ...unready('g-task'), parent: { id: epic.id, title: epic.title } }
+      const all = [epic, ...filler('g'), parent, issue('g-ready', { id: parent.id, title: parent.title })]
+      const container = await renderBacklogOf(all)
+      serveDetails(() => new Map(all.map((i) => [i.id, i])))
+      await click(buttonNamed(container, 'Closed'))
+      await click(buttonNamed(container, 'Epic'))
+      await click(readyButton(container))
+      await eventually(() => expect(groupHeaders(container).join()).toContain('Closed epic'))
+
+      await click(buttonNamed(container, 'Closed'))
+
+      await eventually(() => expect(groupHeaders(container).join()).toContain('Closed epic'))
+      expect(shownRows(container)).toEqual(['g-ready'])
+      expect(container.textContent).not.toContain('No epic')
+    })
+
+    it('moves a ready bead to its new epic when a change event says its off-page parent moved', async () => {
+      const first = epicOf('m-ep1', 'First epic')
+      const second = epicOf('m-ep2', 'Second epic')
+      let parent: Issue = { ...unready('m-task'), parent: { id: first.id, title: first.title } }
+      const container = await renderBacklogOf([
+        ...filler('m'),
+        first,
+        second,
+        parent,
+        issue('m-ready', { id: parent.id, title: parent.title }),
+      ])
+      serveDetails(() => new Map([first, second, parent].map((i) => [i.id, i])))
+      await click(buttonNamed(container, 'Epic'))
+      await click(readyButton(container))
+      await eventually(() => expect(groupHeaders(container).join()).toContain('First epic'))
+
+      parent = { ...parent, parent: { id: second.id, title: second.title } }
+      await act(async () => applyActions(client!, [{ kind: 'invalidate-project', project: project.name }]))
+
+      await eventually(() => expect(groupHeaders(container).join()).toContain('Second epic'))
+      expect(groupHeaders(container).join()).not.toContain('First epic')
+    })
+
+    it('stops grouping under the old epic, and says so, when the refresh of a moved off-page parent fails', async () => {
+      const first = epicOf('r-ep1', 'First epic')
+      const second = epicOf('r-ep2', 'Second epic')
+      let parent: Issue = { ...unready('r-task'), parent: { id: first.id, title: first.title } }
+      const container = await renderBacklogOf([
+        ...filler('r'),
+        first,
+        second,
+        parent,
+        issue('r-ready', { id: parent.id, title: parent.title }),
+      ])
+      const failing = new Set<string>()
+      serveDetails(() => new Map([first, second, parent].map((i) => [i.id, i])), failing)
+      await click(buttonNamed(container, 'Epic'))
+      await click(readyButton(container))
+      await eventually(() => expect(groupHeaders(container).join()).toContain('First epic'))
+
+      parent = { ...parent, parent: { id: second.id, title: second.title } }
+      failing.add(parent.id)
+      await act(async () => applyActions(client!, [{ kind: 'invalidate-project', project: project.name }]))
+
+      await eventually(() => expect(container.querySelector('[data-error="ancestors"]')?.textContent).toContain('boom'))
+      expect(groupHeaders(container).join()).not.toContain('First epic')
+      expect(shownRows(container)).toEqual(['r-ready'])
+
+      failing.delete(parent.id)
+      await click(container.querySelector<HTMLButtonElement>('[data-error="ancestors"] button')!)
+      await eventually(() => expect(groupHeaders(container).join()).toContain('Second epic'))
+      expect(container.querySelector('[data-error="ancestors"]')).toBeNull()
+    })
+
+    it('groups the beads whose parents were read when another parent read fails, and says so', async () => {
+      const good = epicOf('f-ep1', 'Good epic')
+      const bad = epicOf('f-ep2', 'Bad epic')
+      const goodParent: Issue = { ...unready('f-task1'), parent: { id: good.id, title: good.title } }
+      const badParent: Issue = { ...unready('f-task2'), parent: { id: bad.id, title: bad.title } }
+      const container = await renderBacklogOf([
+        ...filler('f'),
+        good,
+        bad,
+        goodParent,
+        badParent,
+        issue('f-ready1', { id: goodParent.id, title: goodParent.title }),
+        issue('f-ready2', { id: badParent.id, title: badParent.title }),
+      ])
+      serveDetails(() => new Map([good, bad, goodParent, badParent].map((i) => [i.id, i])), new Set([badParent.id]))
+      await click(buttonNamed(container, 'Epic'))
+      await click(readyButton(container))
+
+      await eventually(() => expect(groupHeaders(container).join()).toContain('Good epic'))
+      expect(container.querySelector('[data-error="ancestors"]')?.textContent).toContain('boom')
+    })
   })
 
   it('leaves the search text alone when the ready filter is toggled', async () => {

@@ -268,6 +268,9 @@ export interface Ancestry {
 
 export const NO_ANCESTRY: Ancestry = { found: [], gone: [] }
 
+/** What a walk up the parents reads of a ticket: a shipped ticket or a list row. */
+export type Walked = Pick<ShippedTicket, 'id' | 'type' | 'parent'>
+
 /**
  * What must be read before every shipped ticket's top-level epic can be told:
  * for each ticket, the first id its walk up its parents, through `known`,
@@ -275,7 +278,7 @@ export const NO_ANCESTRY: Ancestry = { found: [], gone: [] }
  * may head a block). Ids in `gone` end a walk instead.
  */
 export function missingAncestors(
-  shipped: readonly ShippedTicket[],
+  shipped: readonly Walked[],
   known: ReadonlyMap<string, Issue>,
   gone: ReadonlySet<string> = new Set(),
 ): string[] {
@@ -308,6 +311,58 @@ export function issueFromDetail(detail: IssueDetail): Issue {
 
 const notFound = (err: unknown) =>
   typeof err === 'object' && err !== null && (err as { status?: unknown }).status === 404
+
+/** A detail read's state as the cache holds it, or undefined before it is asked. */
+export interface DetailRead {
+  data?: IssueDetail | undefined
+  error?: unknown
+}
+
+/** How far the walks up from some rows got over the detail reads in hand. */
+export interface AncestorWalk {
+  /** Ancestors read by detail that the page lacks. */
+  found: Issue[]
+  /** Every id the walks needed a detail read for, read or not. */
+  asked: string[]
+  /** The reads that failed other than as not found: the walks stop there. */
+  failed: { id: string; error: unknown }[]
+}
+
+export const NO_WALK: AncestorWalk = { found: [], asked: [], failed: [] }
+
+/**
+ * Walks each row up its parents, through `page` and the detail reads `lookup`
+ * holds, as far as they reach. A walk stops at an id not yet read, read as not
+ * found, or whose last read failed, even with an older answer still cached;
+ * once `asked` has been read, walking again goes on from there.
+ */
+export function walkAncestors(
+  rows: readonly Walked[],
+  page: ReadonlyMap<string, Issue>,
+  lookup: (id: string) => DetailRead | undefined,
+): AncestorWalk {
+  const known = new Map(page)
+  const found: Issue[] = []
+  const asked: string[] = []
+  const failed: AncestorWalk['failed'] = []
+  const ended = new Set<string>()
+  for (let level = missingAncestors(rows, known, ended); level.length > 0; level = missingAncestors(rows, known, ended)) {
+    for (const id of level) {
+      asked.push(id)
+      const read = lookup(id)
+      const error = read?.error ?? null
+      if (read?.data && error === null) {
+        const row = { ...issueFromDetail(read.data), id }
+        known.set(id, row)
+        found.push(row)
+        continue
+      }
+      ended.add(id)
+      if (error !== null && !notFound(error)) failed.push({ id, error })
+    }
+  }
+  return { found, asked, failed }
+}
 
 /**
  * Reads what `missingAncestors` names, round after round, until every shipped
