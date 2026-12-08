@@ -24,8 +24,8 @@ export const SURFACE_LABEL: Record<Surface, string> = {
   '*': 'Everywhere',
   work: 'Work',
   initiatives: 'Initiatives',
-  backlog: 'Backlog',
-  board: 'Board',
+  backlog: 'Issues: List',
+  board: 'Issues: Board',
   graph: 'Graph',
   memories: 'Memories',
   now: 'Now',
@@ -236,16 +236,16 @@ export const SHORTCUTS: Shortcut[] = [
   {
     id: 'view.board',
     keys: ['g', 'b'],
-    label: 'Go to the board',
+    label: 'Go to Issues: Board',
     group: 'View',
-    alsoBy: 'Click Board in the top bar',
+    alsoBy: 'Click Issues, then Board, in the top bar',
   },
   {
     id: 'view.graph',
     keys: ['g', 'd'],
     label: 'Go to the dependency graph',
     group: 'View',
-    alsoBy: 'Click Graph in the top bar',
+    alsoBy: 'Click the Graph tab',
   },
   {
     id: 'view.now',
@@ -257,9 +257,9 @@ export const SHORTCUTS: Shortcut[] = [
   {
     id: 'view.backlog',
     keys: ['g', 'l'],
-    label: 'Go to the backlog',
+    label: 'Go to Issues: List',
     group: 'View',
-    alsoBy: 'Click Backlog in the top bar',
+    alsoBy: 'Click Issues, then List, in the top bar',
   },
   {
     id: 'view.memories',

@@ -435,8 +435,8 @@ describe('opening on Now (lm-jrg)', () => {
     const labels = options().map((o) => o.textContent ?? '')
     for (const scoped of [
       'Go to initiatives',
-      'Go to backlog',
-      'Go to board',
+      'Issues: List',
+      'Issues: Board',
       'Go to the dependency graph',
       'Go to reconciliation sweep',
       'New issue',

@@ -105,17 +105,17 @@ export function buildActions(ctx: PaletteContext): PaletteAction[] {
     {
       id: 'view:backlog',
       group: 'Views',
-      label: 'Go to backlog',
+      label: 'Issues: List',
       hint: 'g l',
-      keywords: 'list table',
+      keywords: 'go to backlog list table',
       run: () => ctx.goView('backlog'),
     },
     {
       id: 'view:board',
       group: 'Views',
-      label: 'Go to board',
+      label: 'Issues: Board',
       hint: 'g b',
-      keywords: 'kanban columns',
+      keywords: 'go to board kanban columns',
       run: () => ctx.goView('board'),
     },
     {

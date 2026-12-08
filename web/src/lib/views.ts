@@ -35,3 +35,36 @@ export function isNowSheet(pathname: string): boolean {
   const [, first, second, project, id, ...rest] = pathname.split('/')
   return first === 'now' && second === 'issue' && Boolean(project) && Boolean(id) && rest.every((p) => p === '')
 }
+
+/** The two ways the Issues tab shows a project's issues: the list or the board. */
+export const ISSUES_VIEWS = [
+  { id: 'backlog', label: 'List', chord: 'g l' },
+  { id: 'board', label: 'Board', chord: 'g b' },
+] as const
+
+export type IssuesView = (typeof ISSUES_VIEWS)[number]['id']
+
+export const isIssuesView = (view: string): view is IssuesView => ISSUES_VIEWS.some((v) => v.id === view)
+
+/** The Issues tab opens on the list until the user has picked the board in that project. */
+export const DEFAULT_ISSUES_VIEW: IssuesView = 'backlog'
+
+const ISSUES_VIEW_KEY_PREFIX = 'loom.issuesView.'
+
+/** The Issues view last used in `project`, in this browser. */
+export function lastIssuesView(project: string): IssuesView {
+  try {
+    const stored = localStorage.getItem(`${ISSUES_VIEW_KEY_PREFIX}${project}`)
+    return stored && isIssuesView(stored) ? stored : DEFAULT_ISSUES_VIEW
+  } catch {
+    return DEFAULT_ISSUES_VIEW
+  }
+}
+
+export function rememberIssuesView(project: string, view: IssuesView): void {
+  try {
+    localStorage.setItem(`${ISSUES_VIEW_KEY_PREFIX}${project}`, view)
+  } catch {
+    // The Issues tab still opens; it falls back to the list.
+  }
+}
