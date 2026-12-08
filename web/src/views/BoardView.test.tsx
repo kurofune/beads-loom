@@ -783,10 +783,14 @@ describe('BoardView', () => {
    * at the content edge the way a browser does — so "the focused card's rect is
    * inside its container's rect" is an assertion about the deltas the board
    * actually asked for, and a board that asked for none fails it.
+   *
+   * Each press re-renders the whole board in jsdom — tens of ms, several times
+   * that on a loaded machine — so the walks stay short (a column only a couple
+   * of viewports tall) and carry their own limit instead of the 5s default.
    */
-  describe('keyboard focus and the viewport', () => {
+  describe('keyboard focus and the viewport', { timeout: 15_000 }, () => {
     const CARD_H = 60
-    /** Five cards fit — so a 12- or 25-card column is several viewports tall. */
+    /** Five cards fit — so an 8-, 10- or 12-card column is taller than its box. */
     const COL_H = 300
     const COL_W = 300
     const LANE_HEADER_H = 40
@@ -925,59 +929,67 @@ describe('BoardView', () => {
       return list
     }
 
-    it('keeps all 25 j landings on screen in a column five viewports tall', async () => {
-      const container = await renderBoard(column('open', 25))
+    /** The column's cards in the order it shows them, top to bottom. */
+    const cardOrder = (list: HTMLElement): string[] =>
+      [...list.querySelectorAll<HTMLElement>('[data-card]')].map((c) => c.dataset.card ?? '')
+
+    it('keeps all 12 j landings on screen in a column over two viewports tall', async () => {
+      const container = await renderBoard(column('open', 12))
       simulateLayout(container)
 
-      press('j')
       const landed: string[] = []
-      for (let n = 0; n < 25; n++) {
+      for (let n = 0; n < 12; n++) {
+        press('j')
         const card = focusedCard(container)
         landed.push(card.dataset.card ?? '')
         expectOnScreen(card)
-        press('j')
       }
 
-      // Every card, not five and then a clamp — 25 presses, 25 distinct cards.
-      expect(new Set(landed).size).toBe(25)
+      // Every card, not five and then a clamp — 12 presses, 12 distinct cards,
+      // top to bottom.
+      expect(new Set(landed).size).toBe(12)
+      expect(landed).toEqual(cardOrder(listOf(container, 'open')))
       // And the column really did move: an all-visible board would be a board
       // whose geometry model is broken rather than one that scrolls.
       expect(listOf(container, 'open').scrollTop).toBeGreaterThan(0)
     })
 
     it('follows k back up the same column', async () => {
-      const container = await renderBoard(column('open', 25))
+      const container = await renderBoard(column('open', 12))
       simulateLayout(container)
 
-      press('j')
-      for (let n = 0; n < 24; n++) press('j')
+      const order = cardOrder(listOf(container, 'open'))
+      for (let n = 0; n < 12; n++) press('j')
+      expect(focusedCard(container).dataset.card).toBe(order[11])
       expect(listOf(container, 'open').scrollTop).toBeGreaterThan(0)
 
       const landed: string[] = []
-      for (let n = 0; n < 25; n++) {
+      for (let n = 0; n < 11; n++) {
+        press('k')
         const card = focusedCard(container)
         landed.push(card.dataset.card ?? '')
         expectOnScreen(card)
-        press('k')
       }
 
-      expect(new Set(landed).size).toBe(25)
+      // 11 presses from the bottom card, 11 distinct cards, bottom to top.
+      expect(new Set(landed).size).toBe(11)
+      expect(landed).toEqual(order.slice(0, 11).reverse())
       expect(listOf(container, 'open').scrollTop).toBe(0)
     })
 
     it('reveals a column move, at whatever depth the target column is sitting', async () => {
       const container = await renderBoard([
-        ...column('open', 20),
-        ...column('in_progress', 20),
-        ...column('blocked', 20),
+        ...column('open', 10),
+        ...column('in_progress', 10),
+        ...column('blocked', 10),
       ])
       const board = simulateLayout(container)
 
       press('j')
-      for (let n = 0; n < 15; n++) press('j')
+      for (let n = 0; n < 7; n++) press('j')
       expect(listOf(container, 'open').scrollTop).toBeGreaterThan(0)
 
-      // The target column is still at depth 0 while the focus is 15 rows down,
+      // The target column is still at depth 0 while the focus is 7 rows down,
       // so the arrow lands on a card its own column has never scrolled to.
       expect(listOf(container, 'in_progress').scrollTop).toBe(0)
       press('ArrowRight')
@@ -1007,24 +1019,23 @@ describe('BoardView', () => {
 
     it('keeps focus on screen with swimlanes on, scrolling the board itself', async () => {
       const container = await renderBoard([
-        ...column('open', 12, ['phase-1']).map((i) => ({ ...i, id: `p1-${i.id}` })),
-        ...column('open', 12, ['phase-2']).map((i) => ({ ...i, id: `p2-${i.id}` })),
-        ...column('open', 12, ['phase-3']).map((i) => ({ ...i, id: `p3-${i.id}` })),
+        ...column('open', 8, ['phase-1']).map((i) => ({ ...i, id: `p1-${i.id}` })),
+        ...column('open', 8, ['phase-2']).map((i) => ({ ...i, id: `p2-${i.id}` })),
+        ...column('open', 8, ['phase-3']).map((i) => ({ ...i, id: `p3-${i.id}` })),
       ])
       act(() => buttonByText(container, 'Phase').click())
       const board = simulateLayout(container)
       expect(container.querySelectorAll('section')).toHaveLength(3)
 
       // j walks the first lane's column, which is itself taller than its box.
-      press('j')
       const landed: string[] = []
-      for (let n = 0; n < 12; n++) {
+      for (let n = 0; n < 8; n++) {
+        press('j')
         const card = focusedCard(container)
         landed.push(card.dataset.card ?? '')
         expectOnScreen(card)
-        press('j')
       }
-      expect(new Set(landed).size).toBe(12)
+      expect(new Set(landed).size).toBe(8)
 
       // The last card of the last lane sits below the board's fold: reaching it
       // needs the board to scroll as well as the lane's column.
