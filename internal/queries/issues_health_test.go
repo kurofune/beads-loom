@@ -51,7 +51,7 @@ func (issueHealthConn) QueryContext(_ context.Context, query string, _ []driver.
 	case strings.Contains(query, "epics AS ("):
 		return &scriptedRows{columns: initiativeColumns()}, nil
 	case strings.Contains(query, "SELECT kind, t.id"):
-		return &scriptedRows{columns: []string{"kind", "id", "title", "status", "priority", "ready"}}, nil
+		return &scriptedRows{columns: []string{"kind", "id", "title", "status", "priority", "ready", "assignee", "close_reason"}}, nil
 	case strings.HasPrefix(query, "SELECT label FROM labels"):
 		return &scriptedRows{columns: []string{"label"}}, nil
 	case strings.Contains(query, "FROM comments"):

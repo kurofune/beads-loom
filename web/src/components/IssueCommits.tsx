@@ -18,20 +18,30 @@ const SHORT_SHA = 7
  *
  * Each commit opens in place to show what it changed. Which commits are open
  * is held here by sha, above the list, so a refetch of the list or of the
- * issue never closes one, nor does a refetch that fails.
+ * issue never closes one, nor does a refetch that fails. With `openFirst` the
+ * first commit listed opens once, when it is first seen; a newer commit that
+ * arrives later neither closes it nor opens itself, and a commit the reader
+ * closed stays closed.
  */
-export function IssueCommits({ project, id }: { project: string; id: string }) {
+export function IssueCommits({ project, id, openFirst = false }: { project: string; id: string; openFirst?: boolean }) {
   return (
     <Contained key={`${project}/${id}`}>
-      <CommitsRow project={project} id={id} />
+      <CommitsRow project={project} id={id} openFirst={openFirst} />
     </Contained>
   )
 }
 
-function CommitsRow({ project, id }: { project: string; id: string }) {
+function CommitsRow({ project, id, openFirst }: { project: string; id: string; openFirst: boolean }) {
   const { data } = useIssueCommits(project, id)
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set())
+  const [openedFirst, setOpenedFirst] = useState(false)
   if (!data?.available) return null
+
+  const firstSha = data.commits[0]?.sha
+  if (openFirst && !openedFirst && firstSha) {
+    setOpenedFirst(true)
+    setOpen((current) => new Set(current).add(firstSha))
+  }
 
   const toggle = (sha: string) =>
     setOpen((current) => {

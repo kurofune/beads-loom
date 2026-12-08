@@ -443,7 +443,10 @@ WHERE i.id = ?`
 // `dependencies`, keyed by %[2]s (`depends_on_issue_id` for an issue,
 // `depends_on_wisp_id` for a wisp).
 const depsSelect = `
-SELECT kind, t.id, t.title, t.status, t.priority, (r.id IS NOT NULL) AS ready
+WITH RECURSIVE %[4]s
+SELECT kind, t.id, t.title, t.status, t.priority, (r.id IS NOT NULL) AS ready,
+       %[5]s AS not_ready,
+       COALESCE(t.assignee, ''), COALESCE(t.close_reason, '')
 FROM (
   SELECT 'blockedBy' AS kind, d.depends_on_issue_id AS target
   FROM %[1]s d WHERE d.issue_id = ? AND d.type = 'blocks'
@@ -459,9 +462,14 @@ FROM (
   UNION ALL
   SELECT 'discoveredFrom', d.depends_on_issue_id
   FROM %[1]s d WHERE d.issue_id = ? AND d.type = 'discovered-from'
+  UNION ALL
+  SELECT 'followUps', d.issue_id
+  FROM dependencies d WHERE d.%[2]s = ? AND d.type = 'discovered-from'
 ) rel
 JOIN issues t ON t.id = rel.target
 LEFT JOIN ready_issues r ON r.id = t.id
+LEFT JOIN (SELECT DISTINCT issue_id FROM blocked_transitively) bt ON bt.issue_id = t.id
+` + "LEFT JOIN " + deferredByParentTable + " dfp ON dfp.issue_id = t.id" + `
 WHERE %[3]s
 ORDER BY kind, t.priority ASC, t.id ASC`
 
@@ -764,8 +772,10 @@ func getDeps(ctx context.Context, q queryer, ownTable, inColumn, id string) (Dep
 		BlockedBy:      []IssueRef{},
 		Children:       []IssueRef{},
 		DiscoveredFrom: []IssueRef{},
+		FollowUps:      []IssueRef{},
 	}
-	rows, err := q.QueryContext(ctx, fmt.Sprintf(depsSelect, ownTable, inColumn, VisiblePredicate("t")), id, id, id, id, id)
+	rows, err := q.QueryContext(ctx, fmt.Sprintf(depsSelect, ownTable, inColumn, VisiblePredicate("t"),
+		blockedTransitiveCTE, notReadyExpr("t", "r", "bt", "dfp")), id, id, id, id, id, id)
 	if err != nil {
 		return deps, fmt.Errorf("get deps for %s: %w", id, err)
 	}
@@ -773,8 +783,14 @@ func getDeps(ctx context.Context, q queryer, ownTable, inColumn, id string) (Dep
 	for rows.Next() {
 		var kind string
 		var ref IssueRef
-		if err := rows.Scan(&kind, &ref.ID, &ref.Title, &ref.Status, &ref.Priority, &ref.Ready); err != nil {
+		var notReady sql.NullString
+		if err := rows.Scan(&kind, &ref.ID, &ref.Title, &ref.Status, &ref.Priority, &ref.Ready, &notReady,
+			&ref.Assignee, &ref.CloseReason); err != nil {
 			return deps, fmt.Errorf("scan dep for %s: %w", id, err)
+		}
+		if notReady.Valid && notReady.String != "" {
+			v := notReady.String
+			ref.NotReady = &v
 		}
 		switch kind {
 		case "blocks":
@@ -785,6 +801,8 @@ func getDeps(ctx context.Context, q queryer, ownTable, inColumn, id string) (Dep
 			deps.Children = append(deps.Children, ref)
 		case "discoveredFrom":
 			deps.DiscoveredFrom = append(deps.DiscoveredFrom, ref)
+		case "followUps":
+			deps.FollowUps = append(deps.FollowUps, ref)
 		case "parent":
 			ref := ref
 			deps.Parent = &ref

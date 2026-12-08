@@ -67,7 +67,7 @@ const epic: Detail = {
   notes: '',
   closeReason: '',
   owner: '',
-  deps: { blocks: [], blockedBy: [], children: [], discoveredFrom: [], parent: null },
+  deps: { blocks: [], blockedBy: [], children: [], discoveredFrom: [], followUps: [], parent: null },
   comments: [],
   events: [],
   timing: { statusSince: null, firstStartedAt: null, closedAt: null, attempts: 0 },

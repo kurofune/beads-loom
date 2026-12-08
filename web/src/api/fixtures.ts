@@ -732,6 +732,8 @@ function detail(project: string, id: string): IssueDetail | undefined {
     status: i.status,
     priority: i.priority,
     ready: i.ready,
+    assignee: i.assignee,
+    closeReason: mockCloseReason(i),
   })
   const children = all.filter((i) => i.parent?.id === id)
   const parent = base.parent ? all.find((i) => i.id === base.parent!.id) : undefined
@@ -763,6 +765,7 @@ function detail(project: string, id: string): IssueDetail | undefined {
       blockedBy,
       children: children.map(ref),
       discoveredFrom: all.filter((i) => MOCK_DISCOVERED_FROM[id] === i.id).map(ref),
+      followUps: all.filter((i) => MOCK_DISCOVERED_FROM[i.id] === id).map(ref),
       parent: parent ? ref(parent) : null,
     },
     comments:

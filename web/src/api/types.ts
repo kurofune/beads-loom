@@ -352,15 +352,23 @@ export interface IssueRef {
   status: IssueStatus
   priority: Priority
   ready: boolean
+  /** Why an open related bead is not ready, as Issue.notReady. */
+  notReady?: 'deps' | 'deferred' | null
+  /** '' when unassigned. */
+  assignee: string
+  /** '' unless the related bead is closed with a reason. */
+  closeReason: string
 }
 
-/** The five typed dependency buckets. `discoveredFrom` is provenance, NOT a
- *  blocker — the detail panel styles it accordingly. */
+/** The typed dependency buckets. `discoveredFrom` is provenance, NOT a
+ *  blocker — the detail panel styles it accordingly. `followUps` is the same
+ *  edge read the other way: the beads that were discovered from this one. */
 export interface IssueDeps {
   blocks: IssueRef[]
   blockedBy: IssueRef[]
   children: IssueRef[]
   discoveredFrom: IssueRef[]
+  followUps: IssueRef[]
   parent: IssueRef | null
 }
 

@@ -41,7 +41,7 @@ const detail: Detail = {
   notes: '',
   closeReason: '',
   owner: '',
-  deps: { blocks: [], blockedBy: [], children: [], discoveredFrom: [], parent: null },
+  deps: { blocks: [], blockedBy: [], children: [], discoveredFrom: [], followUps: [], parent: null },
   comments: [],
   events: [{ type: 'created', actor: 'ada', created: '2026-10-01T00:00:00Z', oldValue: '', newValue: '', comment: '' }],
   timing: { statusSince: null, firstStartedAt: null, closedAt: null, attempts: 0 },
@@ -69,7 +69,7 @@ async function open(commits: { status: number; body: unknown }) {
   await until(() => view!.requests.includes(`/api/projects/loom/issues/${ID}/commits`))
 }
 
-it('mounts the Commits row directly above the Comments row', async () => {
+it('mounts the Commits row first on a bead in work with no blocker and no notes, its commits closed', async () => {
   await open({
     status: 200,
     body: {
@@ -79,8 +79,56 @@ it('mounts the Commits row directly above the Comments row', async () => {
   })
   await until(() => legends().includes('Commits'))
   const all = legends()
-  expect(all.indexOf('Commits')).toBe(all.indexOf('Comments') - 1)
+  expect(all[0]).toBe('Commits')
+  expect(all.indexOf('Commits')).toBeLessThan(all.indexOf('Description'))
   expect(all).toContain('History')
+  expect(document.querySelector('li button[aria-expanded]')!.getAttribute('aria-expanded')).toBe('false')
+})
+
+it('opens the first commit of a closed bead with its file list, and lets the reader close it', async () => {
+  const first = '0123456789abcdef0123456789abcdef01234567'
+  const second = 'fedcba9876543210fedcba9876543210fedcba98'
+  const closed = {
+    ...detail,
+    status: 'closed',
+    closed: '2026-10-03T00:00:00Z',
+    closeReason: 'shipped',
+    timing: { ...detail.timing, closedAt: '2026-10-03T00:00:00Z' },
+  }
+  view = await renderWithProjects(
+    <IssueDetail project="loom" id={ID} onClose={() => undefined} onNavigate={() => undefined} />,
+    {
+      projects: [testProject('loom')],
+      routes: {
+        [`/api/projects/loom/issues/${ID}`]: () => ({ status: 200, body: closed }),
+        [`/api/projects/loom/issues/${ID}/commits`]: () => ({
+          status: 200,
+          body: {
+            available: true,
+            commits: [
+              { sha: first, authoredAt: '2026-10-02T00:00:00Z', author: 'ada', subject: 'last (loom-cm1)' },
+              { sha: second, authoredAt: '2026-10-01T00:00:00Z', author: 'ada', subject: 'first (loom-cm1)' },
+            ],
+          },
+        }),
+        [`/api/projects/loom/commits/${first}`]: () => ({
+          status: 200,
+          body: { sha: first, files: [{ path: 'web/a.ts', added: 3, removed: 1, binary: false }], moreFiles: 0, patch: '', patchTooLarge: false },
+        }),
+      },
+    },
+  )
+  await until(() => document.querySelector('[data-file]') != null)
+  const all = legends()
+  expect(all.slice(0, 2)).toEqual(['Outcome', 'Commits'])
+  expect(document.querySelector('[data-file]')!.textContent).toContain('web/a.ts')
+  const toggles = () => [...document.querySelectorAll<HTMLButtonElement>('li button[aria-expanded]')]
+  expect(toggles().map((t) => t.getAttribute('aria-expanded'))).toEqual(['true', 'false'])
+  expect(view.requests).not.toContain(`/api/projects/loom/commits/${second}`)
+
+  act(() => toggles()[0]!.click())
+  expect(toggles().map((t) => t.getAttribute('aria-expanded'))).toEqual(['false', 'false'])
+  expect(document.querySelector('[data-file]')).toBeNull()
 })
 
 it('keeps the rest of the sheet when the commits read fails', async () => {
@@ -145,4 +193,59 @@ it('keeps an open commit open, in place and unrefetched across refetches of the 
   expect(document.querySelector('[data-patch]')).toBe(patch)
   expect(patch.scrollLeft).toBe(80)
   expect(view!.requests.filter((r) => r === changesUrl)).toHaveLength(1)
+})
+
+it('keeps the first commit it opened when a newer one arrives, and keeps it closed once the reader closes it', async () => {
+  const older = '0123456789abcdef0123456789abcdef01234567'
+  const newer = 'fedcba9876543210fedcba9876543210fedcba98'
+  const commitsUrl = `/api/projects/loom/issues/${ID}/commits`
+  const commit = (sha: string, subject: string) => ({ sha, authoredAt: '2026-10-02T00:00:00Z', author: 'ada', subject })
+  let commits = [commit(older, 'older (loom-cm1)')]
+  const changes = (sha: string) => () => ({
+    status: 200,
+    body: { sha, files: [{ path: `${sha.slice(0, 4)}.ts`, added: 1, removed: 0, binary: false }], moreFiles: 0, patch: '', patchTooLarge: false },
+  })
+  view = await renderWithProjects(
+    <IssueDetail project="loom" id={ID} onClose={() => undefined} onNavigate={() => undefined} />,
+    {
+      projects: [testProject('loom')],
+      routes: {
+        [`/api/projects/loom/issues/${ID}`]: () => ({
+          status: 200,
+          body: { ...detail, status: 'closed', closed: '2026-10-03T00:00:00Z', closeReason: 'shipped' },
+        }),
+        [commitsUrl]: () => ({ status: 200, body: { available: true, commits } }),
+        [`/api/projects/loom/commits/${older}`]: changes(older),
+        [`/api/projects/loom/commits/${newer}`]: changes(newer),
+      },
+    },
+  )
+  const expanded = () =>
+    Object.fromEntries(
+      [...document.querySelectorAll<HTMLButtonElement>('li button[aria-expanded]')].map((b) => [
+        b.textContent!.includes('older') ? 'older' : 'newer',
+        b.getAttribute('aria-expanded'),
+      ]),
+    )
+  const toggleOf = (name: string) =>
+    [...document.querySelectorAll<HTMLButtonElement>('li button[aria-expanded]')].find((b) => b.textContent!.includes(name))!
+  await until(() => expanded().older === 'true')
+  const commitReads = () => view!.requests.filter((r) => r === commitsUrl).length
+
+  commits = [commit(newer, 'newer (loom-cm1)'), commit(older, 'older (loom-cm1)')]
+  let before = commitReads()
+  act(() => applyActions(view!.qc, [{ kind: 'invalidate-project', project: 'loom' }]))
+  await until(() => commitReads() > before && 'newer' in expanded())
+  await settle()
+  expect(expanded()).toEqual({ newer: 'false', older: 'true' })
+
+  act(() => toggleOf('older').click())
+  expect(expanded()).toEqual({ newer: 'false', older: 'false' })
+
+  commits = [commit(older, 'older (loom-cm1)')]
+  before = commitReads()
+  act(() => applyActions(view!.qc, [{ kind: 'invalidate-project', project: 'loom' }]))
+  await until(() => commitReads() > before && !('newer' in expanded()))
+  await settle()
+  expect(expanded()).toEqual({ older: 'false' })
 })

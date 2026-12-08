@@ -42,7 +42,7 @@ const detail: Detail = {
   notes: '',
   closeReason: '',
   owner: '',
-  deps: { blocks: [], blockedBy: [], children: [], discoveredFrom: [], parent: null },
+  deps: { blocks: [], blockedBy: [], children: [], discoveredFrom: [], followUps: [], parent: null },
   comments: [],
   events: [],
   timing: { statusSince: '2026-10-05T11:58:00Z', firstStartedAt: '2026-10-05T11:58:00Z', closedAt: null, attempts: 1 },

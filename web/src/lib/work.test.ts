@@ -591,7 +591,7 @@ const detailOf = (row: Issue, blockers: IssueDetail['deps']['blockedBy'] = []): 
     notes: '',
     closeReason: '',
     owner: '',
-    deps: { blocks: [], blockedBy: blockers, children: [], discoveredFrom: [], parent: null },
+    deps: { blocks: [], blockedBy: blockers, children: [], discoveredFrom: [], followUps: [], parent: null },
     comments: [],
     events: [],
     timing: { statusSince: null, firstStartedAt: null, closedAt: null, attempts: 0 },
@@ -735,8 +735,8 @@ describe('shipped work whose epic is beyond the list page', () => {
   it('reads a detail as a list row with its unresolved blockers', () => {
     const row = issueFromDetail(
       detailOf(top, [
-        { id: 'b1', title: 'open one', status: 'open', priority: 2, ready: true },
-        { id: 'b2', title: 'done one', status: 'closed', priority: 2, ready: false },
+        { id: 'b1', title: 'open one', status: 'open', priority: 2, ready: true, assignee: '', closeReason: '' },
+        { id: 'b2', title: 'done one', status: 'closed', priority: 2, ready: false, assignee: '', closeReason: '' },
       ]),
     )
     expect(row.blockedBy).toEqual([{ id: 'b1', title: 'open one' }])

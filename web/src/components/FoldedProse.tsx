@@ -5,6 +5,7 @@ import { useTextScale } from '@/lib/text-size'
 
 /** Twelve lines of `.prose-loom` text: 12 × 12.5px × 1.55 line height. */
 export const FOLD_HEIGHT_PX = 232
+const FOLD_LINES = 12
 
 /**
  * A Description, Design or Notes field of the issue sheet, read-only view.
@@ -13,14 +14,15 @@ export const FOLD_HEIGHT_PX = 232
  * a fade and a 'show all' button. Focus moving into a folded field, such as
  * tabbing to a link below the cut, expands it and scrolls that element into
  * view once the expanded layout is in place. Every field starts folded; the parent
- * remounts it per ticket and swaps it for the editor while editing.
+ * remounts it per ticket and swaps it for the editor while editing. `lines`
+ * cuts it shorter, for a field the reader has less reason to read in full.
  */
-export function FoldedProse({ value }: { value: string | null | undefined }) {
+export function FoldedProse({ value, lines = FOLD_LINES }: { value: string | null | undefined; lines?: number }) {
   const text = value?.trim() ?? ''
   const rendered = linesAsParagraphs(text)
   const prose = useMemo(() => <ProseOrDash value={rendered} />, [rendered])
   const regionId = useId()
-  const foldHeight = FOLD_HEIGHT_PX * useTextScale()
+  const foldHeight = ((FOLD_HEIGHT_PX * lines) / FOLD_LINES) * useTextScale()
   const regionRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const [tall, setTall] = useState(false)

@@ -70,7 +70,7 @@ function bead(over: Partial<Detail> = {}): Detail {
     notes: '',
     closeReason: '',
     owner: '',
-    deps: { blocks: [], blockedBy: [], children: [], discoveredFrom: [], parent: null },
+    deps: { blocks: [], blockedBy: [], children: [], discoveredFrom: [], followUps: [], parent: null },
     comments: [],
     events: [],
     timing: NO_TIMING,

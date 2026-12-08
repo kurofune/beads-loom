@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import clsx from 'clsx'
 import type { IssueDetail as Detail, IssueEvent, IssueRef } from '@/api/types'
 import { BUILTIN_SCHEMA } from '@/api/types'
@@ -41,7 +41,19 @@ import {
   statusLabel,
 } from '@/lib/beads'
 import { absoluteTime, dateOnly, relativeTime } from '@/lib/time'
-import { openBlockerCount } from '@/lib/summary'
+import { ago, openBlockerCount } from '@/lib/summary'
+import { timeTaken } from '@/lib/timing'
+import {
+  CHILD_GROUP_LABEL,
+  CHILD_GROUPS,
+  CLOSED_CHILDREN_SHOWN,
+  groupChildren,
+  openBlockers,
+  PROSE_FOLD_LINES,
+  SHEET_ORDER,
+  sheetShape,
+  type SheetSection,
+} from '@/lib/sheetOrder'
 import { isSubmitEnter } from '@/lib/enter'
 import { isStaleClaim } from '@/lib/stale'
 
@@ -50,6 +62,13 @@ type FoldableField = Exclude<ProseField, 'description'>
 
 const FOLDABLE_FIELDS: FoldableField[] = ['acceptance', 'design', 'notes']
 
+const PROSE_LEGEND: Record<ProseField, string> = {
+  description: 'Description',
+  acceptance: 'Acceptance',
+  design: 'Design',
+  notes: 'Notes',
+}
+
 /**
  * The issue sheet.
  *
@@ -57,7 +76,8 @@ const FOLDABLE_FIELDS: FoldableField[] = ['acceptance', 'design', 'notes']
  * uppercase legends against a single content column. Every section — prose
  * field, dependency bucket — hangs off the same gutter, so the eye has
  * one rail to travel down instead of hunting card headers. The fields sit
- * above the rail as the chips that edit them, in two rows at most.
+ * above the rail as the chips that edit them, in two rows at most. Below them
+ * the sections run in the order the bead's shape calls for (SHEET_ORDER).
  */
 export function IssueDetail({
   project,
@@ -333,6 +353,226 @@ function SheetBody({
   const openMenu = (kind: MenuKind) => (e: React.MouseEvent<HTMLElement>) =>
     setMenu({ kind, anchor: e.currentTarget.getBoundingClientRect(), ids: [issue.id] })
 
+  const shape = sheetShape(issue)
+  const waitingOn = openBlockers(deps.blockedBy)
+  const resolvedBlockers = deps.blockedBy.filter((ref) => ref.status === 'closed')
+  const followUps = deps.followUps ?? []
+
+  const proseSection = (field: Exclude<ProseField, 'acceptance'>, lines?: number) => (
+    <Section legend={PROSE_LEGEND[field]}>
+      {editing === field ? (
+        <ProseTextEditor
+          field={field}
+          value={draft}
+          onChange={setDraft}
+          onSave={() => saveEditor(field)}
+          onCancel={cancelEditor}
+          confirmClear={confirmClear === field}
+          onKeepEditing={() => setConfirmClear(null)}
+          onClear={() => commitEditor(field, '')}
+        />
+      ) : (
+        <div className="flex items-start gap-3">
+          <div className="min-w-0 flex-1">
+            <FoldedProse value={issue[field]} lines={lines} />
+          </div>
+          <ProseEditButton field={field} onEdit={openEditor} />
+        </div>
+      )}
+    </Section>
+  )
+
+  const sections: Record<SheetSection, ReactNode> = {
+    health: issue.due && issue.health && (
+      <Section legend="Health">
+        <HealthReading health={issue.health} />
+      </Section>
+    ),
+
+    waitingOn: waitingOn.length > 0 && <WaitingOn refs={waitingOn} onNavigate={onNavigate} />,
+
+    outcome: <Outcome issue={issue} />,
+
+    progress: <ChildrenProgress issue={issue} />,
+
+    children: deps.children.length > 0 && (
+      <Section
+        legend="Children"
+        aside={
+          shape === 'closed' &&
+          issue.childStats && (
+            <ChildProgress total={issue.childStats.total} closed={issue.childStats.closed} started={issue.childStats.started} />
+          )
+        }
+      >
+        <ChildGroups refs={deps.children} onNavigate={onNavigate} />
+      </Section>
+    ),
+
+    notes: shown('notes') && proseSection('notes'),
+
+    commits: <IssueCommits project={project} id={issue.id} openFirst={shape === 'closed'} />,
+
+    acceptance: shown('acceptance') && (
+      <Section legend="Acceptance">
+        {editing === 'acceptance' ? (
+          <div
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') {
+                event.preventDefault()
+                event.stopPropagation()
+                cancelEditor()
+              } else if (isSubmitEnter(event) && (event.metaKey || event.ctrlKey)) {
+                event.preventDefault()
+                saveAcceptance()
+              }
+            }}
+          >
+            <CriteriaEditor value={criteriaDraft} onChange={setCriteriaDraft} autoFocus />
+            <div className="mt-2 flex justify-end gap-1.5">
+              <button type="button" className="btn btn-quiet h-6 text-[11.5px]" onClick={cancelEditor}>
+                Cancel
+              </button>
+              <button type="button" className="btn h-6 text-[11.5px]" aria-label="Save acceptance" onClick={saveAcceptance}>
+                Save
+              </button>
+            </div>
+            {confirmClear === 'acceptance' && (
+              <ClearConfirm
+                field="acceptance"
+                onClear={() => commitEditor('acceptance', '')}
+                onKeepEditing={() => setConfirmClear(null)}
+              />
+            )}
+          </div>
+        ) : (
+          <div className="flex items-start gap-3">
+            <ul className="min-w-0 flex-1 space-y-1.5">
+              {criteria.map((line, i) => (
+                <li key={i} className="flex items-start gap-2.5">
+                  <span
+                    className="mt-[3px] h-3 w-3 shrink-0 rounded-full border border-line-strong"
+                    aria-hidden="true"
+                  />
+                  <span className="text-[12.5px] leading-[1.45] text-muted">{line}</span>
+                </li>
+              ))}
+            </ul>
+            <ProseEditButton field="acceptance" onEdit={openEditor} />
+          </div>
+        )}
+      </Section>
+    ),
+
+    description: proseSection('description', PROSE_FOLD_LINES[shape]),
+
+    design: shown('design') && proseSection('design', PROSE_FOLD_LINES[shape]),
+
+    addFields: folded.length > 0 && (
+      <div className="border-t border-line px-5 py-2.5">
+        <div className="flex items-center gap-1.5" data-empty-fields="">
+          {folded.map((field) => (
+            <button
+              key={field}
+              type="button"
+              className="chip"
+              data-tone="neutral"
+              data-outline="true"
+              title={`Add ${field === 'acceptance' ? 'acceptance criteria' : field}`}
+              onClick={() => openEditor(field)}
+            >
+              + {field}
+            </button>
+          ))}
+        </div>
+      </div>
+    ),
+
+    /* The parent epic's description carries the shared brief (diagnostic
+       question, reference standard), so a child is not readable without one
+       click to its parent. This card is that click. */
+    parent: deps.parent && (
+      <Section legend="Parent brief">
+        <button
+          type="button"
+          onClick={() => onNavigate(deps.parent!.id)}
+          className="group flex w-full items-start gap-2.5 rounded-md bg-sunken px-3 py-2.5 text-left ring-1 ring-line transition-colors duration-[--dur-fast] hover:bg-hover"
+        >
+          <StatusDot status={deps.parent.status} />
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-[12.5px] text-ink">{deps.parent.title}</span>
+            <span className="mono mt-0.5 block text-[10.5px] text-faint">
+              {deps.parent.id} · {statusLabel(deps.parent.status)}
+            </span>
+          </span>
+          <span className="text-[11px] text-faint group-hover:text-muted">open →</span>
+        </button>
+      </Section>
+    ),
+
+    blockedBy: deps.blockedBy.length > 0 && (
+      <Section legend="Blocked by" tone={waitingOn.length > 0 ? 'danger' : undefined}>
+        <RefList refs={deps.blockedBy} onNavigate={onNavigate} loud={waitingOn.length > 0} />
+      </Section>
+    ),
+
+    resolvedBlockers: resolvedBlockers.length > 0 && (
+      <Section legend="Blocked by">
+        <RefList refs={resolvedBlockers} onNavigate={onNavigate} />
+      </Section>
+    ),
+
+    blocks: deps.blocks.length > 0 && (
+      <Section legend="Blocks">
+        <RefList refs={deps.blocks} onNavigate={onNavigate} />
+      </Section>
+    ),
+
+    discoveredFrom: deps.discoveredFrom.length > 0 && (
+      <Section legend="Discovered from">
+        {/* Provenance, NOT a blocker — dashed rule and muted type so it
+            never reads as something standing in the way. */}
+        <p className="mb-2 text-[11px] text-faint">Audit trail. These do not affect readiness.</p>
+        <div className="border-l border-dashed border-line pl-3">
+          <RefList refs={deps.discoveredFrom} onNavigate={onNavigate} muted />
+        </div>
+      </Section>
+    ),
+
+    followUps: followUps.length > 0 && (
+      <Section legend="Follow-ups filed">
+        <RefList refs={followUps} onNavigate={onNavigate} />
+      </Section>
+    ),
+
+    integrations: mounted.detailSections.map((section) => (
+      <section.component key={section.id} project={project} issueId={issue.id} onOpenIssue={onNavigate} />
+    )),
+
+    comments: (
+      <Section legend="Comments">
+        {issue.comments.length > 0 && (
+          <ul className="mb-3 space-y-3">
+            {issue.comments.map((c) => (
+              <li key={c.id}>
+                <p className="mb-1 flex items-baseline gap-2">
+                  <span className="text-[11.5px] font-medium text-ink">{c.author}</span>
+                  <span className="mono text-[10.5px] text-faint" title={absoluteTime(c.created)}>
+                    {relativeTime(c.created)}
+                  </span>
+                </p>
+                <p className="text-[12.5px] leading-[1.5] text-muted">{c.text}</p>
+              </li>
+            ))}
+          </ul>
+        )}
+        <CommentComposer project={project} id={issue.id} />
+      </Section>
+    ),
+
+    history: issue.events.length > 0 && <History events={issue.events} />,
+  }
+
   return (
     <>
       <SheetHeader id={issue.id} type={issue.type} onClose={onClose}>
@@ -471,265 +711,11 @@ function SheetBody({
               )}
             </div>
           </div>
-          {issue.closeReason && (
-            <p className="mt-2 text-[12px] text-muted">
-              <span className="text-faint">closed:</span> {issue.closeReason}
-            </p>
-          )}
         </div>
 
-        {issue.due && issue.health && (
-          <Section legend="Health">
-            <div className="flex items-start gap-2.5">
-              <InitiativeHealth health={issue.health} />
-              <p className="text-[12px] leading-relaxed text-muted">{issue.health.explanation}</p>
-            </div>
-          </Section>
-        )}
-
-        {/* — Epic-as-brief ————————————————————————————————————————————
-            The parent epic's description carries the shared brief (diagnostic
-            question, reference standard), so a child is not readable without
-            one click to its parent. This card is that click. */}
-        {deps.parent && (
-          <Section legend="Parent brief">
-            <button
-              type="button"
-              onClick={() => onNavigate(deps.parent!.id)}
-              className="group flex w-full items-start gap-2.5 rounded-md bg-sunken px-3 py-2.5 text-left ring-1 ring-line transition-colors duration-[--dur-fast] hover:bg-hover"
-            >
-              <StatusDot status={deps.parent.status} />
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-[12.5px] text-ink">{deps.parent.title}</span>
-                <span className="mono mt-0.5 block text-[10.5px] text-faint">
-                  {deps.parent.id} · {statusLabel(deps.parent.status)}
-                </span>
-              </span>
-              <span className="text-[11px] text-faint group-hover:text-muted">open →</span>
-            </button>
-          </Section>
-        )}
-
-        {/* — The four bead prose fields, each visibly distinct ————————— */}
-        <Section legend="Description">
-          {editing === 'description' ? (
-            <ProseTextEditor
-              field="description"
-              value={draft}
-              onChange={setDraft}
-              onSave={() => saveEditor('description')}
-              onCancel={cancelEditor}
-              confirmClear={confirmClear === 'description'}
-              onKeepEditing={() => setConfirmClear(null)}
-              onClear={() => commitEditor('description', '')}
-            />
-          ) : (
-            <div className="flex items-start gap-3">
-              <div className="min-w-0 flex-1">
-                <FoldedProse value={issue.description} />
-              </div>
-              <ProseEditButton field="description" onEdit={openEditor} />
-            </div>
-          )}
-        </Section>
-
-        {shown('acceptance') && (
-          <Section legend="Acceptance">
-            {editing === 'acceptance' ? (
-              <div
-                onKeyDown={(event) => {
-                  if (event.key === 'Escape') {
-                    event.preventDefault()
-                    event.stopPropagation()
-                    cancelEditor()
-                  } else if (isSubmitEnter(event) && (event.metaKey || event.ctrlKey)) {
-                    event.preventDefault()
-                    saveAcceptance()
-                  }
-                }}
-              >
-                <CriteriaEditor value={criteriaDraft} onChange={setCriteriaDraft} autoFocus />
-                <div className="mt-2 flex justify-end gap-1.5">
-                  <button
-                    type="button"
-                    className="btn btn-quiet h-6 text-[11.5px]"
-                    onClick={cancelEditor}
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    className="btn h-6 text-[11.5px]"
-                    aria-label="Save acceptance"
-                    onClick={saveAcceptance}
-                  >
-                    Save
-                  </button>
-                </div>
-                {confirmClear === 'acceptance' && (
-                  <ClearConfirm
-                    field="acceptance"
-                    onClear={() => commitEditor('acceptance', '')}
-                    onKeepEditing={() => setConfirmClear(null)}
-                  />
-                )}
-              </div>
-            ) : (
-              <div className="flex items-start gap-3">
-                <ul className="min-w-0 flex-1 space-y-1.5">
-                  {criteria.map((line, i) => (
-                    <li key={i} className="flex items-start gap-2.5">
-                      <span
-                        className="mt-[3px] h-3 w-3 shrink-0 rounded-full border border-line-strong"
-                        aria-hidden="true"
-                      />
-                      <span className="text-[12.5px] leading-[1.45] text-muted">{line}</span>
-                    </li>
-                  ))}
-                </ul>
-                <ProseEditButton field="acceptance" onEdit={openEditor} />
-              </div>
-            )}
-          </Section>
-        )}
-
-        {shown('design') && (
-          <Section legend="Design">
-            {editing === 'design' ? (
-              <ProseTextEditor
-                field="design"
-                value={draft}
-                onChange={setDraft}
-                onSave={() => saveEditor('design')}
-                onCancel={cancelEditor}
-                confirmClear={confirmClear === 'design'}
-                onKeepEditing={() => setConfirmClear(null)}
-                onClear={() => commitEditor('design', '')}
-              />
-            ) : (
-              <div className="flex items-start gap-3">
-                <div className="min-w-0 flex-1">
-                  <FoldedProse value={issue.design} />
-                </div>
-                <ProseEditButton field="design" onEdit={openEditor} />
-              </div>
-            )}
-          </Section>
-        )}
-
-        {shown('notes') && (
-          <Section legend="Notes">
-            {editing === 'notes' ? (
-              <ProseTextEditor
-                field="notes"
-                value={draft}
-                onChange={setDraft}
-                onSave={() => saveEditor('notes')}
-                onCancel={cancelEditor}
-                confirmClear={confirmClear === 'notes'}
-                onKeepEditing={() => setConfirmClear(null)}
-                onClear={() => commitEditor('notes', '')}
-              />
-            ) : (
-              <div className="flex items-start gap-3">
-                <div className="min-w-0 flex-1">
-                  <FoldedProse value={issue.notes} />
-                </div>
-                <ProseEditButton field="notes" onEdit={openEditor} />
-              </div>
-            )}
-          </Section>
-        )}
-
-        {folded.length > 0 && (
-          <div className="border-t border-line px-5 py-2.5">
-            <div className="flex items-center gap-1.5" data-empty-fields="">
-              {folded.map((field) => (
-                <button
-                  key={field}
-                  type="button"
-                  className="chip"
-                  data-tone="neutral"
-                  data-outline="true"
-                  title={`Add ${field === 'acceptance' ? 'acceptance criteria' : field}`}
-                  onClick={() => openEditor(field)}
-                >
-                  + {field}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* — Children rollup ——————————————————————————————————————————— */}
-        {deps.children.length > 0 && (
-          <Section
-            legend="Children"
-            aside={
-              issue.childStats && (
-                <ChildProgress total={issue.childStats.total} closed={issue.childStats.closed} started={issue.childStats.started} />
-              )
-            }
-          >
-            <RefList refs={deps.children} onNavigate={onNavigate} />
-          </Section>
-        )}
-
-        {/* — Typed dependencies, styled by what they MEAN ——————————————— */}
-        {deps.blockedBy.length > 0 && (
-          <Section legend="Blocked by" tone="danger">
-            <RefList refs={deps.blockedBy} onNavigate={onNavigate} loud />
-          </Section>
-        )}
-
-        {deps.blocks.length > 0 && (
-          <Section legend="Blocks">
-            <RefList refs={deps.blocks} onNavigate={onNavigate} />
-          </Section>
-        )}
-
-        {deps.discoveredFrom.length > 0 && (
-          <Section legend="Discovered from">
-            {/* Provenance, NOT a blocker — dashed rule and muted type so it
-                never reads as something standing in the way. */}
-            <p className="mb-2 text-[11px] text-faint">
-              Audit trail. These do not affect readiness.
-            </p>
-            <div className="border-l border-dashed border-line pl-3">
-              <RefList refs={deps.discoveredFrom} onNavigate={onNavigate} muted />
-            </div>
-          </Section>
-        )}
-
-        {mounted.detailSections.map((section) => (
-          <section.component key={section.id} project={project} issueId={issue.id} onOpenIssue={onNavigate} />
+        {SHEET_ORDER[shape].map((section) => (
+          <Fragment key={section}>{sections[section]}</Fragment>
         ))}
-
-        <IssueCommits project={project} id={issue.id} />
-
-        <Section legend="Comments">
-          {issue.comments.length > 0 && (
-            <ul className="mb-3 space-y-3">
-              {issue.comments.map((c) => (
-                <li key={c.id}>
-                  <p className="mb-1 flex items-baseline gap-2">
-                    <span className="text-[11.5px] font-medium text-ink">{c.author}</span>
-                    <span
-                      className="mono text-[10.5px] text-faint"
-                      title={absoluteTime(c.created)}
-                    >
-                      {relativeTime(c.created)}
-                    </span>
-                  </p>
-                  <p className="text-[12.5px] leading-[1.5] text-muted">{c.text}</p>
-                </li>
-              ))}
-            </ul>
-          )}
-          <CommentComposer project={project} id={issue.id} />
-        </Section>
-
-        {issue.events.length > 0 && <History events={issue.events} />}
 
         <div className="h-8" />
       </div>
@@ -940,6 +926,201 @@ function ProseEditButton({
   )
 }
 
+
+/** The open blockers of a bead in work, each with who holds it. */
+function WaitingOn({ refs, onNavigate }: { refs: IssueRef[]; onNavigate: (id: string) => void }) {
+  return (
+    <Section legend="Waiting on" tone="danger">
+      <ul className="space-y-0.5" data-waiting-on="">
+        {refs.map((ref) => (
+          <li key={ref.id}>
+            <button
+              type="button"
+              onClick={() => onNavigate(ref.id)}
+              className="flex w-full items-center gap-2 rounded-sm bg-[color-mix(in_oklab,var(--danger)_8%,transparent)] py-1 pr-2 pl-1 text-left transition-colors duration-[--dur-fast] hover:bg-hover"
+              title={`Open ${ref.id}`}
+            >
+              <StatusDot status={ref.status} />
+              <PriorityBadge priority={ref.priority} />
+              <span className="mono shrink-0 text-[10.5px] whitespace-nowrap text-faint">{ref.id}</span>
+              <span className="min-w-0 flex-1 truncate text-[12px] text-ink" title={ref.title}>
+                {ref.title}
+              </span>
+              <span className="shrink-0 text-[11px] whitespace-nowrap text-muted" data-ref-status="">
+                {statusLabel(ref.status).toLowerCase()}
+              </span>
+              {ref.status === 'open' && ref.ready && (
+                <span className="chip" data-tone="accent">
+                  ready
+                </span>
+              )}
+              <span className="flex max-w-[120px] shrink-0 items-center gap-1">
+                <Assignee name={ref.assignee} size={14} />
+                <span className={clsx('truncate text-[11px]', ref.assignee ? 'text-muted' : 'text-faint')} data-ref-assignee="">
+                  {ref.assignee || 'unassigned'}
+                </span>
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </Section>
+  )
+}
+
+/** A closed bead's close reason, read as its lead, with when it closed and how long it took. */
+function Outcome({ issue }: { issue: Detail }) {
+  const closedAt = issue.closed ?? issue.timing.closedAt
+  const took = timeTaken(issue)
+  const reason = issue.closeReason.trim()
+  return (
+    <Section legend="Outcome">
+      {reason ? (
+        <p className="text-[13px] leading-[1.5] break-words whitespace-pre-line text-ink" data-close-reason="">
+          {reason}
+        </p>
+      ) : (
+        <p className="text-[12.5px] text-faint" data-close-reason="">
+          No close reason given
+        </p>
+      )}
+      <p className="mt-1.5 text-[11.5px] text-muted" data-outcome-times="">
+        {closedAt ? (
+          <span title={absoluteTime(closedAt)}>
+            closed {absoluteTime(closedAt)} ({ago(closedAt)})
+          </span>
+        ) : (
+          'closed'
+        )}
+        {took && ` · took ${took}`}
+      </p>
+    </Section>
+  )
+}
+
+function HealthReading({ health }: { health: NonNullable<Detail['health']> }) {
+  return (
+    <div className="flex items-start gap-2.5" data-health="">
+      <InitiativeHealth health={health} />
+      <p className="text-[12px] leading-relaxed text-muted">{health.explanation}</p>
+    </div>
+  )
+}
+
+/**
+ * How far a bead's children have got: N of M closed, where the rest stand,
+ * and for a dated epic whether that is on track.
+ */
+function ChildrenProgress({ issue }: { issue: Detail }) {
+  const children = issue.deps.children
+  if (children.length === 0) return null
+  const groups = groupChildren(children)
+  const total = issue.childStats?.total ?? children.length
+  const closed = issue.childStats?.closed ?? groups.closed.length
+  const started = issue.childStats?.started ?? groups.working.length
+  const pct = (n: number) => (total > 0 ? `${Math.round((n / total) * 100)}%` : '0%')
+  return (
+    <Section legend="Progress">
+      <p className="text-[13px] text-ink" data-progress="">
+        <span className="font-semibold">
+          {closed} of {total}
+        </span>{' '}
+        closed
+      </p>
+      <div
+        className="mt-1.5 flex h-[4px] w-full overflow-hidden rounded-full bg-active"
+        role="img"
+        aria-label={`${closed} of ${total} children closed, ${started} started`}
+      >
+        <span className="block h-full bg-accent-muted" style={{ width: pct(closed) }} data-segment="closed" />
+        <span className="block h-full" style={{ width: pct(started), background: 'var(--status-in-progress)' }} data-segment="started" />
+      </div>
+      <p className="mt-1.5 text-[11.5px] text-muted" data-progress-counts="">
+        {groups.working.length} in work · {groups.blocked.length} blocked · {groups.ready.length} ready
+        {groups.deferred.length > 0 && ` · ${groups.deferred.length} deferred`}
+      </p>
+      {issue.due && issue.health && (
+        <div className="mt-2.5">
+          <HealthReading health={issue.health} />
+        </div>
+      )}
+    </Section>
+  )
+}
+
+/** Children by where they stand; closed ones fold when there are many. */
+function ChildGroups({ refs, onNavigate }: { refs: IssueRef[]; onNavigate: (id: string) => void }) {
+  const [closedOpen, setClosedOpen] = useState(false)
+  const listId = useId()
+  const groups = groupChildren(refs)
+  return (
+    <div className="space-y-2.5">
+      {CHILD_GROUPS.filter((group) => groups[group].length > 0).map((group) => {
+        const members = groups[group]
+        const foldable = group === 'closed' && members.length > CLOSED_CHILDREN_SHOWN
+        const open = !foldable || closedOpen
+        const heading = `${CHILD_GROUP_LABEL[group]} · ${members.length}`
+        return (
+          <div key={group} data-child-group={group}>
+            {foldable ? (
+              <button
+                type="button"
+                className="mb-1 flex items-baseline gap-1.5 text-[11px] text-faint hover:text-muted"
+                aria-expanded={closedOpen}
+                aria-controls={listId}
+                onClick={() => setClosedOpen(!closedOpen)}
+              >
+                <span>{heading}</span>
+                <span aria-hidden="true">{closedOpen ? '▾' : '▸'}</span>
+              </button>
+            ) : (
+              <p className="mb-1 text-[11px] text-faint">{heading}</p>
+            )}
+            {open && (
+              <ul id={foldable ? listId : undefined} className="space-y-0.5">
+                {members.map((ref) => (
+                  <ChildRow key={ref.id} child={ref} onNavigate={onNavigate} />
+                ))}
+              </ul>
+            )}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+function ChildRow({ child, onNavigate }: { child: IssueRef; onNavigate: (id: string) => void }) {
+  const reason = child.status === 'closed' ? child.closeReason?.trim() : ''
+  return (
+    <li>
+      <button
+        type="button"
+        onClick={() => onNavigate(child.id)}
+        className="w-full rounded-sm py-1 pr-2 pl-1 text-left transition-colors duration-[--dur-fast] hover:bg-hover"
+      >
+        <span className="flex items-center gap-2">
+          <StatusDot status={child.status} />
+          <PriorityBadge priority={child.priority} />
+          <span className="mono min-w-[70px] shrink-0 text-[10.5px] whitespace-nowrap text-faint" data-ref-id="">
+            {child.id}
+          </span>
+          <span className="min-w-0 flex-1 truncate text-[12px] text-muted" title={child.title}>
+            {child.title}
+          </span>
+          <span className="shrink-0 text-[11px] whitespace-nowrap text-faint" data-ref-status="">
+            {statusLabel(child.status).toLowerCase()}
+          </span>
+        </span>
+        {reason && (
+          <span className="mt-0.5 block truncate pl-5 text-[11px] text-muted" title={reason} data-close-reason="">
+            {reason}
+          </span>
+        )}
+      </button>
+    </li>
+  )
+}
 
 function RefList({
   refs,

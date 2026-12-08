@@ -37,7 +37,7 @@ vi.mock('@/components/IssueCommits', () => ({ IssueCommits: () => null }))
 
 const NOW = Date.parse('2026-10-05T12:00:00Z')
 
-const ref = (id: string, status: IssueRef['status']): IssueRef => ({ id, title: `${id} title`, status, priority: 2, ready: false })
+const ref = (id: string, status: IssueRef['status']): IssueRef => ({ id, title: `${id} title`, status, priority: 2, ready: false, assignee: '', closeReason: '' })
 
 function bead(over: Partial<Detail> = {}): Detail {
   return {
@@ -73,7 +73,7 @@ function bead(over: Partial<Detail> = {}): Detail {
     notes: '',
     closeReason: '',
     owner: '',
-    deps: { blocks: [], blockedBy: [], children: [], discoveredFrom: [], parent: null },
+    deps: { blocks: [], blockedBy: [], children: [], discoveredFrom: [], followUps: [], parent: null },
     comments: [],
     events: [],
     timing: { statusSince: null, firstStartedAt: null, closedAt: null, attempts: 0 },
@@ -121,7 +121,7 @@ const click = (el: Element | null | undefined) => act(() => (el as HTMLElement).
 // — The compact top ————————————————————————————————————————————————————
 
 it('holds the fields in at most two rows above the content, with no Status, Assignee, Labels or Dates rows', () => {
-  render(bead({ deps: { blocks: [], blockedBy: [ref('bp-1', 'open')], children: [], discoveredFrom: [], parent: null } }))
+  render(bead({ deps: { blocks: [], blockedBy: [ref('bp-1', 'open')], children: [], discoveredFrom: [], followUps: [], parent: null } }))
   const rows = fields().querySelectorAll('[data-sheet-row]')
   expect(rows.length).toBeLessThanOrEqual(2)
   expect(chipText()).toContain('In progress')
@@ -143,7 +143,7 @@ it('keeps each field row on one line however narrow the sheet: the first truncat
       labels: ['phase-2', 'layer-ui', 'human', 'one-more', 'and-another'],
       due: '2026-12-18T00:00:00Z',
       estimate: 240,
-      deps: { blocks: [], blockedBy: [ref('bp-1', 'open')], children: [], discoveredFrom: [], parent: null },
+      deps: { blocks: [], blockedBy: [ref('bp-1', 'open')], children: [], discoveredFrom: [], followUps: [], parent: null },
     }),
   )
   const rows = [...fields().querySelectorAll<HTMLElement>('[data-sheet-row]')]
@@ -227,7 +227,7 @@ it('says blocked by N for an in-progress bead with open blockers', () => {
   render(
     bead({
       status: 'in_progress',
-      deps: { blocks: [], blockedBy: [ref('bp-1', 'open'), ref('bp-2', 'in_progress'), ref('bp-3', 'closed')], children: [], discoveredFrom: [], parent: null },
+      deps: { blocks: [], blockedBy: [ref('bp-1', 'open'), ref('bp-2', 'in_progress'), ref('bp-3', 'closed')], children: [], discoveredFrom: [], followUps: [], parent: null },
     }),
   )
   expect(chipText()).toContain('blocked by 2')
@@ -236,17 +236,17 @@ it('says blocked by N for an in-progress bead with open blockers', () => {
 it('says blocked by N in any status but closed', () => {
   const blockedBy = [ref('bp-1', 'open')]
   for (const status of ['open', 'in_progress', 'blocked', 'deferred', 'hooked', 'review'] as const) {
-    render(bead({ status, deps: { blocks: [], blockedBy, children: [], discoveredFrom: [], parent: null } }))
+    render(bead({ status, deps: { blocks: [], blockedBy, children: [], discoveredFrom: [], followUps: [], parent: null } }))
     expect(chipText(), status).toContain('blocked by 1')
     act(() => root?.unmount())
     root = undefined
   }
-  render(bead({ status: 'closed', closed: '2026-10-04T00:00:00Z', deps: { blocks: [], blockedBy, children: [], discoveredFrom: [], parent: null } }))
+  render(bead({ status: 'closed', closed: '2026-10-04T00:00:00Z', deps: { blocks: [], blockedBy, children: [], discoveredFrom: [], followUps: [], parent: null } }))
   expect(chipText()).not.toContain('blocked')
 })
 
 it('never says blocked for a bead with no open blocker', () => {
-  const closedOnly = { blocks: [], blockedBy: [ref('bp-3', 'closed')], children: [], discoveredFrom: [], parent: null }
+  const closedOnly = { blocks: [], blockedBy: [ref('bp-3', 'closed')], children: [], discoveredFrom: [], followUps: [], parent: null }
   for (const over of [
     { status: 'in_progress' as const, deps: closedOnly },
     { status: 'open' as const, ready: true, deps: closedOnly },
@@ -353,7 +353,7 @@ it('counts one event in the singular', () => {
 
 it('shows related-bead ids in full', () => {
   const long = 'bp-dbw.2.34.7'
-  render(bead({ id: 'bp-x', deps: { blocks: [ref(long, 'open')], blockedBy: [], children: [ref(`${long}.1`, 'open')], discoveredFrom: [], parent: null } }))
+  render(bead({ id: 'bp-x', deps: { blocks: [ref(long, 'open')], blockedBy: [], children: [ref(`${long}.1`, 'open')], discoveredFrom: [], followUps: [], parent: null } }))
   const ids = [...document.querySelectorAll('section li button span.mono')].filter((el) =>
     el.textContent?.startsWith(long),
   )

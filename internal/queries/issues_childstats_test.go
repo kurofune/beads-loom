@@ -169,7 +169,7 @@ func (childStatsConn) QueryContext(_ context.Context, query string, args []drive
 		return &scriptedRows{columns: []string{"issue_id", "id", "title"}}, nil
 
 	case strings.Contains(query, "SELECT kind, t.id"):
-		return &scriptedRows{columns: []string{"kind", "id", "title", "status", "priority", "ready"}}, nil
+		return &scriptedRows{columns: []string{"kind", "id", "title", "status", "priority", "ready", "assignee", "close_reason"}}, nil
 
 	case strings.HasPrefix(query, "SELECT label FROM labels"):
 		return &scriptedRows{columns: []string{"label"}}, nil

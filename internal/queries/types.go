@@ -108,6 +108,11 @@ type IssueRef struct {
 	Status   string `json:"status"`
 	Priority int    `json:"priority"`
 	Ready    bool   `json:"ready"`
+	// NotReady says why an open related issue is not ready, as Issue.NotReady.
+	NotReady *string `json:"notReady"`
+	Assignee string  `json:"assignee"`
+	// CloseReason is the related issue's close reason; empty unless it is closed.
+	CloseReason string `json:"closeReason"`
 }
 
 // IssueDetail is a single issue with its prose, dependencies and history.
@@ -150,12 +155,14 @@ func (d IssueDetail) WithStale(now time.Time) *IssueDetail {
 
 // Deps groups an issue's dependencies by kind. The kinds render differently:
 // blocks drives readiness, parent-child is hierarchy, discovered-from is
-// provenance and never blocks anything.
+// provenance and never blocks anything. FollowUps is discovered-from read the
+// other way: the issues that were discovered from this one.
 type Deps struct {
 	Blocks         []IssueRef `json:"blocks"`
 	BlockedBy      []IssueRef `json:"blockedBy"`
 	Children       []IssueRef `json:"children"`
 	DiscoveredFrom []IssueRef `json:"discoveredFrom"`
+	FollowUps      []IssueRef `json:"followUps"`
 	Parent         *IssueRef  `json:"parent"`
 }
 

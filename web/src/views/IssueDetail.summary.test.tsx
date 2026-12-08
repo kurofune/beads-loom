@@ -12,7 +12,7 @@ const COMMITS_URL = `${TICKET_URL}/commits`
 
 const NO_TIMING: IssueTiming = { statusSince: null, firstStartedAt: null, closedAt: null, attempts: 0 }
 
-const ref = (id: string, status: IssueRef['status']): IssueRef => ({ id, title: id, status, priority: 2, ready: false })
+const ref = (id: string, status: IssueRef['status']): IssueRef => ({ id, title: id, status, priority: 2, ready: false, assignee: '', closeReason: '' })
 
 function bead(over: Partial<Detail> = {}): Detail {
   return {
@@ -48,7 +48,7 @@ function bead(over: Partial<Detail> = {}): Detail {
     notes: '',
     closeReason: '',
     owner: '',
-    deps: { blocks: [], blockedBy: [], children: [], discoveredFrom: [], parent: null },
+    deps: { blocks: [], blockedBy: [], children: [], discoveredFrom: [], followUps: [], parent: null },
     comments: [],
     events: [],
     timing: NO_TIMING,
@@ -118,7 +118,7 @@ const inProgress = (over: Partial<IssueTiming> = {}) =>
       blocks: [],
       blockedBy: [ref('loom-b1', 'open'), ref('loom-b2', 'in_progress'), ref('loom-b3', 'closed')],
       children: [],
-      discoveredFrom: [],
+      discoveredFrom: [], followUps: [],
       parent: null,
     },
   })
@@ -159,7 +159,7 @@ it('shows closed and took for a closed ticket, and no blocked by', async () => {
     closed: '2026-10-04T15:30:00Z',
     updated: '2026-10-04T15:30:00Z',
     timing: { statusSince: '2026-10-04T15:30:00Z', firstStartedAt: '2026-10-03T14:25:00Z', closedAt: '2026-10-04T15:30:00Z', attempts: 1 },
-    deps: { blocks: [], blockedBy: [ref('loom-b1', 'open')], children: [], discoveredFrom: [], parent: null },
+    deps: { blocks: [], blockedBy: [ref('loom-b1', 'open')], children: [], discoveredFrom: [], followUps: [], parent: null },
   })
   await open(detail, commits(1))
   await until(() => part('commits') !== null)
