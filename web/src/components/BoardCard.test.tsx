@@ -182,3 +182,36 @@ describe('BoardCard blocker chip', () => {
     expect(chip(render(issue({ status: 'open', ready: true })))).toBeNull()
   })
 })
+
+describe('BoardCard lease (lm-9qiv)', () => {
+  it('shows “lease held” while the lease is held and drops it when the lease runs out on an idle board', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(NOW)
+    const container = render(
+      issue({
+        activity: 'active',
+        lastActivity: ago(6 * 60_000),
+        lease: { state: 'live', heartbeatAt: ago(6 * 60_000), expiresAt: new Date(NOW + 4 * 60_000).toISOString() },
+      }),
+    )
+    const liveness = () => container.querySelector('[data-liveness]')?.textContent
+    expect(liveness()).toBe('last activity 6m agolease held')
+    act(() => vi.advanceTimersByTime(4 * 60_000))
+    expect(container.querySelector('[data-lease]')).toBeNull()
+    expect(container.querySelector('[data-activity]')?.getAttribute('data-activity')).toBe('active')
+    expect(liveness()).toBe('last activity 6m ago')
+    expect(container.innerHTML).not.toMatch(/lease|expired/)
+  })
+
+  it('shows no lease mark for a lease that has already expired', () => {
+    const container = render(
+      issue({
+        activity: 'quiet',
+        lastActivity: ago(6 * 60_000),
+        lease: { state: 'expired', heartbeatAt: ago(60 * 60_000), expiresAt: ago(30 * 60_000) },
+      }),
+    )
+    expect(container.querySelector('[data-liveness]')?.textContent).toBe('last activity 6m ago')
+    expect(container.innerHTML).not.toMatch(/lease|expired/)
+  })
+})

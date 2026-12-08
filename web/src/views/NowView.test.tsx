@@ -343,6 +343,36 @@ describe('NowView', () => {
     expect(mark?.getAttribute('title')).toBe('Quiet: no bead write or heartbeat for 5h')
   })
 
+  it('marks an In work row “lease held” while its lease is held, and says nothing of an expired one (lm-9qiv)', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    vi.setSystemTime(T0)
+    await renderNow({
+      entries: [
+        {
+          ...entry('forge', 'forge-1', 'in_progress'),
+          lastActivity: minutesAgo(6),
+          lease: { state: 'live', heartbeatAt: minutesAgo(6), expiresAt: minutesAgo(-30) },
+        },
+        {
+          ...entry('loom', 'loom-2', 'in_progress'),
+          lastActivity: minutesAgo(6),
+          lease: { state: 'expired', heartbeatAt: minutesAgo(40), expiresAt: minutesAgo(10) },
+        },
+      ],
+      needsYou: [],
+      skipped: [],
+    })
+    const rowOf = (id: string) => [...inWorkSection()!.querySelectorAll('li')].find((li) => li.textContent?.includes(id))!
+    expect(rowOf('forge-1').querySelector('[data-activity]')?.textContent).toBe('active')
+    expect(rowOf('forge-1').querySelector('[data-lease]')?.textContent).toBe('lease held')
+    expect(rowOf('loom-2').querySelector('[data-activity]')?.textContent).toBe('active')
+    expect(rowOf('loom-2').querySelector('[data-activity]')?.getAttribute('title')).toBe(
+      'Active: no bead write or heartbeat for 6m',
+    )
+    expect(rowOf('loom-2').querySelector('[data-lease]')).toBeNull()
+    expect(document.body.innerHTML).not.toContain('expired')
+  })
+
   it('marks a stale claim and a stale ask with the same value, reason and idle time as Board and Work (lm-gqp)', async () => {
     vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
     vi.setSystemTime(T0)
@@ -366,7 +396,9 @@ describe('NowView', () => {
     expect(claim?.getAttribute('title')).toBe('Stale: no bead write or heartbeat for 26h')
     const ask = askedSection()!.querySelector('[data-activity]')
     expect(ask?.textContent).toBe('stale')
-    expect(ask?.getAttribute('title')).toBe('Stale: lease expired, no bead write or heartbeat for 30h')
+    expect(ask?.getAttribute('title')).toBe('Stale: no bead write or heartbeat for 30h')
+    expect(document.querySelector('[data-lease]')).toBeNull()
+    expect(document.body.innerHTML).not.toContain('expired')
     expect(document.querySelector('[data-reason="stale"]')).toBeNull()
   })
 

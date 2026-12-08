@@ -8,7 +8,7 @@ import {
   containerWords,
   idleFor,
   lastActivityAgo,
-  leaseWords,
+  leaseHeld,
 } from './activity'
 
 const HOUR = 3_600_000
@@ -67,15 +67,22 @@ describe('activity', () => {
     expect(lastActivityAgo(null, NOW)).toBeNull()
   })
 
-  it('gives each value a tooltip naming the silence, and the lease when one is held', () => {
+  it('gives each value a tooltip naming the silence, and the lease only while it is held', () => {
     expect(activityTitle('stale', at(26), NO_LEASE, NOW)).toBe('Stale: no bead write or heartbeat for 26h')
     expect(activityTitle('quiet', at(5), { state: 'expired', heartbeatAt: at(5), expiresAt: at(4) }, NOW)).toBe(
-      'Quiet: lease expired, no bead write or heartbeat for 5h',
+      'Quiet: no bead write or heartbeat for 5h',
     )
     expect(activityTitle('active', at(3), { state: 'live', heartbeatAt: at(3), expiresAt: at(-1) }, NOW)).toBe(
-      'Active: lease live, no bead write or heartbeat for 3h',
+      'Active: lease held, no bead write or heartbeat for 3h',
     )
-    expect(leaseWords(NO_LEASE)).toBeNull()
+  })
+
+  it('holds a lease only while the server judged it live and it has not run out since', () => {
+    expect(leaseHeld({ state: 'live', heartbeatAt: at(1), expiresAt: at(-1) }, NOW)).toBe(true)
+    expect(leaseHeld({ state: 'live', heartbeatAt: at(1), expiresAt: null }, NOW)).toBe(true)
+    expect(leaseHeld({ state: 'live', heartbeatAt: at(3), expiresAt: at(1) }, NOW)).toBe(false)
+    expect(leaseHeld({ state: 'expired', heartbeatAt: at(5), expiresAt: at(4) }, NOW)).toBe(false)
+    expect(leaseHeld(NO_LEASE, NOW)).toBe(false)
   })
 
   it('counts a container’s children in work of its open children, the server’s counts as a floor', () => {

@@ -46,16 +46,19 @@ export function lastActivityAgo(lastActivity: string | null, now: number): strin
 /** The lease of a bead that holds none. */
 export const NO_LEASE: Lease = { state: 'none', heartbeatAt: null, expiresAt: null }
 
-/** The lease as a card states it, or null when the bead holds none. */
-export function leaseWords(lease: Lease): string | null {
-  if (lease.state === 'live') return 'lease live'
-  if (lease.state === 'expired') return 'lease expired'
-  return null
+/**
+ * Whether the bead holds its lease now: the server judged it live and it has
+ * not run out since. An expired lease and no lease are alike to every view.
+ */
+export function leaseHeld(lease: Lease, now: number): boolean {
+  if (lease.state !== 'live') return false
+  const until = lease.expiresAt ? Date.parse(lease.expiresAt) : NaN
+  return Number.isNaN(until) || until > now
 }
 
 /**
  * Why a bead has its value, for a tooltip: 'Stale: no bead write or heartbeat
- * for 26h', with the lease named when it holds one.
+ * for 26h', with 'lease held' named while the bead holds one.
  */
 export function activityTitle(
   activity: Activity,
@@ -67,8 +70,7 @@ export function activityTitle(
   const idle = Number.isNaN(at) ? null : idleFor(Math.max(0, now - at))
   const word = activity.charAt(0).toUpperCase() + activity.slice(1)
   const silence = idle === null ? 'no bead write or heartbeat recorded' : `no bead write or heartbeat for ${idle}`
-  const held = leaseWords(lease)
-  return held ? `${word}: ${held}, ${silence}` : `${word}: ${silence}`
+  return leaseHeld(lease, now) ? `${word}: lease held, ${silence}` : `${word}: ${silence}`
 }
 
 /** How many of a container's open children are in work, of how many. */

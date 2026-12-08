@@ -518,6 +518,32 @@ describe('WorkView in work by activity (lm-gqp)', () => {
     expect(row.querySelector('[data-activity]')?.getAttribute('title')).toBe('Stale: no bead write or heartbeat for 26h')
   })
 
+  it('marks a row “lease held” while its lease is held, and says nothing of an expired one (lm-9qiv)', async () => {
+    const container = await renderWork({
+      issues: [
+        ...BUSY,
+        working('kas-e.5', 'active', 0.1, {
+          ...under('kas-e'),
+          lease: { state: 'live', heartbeatAt: hoursAgo(0.1), expiresAt: hoursAgo(-1) },
+        }),
+        working('kas-e.6', 'active', 0.1, {
+          ...under('kas-e'),
+          lease: { state: 'expired', heartbeatAt: hoursAgo(1), expiresAt: hoursAgo(0.5) },
+        }),
+      ],
+    })
+    const row = (id: string) => container.querySelector(`[data-row="${id}"]`) as HTMLElement
+    expect(row('kas-e.5').querySelector('[data-lease]')?.textContent).toBe('lease held')
+    expect(row('kas-e.5').querySelector('[data-last-activity]')?.textContent).toBe('6m ago')
+    expect(row('kas-e.6').querySelector('[data-lease]')).toBeNull()
+    expect(row('kas-e.6').querySelector('[data-activity]')?.textContent).toBe('active')
+    expect(row('kas-e.6').querySelector('[data-activity]')?.getAttribute('title')).toBe(
+      'Active: no bead write or heartbeat for 6m',
+    )
+    expect(row('kas-e.6').querySelector('[data-last-activity]')?.textContent).toBe('6m ago')
+    expect(container.innerHTML).not.toContain('expired')
+  })
+
   it('counts the active rows in the block header', async () => {
     const container = await renderWork({ issues: BUSY })
     const header = blockEl(container, 'kas-e').querySelector('header') as HTMLElement

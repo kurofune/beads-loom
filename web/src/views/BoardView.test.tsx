@@ -1149,12 +1149,16 @@ describe('In progress by activity (lm-gqp)', () => {
     expect(columnHeader(container, 'in_progress')).toBe('In progress 2 · 2 active')
   })
 
-  it('shows each card’s last activity and its lease when it holds one', async () => {
+  it('shows each card’s last activity, then “lease held” only while it holds its lease', async () => {
     const container = await renderBoard(mixed())
     expect(card(container, 'quiet-2').querySelector('[data-last-activity]')?.textContent).toBe('last activity 13h ago')
     expect(card(container, 'quiet-2').querySelector('[data-lease]')).toBeNull()
-    expect(card(container, 'active-2').querySelector('[data-lease]')?.textContent).toContain('lease live')
-    expect(card(container, 'stale-2').querySelector('[data-lease]')?.textContent).toContain('lease expired')
+    expect(card(container, 'active-2').querySelector('[data-liveness]')?.textContent).toBe('last activity 1h agolease held')
+    expect(card(container, 'active-2').querySelector('[data-lease]')?.textContent).toBe('lease held')
+    expect(card(container, 'stale-2').querySelector('[data-lease]')).toBeNull()
+    expect(card(container, 'stale-2').querySelector('[data-activity]')?.getAttribute('data-activity')).toBe('stale')
+    expect(container.textContent).not.toMatch(/lease (expired|live)/)
+    expect(container.innerHTML).not.toContain('expired')
     const mark = card(container, 'stale-1').querySelector('[data-activity]')
     expect(mark?.getAttribute('data-activity')).toBe('stale')
     expect(mark?.getAttribute('title')).toContain('no bead write or heartbeat for 30h')
