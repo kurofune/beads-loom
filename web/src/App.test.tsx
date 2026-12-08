@@ -445,7 +445,7 @@ describe('opening on Now (lm-jrg)', () => {
     }
     expect(labels.some((l) => l.includes('Switch theme'))).toBe(true)
     expect(container.querySelector('[data-testid="palette-scope"]')?.textContent).toBe(
-      'Searching projects and commands — open a project to search its issues',
+      'Searching projects and commands — paste a bead id to find it in any project',
     )
 
     const beta = options().find((o) => o.textContent?.includes('beta'))
@@ -510,6 +510,137 @@ describe('opening on Now (lm-jrg)', () => {
       expect(current()).toEqual([projectLink('alpha')])
     },
   )
+})
+
+describe('the command palette from any view (lm-z64)', () => {
+  const bead = {
+    id: 'beta-dbw.2.29',
+    title: 'Pasted from another project',
+    type: 'task',
+    status: 'in_progress',
+    priority: 1,
+    assignee: '',
+    labels: [],
+    estimate: 0,
+    created: '',
+    updated: '',
+    closed: null,
+    due: null,
+    deferUntil: null,
+    ready: false,
+    missingAcceptance: false,
+    missingCloseReason: false,
+    pinned: false,
+    depCounts: { blockedBy: 0, blocks: 0 },
+    blockedBy: [],
+    parent: null,
+    childStats: null,
+  }
+  const schema = (prefix: string) => () => ({
+    status: 200,
+    body: { statuses: [{ name: 'open', category: 'active' }], types: ['task'], prefix },
+  })
+  const routes = () => ({
+    '/api/projects': () => ({ status: 200, body: [testProject('alpha'), testProject('beta')] }),
+    '/api/now': () => ({ status: 200, body: { entries: [], skipped: [] } }),
+    '/api/projects/alpha/schema': schema('alpha'),
+    '/api/projects/beta/schema': schema('beta'),
+    '/api/projects/alpha/issues': () => ({ status: 200, body: { issues: [], total: 0 } }),
+    '/api/projects/beta/issues': () => ({ status: 200, body: { issues: [bead], total: 1 } }),
+  })
+
+  const options = () => [...container.querySelectorAll('[role="option"]')]
+  const option = (text: string) => options().find((o) => o.textContent?.includes(text))
+  const dialogs = () => [...container.querySelectorAll('[role="dialog"]')].map((d) => d.getAttribute('aria-label'))
+
+  async function openPalette() {
+    Element.prototype.scrollIntoView ??= () => undefined
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true }))
+    })
+    await until(() => container.querySelector('[aria-label="Command palette"]') !== null)
+  }
+
+  async function click(el: Element | undefined) {
+    expect(el).toBeDefined()
+    await act(async () => {
+      el?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }))
+    })
+  }
+
+  async function type(text: string) {
+    const input = container.querySelector<HTMLInputElement>('[aria-label="Command palette"] input')!
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+    await act(async () => {
+      setter.call(input, text)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  }
+
+  beforeEach(() => {
+    localStorage.clear()
+    sessionStorage.clear()
+  })
+
+  it.each(['work', 'initiatives', 'backlog', 'board', 'graph', 'sweep', 'memories'])(
+    "'New issue' opens the create dialog for the project on %s, by a direct call",
+    async (view) => {
+      await mountApp(routes(), `/alpha/${view}`)
+      await openPalette()
+      await until(() => option('New issue') !== undefined)
+
+      const dispatch = vi.spyOn(window, 'dispatchEvent')
+      await click(option('New issue'))
+      await until(() => dialogs().includes('New issue'))
+
+      expect(dialogs()).toContain('New issue')
+      expect(dialogs()).not.toContain('New memory')
+      expect(container.textContent).toContain('bd create in alpha')
+      // No keystroke stands in for the call.
+      const keys = dispatch.mock.calls.map(([e]) => e).filter((e) => e instanceof KeyboardEvent)
+      expect(keys).toEqual([])
+      dispatch.mockRestore()
+    },
+  )
+
+  it("does not offer 'New issue' on Now", async () => {
+    await mountApp(routes(), '/now')
+    await openPalette()
+    await until(() => option('beta') !== undefined)
+    expect(option('New issue')).toBeUndefined()
+  })
+
+  it('finds a bead id from another project on Now and opens it over Now', async () => {
+    await mountApp(routes(), '/now')
+    await openPalette()
+    await until(() => option('beta') !== undefined)
+    await type('beta-dbw.2.29')
+
+    const scope = () => container.querySelector('[data-testid="palette-input-scope"]')?.textContent
+    await until(() => scope() === 'Bead id in beta')
+    expect(scope()).toBe('Bead id in beta')
+    await until(() => option('beta-dbw.2.29') !== undefined)
+
+    await click(option('beta-dbw.2.29'))
+    await until(() => window.location.pathname === '/now/issue/beta/beta-dbw.2.29')
+    expect(window.location.pathname).toBe('/now/issue/beta/beta-dbw.2.29')
+  })
+
+  it('finds a bead id from another project inside a project and opens its sheet there', async () => {
+    await mountApp(routes(), '/alpha/work')
+    await openPalette()
+    await until(() => option('beta') !== undefined)
+    const scope = () => container.querySelector('[data-testid="palette-input-scope"]')?.textContent
+    expect(scope()).toBe('Issues in alpha')
+
+    await type('beta-dbw.2.29')
+    await until(() => option('beta-dbw.2.29') !== undefined)
+    expect(scope()).toBe('Bead id in beta')
+
+    await click(option('beta-dbw.2.29'))
+    await until(() => window.location.pathname === '/beta/work/issue/beta-dbw.2.29')
+    expect(window.location.pathname).toBe('/beta/work/issue/beta-dbw.2.29')
+  })
 })
 
 describe('theme in the shell (lm-rrn)', () => {

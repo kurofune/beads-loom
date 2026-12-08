@@ -59,6 +59,10 @@ export interface StatusDef {
 export interface ProjectSchema {
   statuses: StatusDef[]
   types: IssueType[]
+  /** The project's bead-id prefix (`issue_prefix`); "" or absent when unknown. */
+  prefix?: string
+  /** The secondary prefixes bd also accepts in the project (`allowed_prefixes`). */
+  allowedPrefixes?: string[]
 }
 
 /** What the menus offer before (or instead of) the project's own schema. */

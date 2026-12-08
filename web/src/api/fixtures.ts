@@ -1472,10 +1472,14 @@ export const mockClient: LoomClient = {
     const all = BY_PROJECT[project]
     if (!all) return Promise.reject(new Error(`unknown project ${project}`))
     const wanted = filter.status?.split(',').filter(Boolean)
-    const byStatus = wanted?.length
-      ? all.filter((i) => wanted.includes(i.status))
-      : // Matches the backend default: closed is excluded unless asked for.
-        all.filter((i) => filter.includeClosed || i.status !== 'closed')
+    // The backend's free text: every word appears in the title or the id.
+    const words = (filter.q ?? '').toLowerCase().split(/\s+/).filter(Boolean)
+    const byStatus = (
+      wanted?.length
+        ? all.filter((i) => wanted.includes(i.status))
+        : // Matches the backend default: closed is excluded unless asked for.
+          all.filter((i) => filter.includeClosed || i.status !== 'closed')
+    ).filter((i) => words.every((w) => i.title.toLowerCase().includes(w) || i.id.toLowerCase().includes(w)))
     const matching = filter.ready ? byStatus.filter((i) => i.ready) : byStatus
     // `total` counts what matches, and the page is cut from it — the backend's
     // countSelect ignores LIMIT/OFFSET but not the WHERE clause. A mock that
@@ -1508,7 +1512,8 @@ export const mockClient: LoomClient = {
 
   stats: (project: string) => delay(statsFor(BY_PROJECT[project] ?? [])),
 
-  schema: (project: string) => delay<ProjectSchema>(SCHEMA_BY_PROJECT[project] ?? DEFAULT_SCHEMA),
+  schema: (project: string) =>
+    delay<ProjectSchema>({ ...(SCHEMA_BY_PROJECT[project] ?? DEFAULT_SCHEMA), prefix: project }),
 
   initiatives: (project: string, includeClosed: boolean) => {
     const all = BY_PROJECT[project] ?? []

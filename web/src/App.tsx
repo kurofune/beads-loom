@@ -14,6 +14,7 @@ import { useProjects } from '@/api/hooks'
 import { Sidebar } from '@/components/Sidebar'
 import { CheatSheet } from '@/components/CheatSheet'
 import { CommandPalette } from '@/components/CommandPalette'
+import { ProjectQuickCreate } from '@/components/QuickCreate'
 import { ToastProvider } from '@/components/Toast'
 import { LiveProvider } from '@/components/Live'
 import { LabelRulesProvider } from '@/components/labels'
@@ -36,7 +37,7 @@ import { describeView } from '@/lib/saved-views'
 import { applyTheme, currentTheme, nextTheme, paintTheme, type ThemeId } from '@/lib/theme'
 import { routerBasename } from '@/lib/basename'
 import { applyProjectOrder, moveProject, projectOrder, setProjectOrder } from '@/lib/project-order'
-import { HOME_VIEW, portableView, projectHome, type ViewKind } from '@/lib/views'
+import { HOME_VIEW, nowIssuePath, portableView, projectHome, type ViewKind } from '@/lib/views'
 import {
   commandActions,
   IntegrationRoots,
@@ -89,6 +90,7 @@ function Shell() {
   })
   const [help, setHelp] = useState(false)
   const [palette, setPalette] = useState(false)
+  const [creating, setCreating] = useState(false)
 
   const setThemeTo = useCallback((next: ThemeId) => {
     applyTheme(next)
@@ -136,11 +138,18 @@ function Shell() {
   )
 
   // Opening a bead keeps the view you were on, so the palette and the recents
-  // list land you back in the same place the row would have.
+  // list land you back in the same place the row would have. A bead found in
+  // another project opens there, in the same kind of view; from Now (or any
+  // screen outside a project) it opens over Now.
   const goIssue = useCallback(
-    (id: string) => {
+    (id: string, project: string = currentProject) => {
+      if (!project) return
+      if (!currentProject) {
+        navigate(nowIssuePath(project, id))
+        return
+      }
       const sheet = SHEET_VIEWS.has(view) ? `${view}/issue` : 'issue'
-      navigate(`/${encodeURIComponent(currentProject)}/${sheet}/${encodeURIComponent(id)}`)
+      navigate(`/${encodeURIComponent(project)}/${sheet}/${encodeURIComponent(id)}`)
     },
     [currentProject, navigate, view],
   )
@@ -164,9 +173,9 @@ function Shell() {
         applySavedView: (id) =>
           navigate(`/${encodeURIComponent(currentProject)}/backlog?view=${encodeURIComponent(id)}`),
         commands: commandActions(mounted.paletteCommands, { currentProject, currentView: view, goView }),
-        // The views own quick-create. The palette asks for it through the same
-        // key the user would press, so there is exactly one code path.
-        openCreate: () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'c' })),
+        // Opened here, not by a synthetic `c`: that key means something
+        // different on each view (New memory on Memories, nothing on Work).
+        openCreate: () => setCreating(true),
         toggleTheme,
         openHelp: () => setHelp(true),
         openSettings: () => navigate('/settings'),
@@ -214,7 +223,7 @@ function Shell() {
       />
 
       <main className="flex min-w-0 flex-1 flex-col">
-        <OverlayOpen.Provider value={help || palette}>
+        <OverlayOpen.Provider value={help || palette || creating}>
         <LabelRulesProvider rules={mounted.labels}>
         {projects.isError ? (
           <ErrorState error={projects.error as ApiError} onRetry={() => void projects.refetch()} />
@@ -267,8 +276,20 @@ function Shell() {
         <CommandPalette
           actions={actions}
           project={currentProject}
+          projects={list}
           goIssue={goIssue}
           onClose={() => setPalette(false)}
+        />
+      )}
+      {creating && currentProject && (
+        <ProjectQuickCreate
+          key={currentProject}
+          project={currentProject}
+          onClose={() => setCreating(false)}
+          onCreated={(id) => {
+            setCreating(false)
+            goIssue(id)
+          }}
         />
       )}
       {help && (

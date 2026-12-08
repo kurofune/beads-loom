@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import type { CreateIssueRequest, Issue, IssueType, Priority } from '@/api/types'
 import { useCreateIssue } from '@/api/mutations'
-import { useProjectSchema, useWriteBlock } from '@/api/hooks'
+import { useIssues, useProjectSchema, useWriteBlock } from '@/api/hooks'
 import { useWritePending } from '@/api/pending'
 import { priorityLabel } from '@/lib/beads'
 import { Dialog, Field } from './Dialog'
@@ -14,6 +14,7 @@ import { useToast } from './Toast'
 import { CriteriaEditor } from './CriteriaEditor'
 import { isSubmitEnter } from '@/lib/enter'
 import { useTextScale } from '@/lib/text-size'
+import { useInteractionLock } from './Live'
 
 const LABEL_SEEDS = [
   'phase-1',
@@ -343,4 +344,25 @@ export function QuickCreate({
       )}
     </>
   )
+}
+
+/**
+ * Quick create opened by the shell rather than by a view — the palette's "New
+ * issue", which has to work on every project view, including the ones with no
+ * write workspace of their own. It holds the interaction lock itself and
+ * fetches the project's first page for the parent picker and label
+ * suggestions, which a view would otherwise have supplied.
+ */
+export function ProjectQuickCreate({
+  project,
+  onClose,
+  onCreated,
+}: {
+  project: string
+  onClose: () => void
+  onCreated: (id: string) => void
+}) {
+  useInteractionLock(true)
+  const { issues } = useIssues(project)
+  return <QuickCreate project={project} issues={issues} onClose={onClose} onCreated={onCreated} />
 }

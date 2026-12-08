@@ -78,10 +78,11 @@ export function IssueDetail({
   // Record the visit with the title, not just the id: the palette no longer
   // holds a corpus it could look the title up in (loom-nlm), and the title is
   // right here on screen. Runs again when the detail resolves, so an entry
-  // written before the fetch lands is filled in rather than left bare.
+  // written before the fetch lands is filled in rather than left bare. The
+  // status and priority ride along so the palette's Recent row can show them.
   useEffect(() => {
-    rememberIssue(project, id, data?.title ?? '')
-  }, [data?.title, id, project])
+    rememberIssue(project, id, data?.title ?? '', { status: data?.status, priority: data?.priority })
+  }, [data?.title, data?.status, data?.priority, id, project])
 
   return (
     <>

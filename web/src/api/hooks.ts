@@ -120,18 +120,38 @@ export function useWriteBlock(project: string): string | null {
  * `bd config set`, and a reconnect (sse.ts) refetches everything anyway.
  */
 export function useProjectSchema(project: string): ProjectSchema {
-  const { data } = useQuery<ProjectSchema, ApiError>({
-    queryKey: qk.schema(project),
-    queryFn: () => api.schema(project),
-    enabled: project !== '',
-    retry: false,
-    // A failed schema stays on the built-ins rather than asking again on
-    // every menu open; a reconnect (applyActions resets it) or reload refetches it.
-    retryOnMount: false,
-    staleTime: Infinity,
-    gcTime: Infinity,
-  })
+  const { data } = useQuery<ProjectSchema, ApiError>(schemaQuery(project))
   return data ?? BUILTIN_SCHEMA
+}
+
+const schemaQuery = (project: string) => ({
+  queryKey: qk.schema(project),
+  queryFn: () => api.schema(project),
+  enabled: project !== '',
+  retry: false,
+  // A failed schema stays on the built-ins rather than asking again on
+  // every menu open; a reconnect (applyActions resets it) or reload refetches it.
+  retryOnMount: false,
+  staleTime: Infinity,
+  gcTime: Infinity,
+})
+
+/**
+ * Each named project's bead-id prefix and the secondary ones it allows, read
+ * from the same cached schema the create and edit menus use. A project whose
+ * schema has not arrived, or failed, or that records no prefix, maps to "".
+ */
+export function useProjectPrefixes(
+  projects: readonly string[],
+): { name: string; prefix: string; allowed: string[] }[] {
+  const schemas = useQueries({
+    queries: projects.map((project) => schemaQuery(project)),
+  })
+  return projects.map((name, i) => ({
+    name,
+    prefix: schemas[i]?.data?.prefix ?? '',
+    allowed: schemas[i]?.data?.allowedPrefixes ?? [],
+  }))
 }
 
 export function useDiscovery(): UseQueryResult<DiscoveryStatus, ApiError> {
@@ -288,6 +308,8 @@ export interface IssueSearchResult {
   truncated: boolean
   /** True once the query is long enough that a search was actually asked for. */
   active: boolean
+  /** The rows answer an earlier query, kept on screen while this one is in flight. */
+  stale: boolean
   isSearching: boolean
   error: ApiError | null
   /** Ask again after a failure. */
@@ -329,9 +351,48 @@ export function useIssueSearch(project: string, query: string): IssueSearchResul
     total,
     truncated: total > issues.length,
     active,
+    stale: active && search.isPlaceholderData,
     isSearching: active && search.isFetching,
     error: search.error ?? null,
     retry: () => void search.refetch(),
+  }
+}
+
+export interface IdLookupResult {
+  /** Every project's search rows, tagged with the project. */
+  hits: { project: string; issue: IssueList['issues'][number] }[]
+  searching: boolean
+  /** The projects whose lookup failed. */
+  failed: string[]
+  /** Ask the failed projects again. */
+  retry: () => void
+}
+
+/**
+ * Ask several projects for a bead id at once: the palette's lookup when the
+ * query is a bead id that may live in a project other than the open one. The
+ * same search, and the same cache entries, as `useIssueSearch`; the caller
+ * keeps only the rows whose id is the one asked for.
+ */
+export function useIdLookup(projects: readonly string[], query: string): IdLookupResult {
+  const q = query.trim()
+  const active = q.length >= MIN_SEARCH_LENGTH
+  const results = useQueries({
+    queries: projects.map((project) => ({
+      queryKey: qk.issueSearch(project, q),
+      queryFn: () => api.issues(project, { q, includeClosed: true, limit: SEARCH_PAGE }),
+      retry,
+      enabled: active,
+      staleTime: 15_000,
+    })),
+  })
+  const retryFailed = () => results.forEach((r) => r.isError && void r.refetch())
+  if (!active) return { hits: [], searching: false, failed: [], retry: retryFailed }
+  return {
+    hits: results.flatMap((r, i) => (r.data?.issues ?? []).map((issue) => ({ project: projects[i]!, issue }))),
+    searching: results.some((r) => r.isFetching),
+    failed: projects.filter((_, i) => results[i]!.isError),
+    retry: retryFailed,
   }
 }
 

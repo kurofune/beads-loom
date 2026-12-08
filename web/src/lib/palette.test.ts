@@ -6,8 +6,13 @@ import {
   buildActions,
   describeScope,
   groupActions,
+  idLookupProjects,
   issueActions,
+  issueScope,
+  namesBead,
+  scopeLabel,
   searchActions,
+  textSearchProject,
   type PaletteContext,
   type ScopeState,
 } from './palette'
@@ -207,16 +212,19 @@ describe('issueActions', () => {
     expect(goIssue).toHaveBeenCalledWith('loom-3ft.4')
   })
 
-  it('marks a closed result rather than offering it as if it were live', () => {
+  it("carries each result's status and priority onto its row", () => {
     // Search reaches closed work on purpose — a manager looking up a bead by
     // id usually wants it whatever its status — so the row has to say so.
     const [action] = issueActions({
-      issues: [issue('loom-old', 'Shipped last month', { status: 'closed' })],
+      issues: [issue('loom-old', 'Shipped last month', { status: 'closed', priority: 1 })],
       recent: [],
       goIssue: vi.fn(),
     })
-    expect(action!.meta).toBe('closed')
-    expect(issueActions({ issues: results, recent: [], goIssue: vi.fn() })[0]!.meta).toBeUndefined()
+    expect(action!.status).toBe('closed')
+    expect(action!.priority).toBe(1)
+    const [live] = issueActions({ issues: results, recent: [], goIssue: vi.fn() })
+    expect(live!.status).toBe('open')
+    expect(live!.priority).toBe(2)
   })
 
   it('builds Recent rows from the stored title, with no corpus lookup', () => {
@@ -262,7 +270,17 @@ describe('issueActions', () => {
     expect(actions).toHaveLength(1)
     expect(actions[0]!.group).toBe('Recent')
     expect(actions[0]!.preMatched).toBe(true)
-    expect(actions[0]!.meta).toBe('closed')
+    expect(actions[0]!.status).toBe('closed')
+  })
+
+  it('shows a Recent row the search did not return with the status and priority from the visit', () => {
+    const [action] = issueActions({
+      issues: [],
+      recent: [{ id: 'loom-old', title: 'Shipped', status: 'blocked', priority: 0 }],
+      goIssue: vi.fn(),
+    })
+    expect(action!.status).toBe('blocked')
+    expect(action!.priority).toBe(0)
   })
 
   it('does not mark a recent bead the search did not return', () => {
@@ -274,7 +292,7 @@ describe('issueActions', () => {
       goIssue: vi.fn(),
     })
     expect(action!.preMatched).toBeFalsy()
-    expect(action!.meta).toBeUndefined()
+    expect(action!.status).toBeUndefined()
   })
 })
 
@@ -416,10 +434,12 @@ describe('palette v2', () => {
     expect(actions.filter((a) => a.group === 'Recent')).toHaveLength(1)
   })
 
-  it('orders groups navigation-first with Recent near the top', () => {
+  it('puts the recent beads before the project list inside a project', () => {
     const groups = groupActions(searchActions('', withV2())).map(([g]) => g)
-    expect(groups.indexOf('Recent')).toBeLessThan(groups.indexOf('Actions'))
-    expect(groups.indexOf('Projects')).toBeLessThan(groups.indexOf('Recent'))
+    expect(groups.indexOf('Recent')).toBeLessThan(groups.indexOf('Projects'))
+    expect(groups.indexOf('Projects')).toBeLessThan(groups.indexOf('Actions'))
+    // The ranked list itself leads with them too, so the first row is a bead.
+    expect(searchActions('', withV2())[0]!.group).toBe('Recent')
   })
 
   it('still finds an issue by id when searching', () => {
@@ -482,7 +502,7 @@ describe('describeScope', () => {
   it('offers no issue search when no project is current, at any query length', () => {
     for (const query of ['', 'l', 'loom']) {
       expect(describeScope(state({ project: '', query, active: false, total: 0, shownIssues: 0 }))).toBe(
-        'Searching projects and commands — open a project to search its issues',
+        'Searching projects and commands — paste a bead id to find it in any project',
       )
     }
   })
@@ -532,3 +552,188 @@ describe('palette commands come from the mounted integrations', () => {
   })
 })
 
+
+/* --- lm-z64: sidebar order, New issue, and bead ids across projects -------- */
+
+describe('the empty palette follows the sidebar (lm-z64)', () => {
+  const offline = (name: string) => project(name, { reachable: false, health: null })
+  const quiet = (name: string) =>
+    project(name, { health: { ready: 0, inProgress: 0, blocked: 0, open: 0, notClosed: 0, total: 3 } })
+
+  it('lists reachable projects before unreachable ones: active, quiet, then offline', () => {
+    const projects = [offline('o1'), offline('o2'), quiet('q1'), offline('o3'), project('a1'), offline('o4'), project('a2')]
+    const empty = searchActions('', buildActions(ctx({ projects, currentProject: '', currentView: 'now' })))
+    const names = empty.filter((a) => a.group === 'Projects').map((a) => a.label)
+    expect(names).toEqual(['a1', 'a2', 'q1', 'o1', 'o2', 'o3', 'o4'])
+    // The first row of the palette on Now is a reachable project.
+    expect(empty[0]!.label).toBe('a1')
+  })
+
+  it('keeps the stored order inside each group', () => {
+    const projects = [project('zeta'), project('alpha'), quiet('mu'), quiet('beta')]
+    const names = buildActions(ctx({ projects, currentProject: '' }))
+      .filter((a) => a.group === 'Projects')
+      .map((a) => a.label)
+    expect(names).toEqual(['zeta', 'alpha', 'mu', 'beta'])
+  })
+
+  it('keeps Recent ahead of a long project list rather than cutting it off', () => {
+    const many = Array.from({ length: 30 }, (_, i) => project(`p${i}`))
+    const empty = searchActions('', [
+      ...buildActions(ctx({ projects: many, currentProject: 'p0' })),
+      ...issueActions({ issues: [], recent: [{ id: 'p0-abc', title: 'Just here' }], goIssue: vi.fn() }),
+    ])
+    expect(empty[0]!.hint).toBe('p0-abc')
+  })
+})
+
+describe("'New issue' (lm-z64)", () => {
+  it('runs the create call it was given', () => {
+    const openCreate = vi.fn()
+    buildActions(ctx({ openCreate })).find((a) => a.id === 'action:create')!.run()
+    expect(openCreate).toHaveBeenCalledTimes(1)
+  })
+
+  it('is not offered on Now', () => {
+    const ids = buildActions(ctx({ currentProject: '', currentView: 'now' })).map((a) => a.id)
+    expect(ids).not.toContain('action:create')
+  })
+
+  it('is not offered in a project whose server is unreachable, as its views disable New', () => {
+    const ids = buildActions(
+      ctx({ projects: [project('loom', { reachable: false, health: null })], currentProject: 'loom' }),
+    ).map((a) => a.id)
+    expect(ids).not.toContain('action:create')
+  })
+})
+
+describe('issueScope (lm-z64)', () => {
+  const prefixes = [
+    { name: 'beads-plan', prefix: 'bp' },
+    { name: 'loom', prefix: 'lm' },
+    { name: 'mystery', prefix: '' },
+  ]
+
+  it('looks a bead id up in the project its prefix names, from Now and from any project', () => {
+    for (const current of ['', 'loom']) {
+      const scope = issueScope('bp-dbw.2.29', current, prefixes)
+      expect(scope).toEqual({ kind: 'prefix', projects: ['beads-plan'] })
+      expect(textSearchProject(scope)).toBe('')
+      expect(idLookupProjects(scope)).toEqual(['beads-plan'])
+    }
+  })
+
+  it('matches the prefix whatever the case, and ignores surrounding space', () => {
+    expect(issueScope('  BP-DBW ', 'loom', prefixes).kind).toBe('prefix')
+  })
+
+  it('searches the current project for other text', () => {
+    const scope = issueScope('kanban board', 'loom', prefixes)
+    expect(scope).toEqual({ kind: 'project', project: 'loom' })
+    expect(textSearchProject(scope)).toBe('loom')
+    expect(idLookupProjects(scope)).toEqual([])
+  })
+
+  it('searches no issue on Now for text that is not an id', () => {
+    expect(issueScope('kanban', '', prefixes)).toEqual({ kind: 'commands' })
+  })
+
+  it('asks every other reachable project for an id-shaped query no known prefix fits', () => {
+    const scope = issueScope('zz-abc.1', 'loom', prefixes)
+    expect(scope).toEqual({ kind: 'exact', projects: ['beads-plan', 'mystery'], project: 'loom' })
+    // …while the current project is still searched as text.
+    expect(textSearchProject(scope)).toBe('loom')
+    expect(issueScope('zz-abc.1', '', prefixes)).toEqual({
+      kind: 'exact',
+      projects: ['beads-plan', 'loom', 'mystery'],
+      project: '',
+    })
+  })
+
+  it('also asks the projects that allow a primary prefix as a secondary one', () => {
+    const withSecondary = [
+      { name: 'alpha', prefix: 'alpha' },
+      { name: 'beta', prefix: 'bp', allowed: ['alpha'] },
+    ]
+    for (const current of ['', 'alpha']) {
+      expect(issueScope('alpha-abc', current, withSecondary)).toEqual({ kind: 'prefix', projects: ['alpha', 'beta'] })
+    }
+  })
+
+  it('keeps only the beads a lookup names', () => {
+    const prefix = issueScope('bp-dbw', '', prefixes)
+    expect(namesBead(prefix, 'bp-dbw', 'bp-dbw.2.29')).toBe(true)
+    expect(namesBead(prefix, 'bp-dbw', 'bp-xyz')).toBe(false)
+    const exact = issueScope('zz-abc', '', prefixes)
+    expect(namesBead(exact, 'zz-abc', 'zz-abc')).toBe(true)
+    expect(namesBead(exact, 'zz-abc', 'zz-abc.1')).toBe(false)
+  })
+
+  it('says in the input which scope is searched', () => {
+    expect(scopeLabel(issueScope('', '', prefixes))).toBe('Projects and commands')
+    expect(scopeLabel(issueScope('kanban', 'loom', prefixes))).toBe('Issues in loom')
+    expect(scopeLabel(issueScope('bp-dbw', 'loom', prefixes))).toBe('Bead id in beads-plan')
+    expect(scopeLabel(issueScope('zz-abc', '', prefixes))).toBe('Bead id in every project')
+    expect(scopeLabel(issueScope('zz-abc', 'loom', prefixes))).toBe('Issues in loom, bead id in every project')
+  })
+})
+
+describe('beads found in another project (lm-z64)', () => {
+  const found = [{ project: 'beads-plan', issue: issue('bp-dbw.2.29', 'Pasted', { status: 'blocked', priority: 0 }) }]
+
+  it('draws the bead tagged with its project, with its status and priority', () => {
+    const [row] = issueActions({ issues: [], recent: [], found, currentProject: 'loom', goIssue: vi.fn() })
+    expect(row!.hint).toBe('bp-dbw.2.29')
+    expect(row!.meta).toBe('beads-plan')
+    expect(row!.status).toBe('blocked')
+    expect(row!.priority).toBe(0)
+    expect(row!.preMatched).toBe(true)
+  })
+
+  it('opens the bead in the project that holds it', () => {
+    const goIssue = vi.fn()
+    issueActions({ issues: [], recent: [], found, currentProject: 'loom', goIssue })[0]!.run()
+    expect(goIssue).toHaveBeenCalledWith('bp-dbw.2.29', 'beads-plan')
+  })
+
+  it('draws a hit in the current project as an ordinary result', () => {
+    const goIssue = vi.fn()
+    const [row] = issueActions({ issues: [], recent: [], found, currentProject: 'beads-plan', goIssue })
+    expect(row!.meta).toBeUndefined()
+    row!.run()
+    expect(goIssue).toHaveBeenCalledWith('bp-dbw.2.29')
+  })
+
+  it('survives the local matcher', () => {
+    const rows = issueActions({ issues: [], recent: [], found, currentProject: '', goIssue: vi.fn() })
+    expect(searchActions('bp-dbw.2.29', [...buildActions(ctx({ currentProject: '' })), ...rows])[0]!.hint).toBe(
+      'bp-dbw.2.29',
+    )
+  })
+
+  it('reports the lookup in the footer', () => {
+    const base: ScopeState = {
+      query: 'bp-dbw',
+      project: '',
+      shownIssues: 0,
+      total: 0,
+      active: false,
+      searching: false,
+      failed: false,
+    }
+    const lookup = { kind: 'prefix' as const, projects: ['beads-plan'], found: 0, foundIn: [], searching: false, failed: [] }
+    expect(describeScope({ ...base, lookup: { ...lookup, searching: true } })).toBe('Looking up bp-dbw in beads-plan…')
+    expect(describeScope({ ...base, lookup })).toBe('No bead in beads-plan has an id starting bp-dbw')
+    expect(describeScope({ ...base, lookup: { ...lookup, failed: ['beads-plan'] } })).toBe(
+      'Bead lookup failed in beads-plan',
+    )
+    expect(describeScope({ ...base, lookup: { ...lookup, found: 2, foundIn: ['beads-plan', 'beads-plan'] } })).toBe(
+      '2 beads with an id starting bp-dbw in beads-plan',
+    )
+    const exact = { ...lookup, kind: 'exact' as const, projects: ['a', 'b'] }
+    expect(describeScope({ ...base, query: 'zz-abc', lookup: { ...exact, found: 1, foundIn: ['b'] } })).toBe(
+      'Found zz-abc in b',
+    )
+    expect(describeScope({ ...base, query: 'zz-abc', lookup: exact })).toBe('No reachable project has a bead zz-abc')
+  })
+})
