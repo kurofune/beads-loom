@@ -128,6 +128,41 @@ describe('BoardCard time in status', () => {
   })
 })
 
+describe('BoardCard last activity said once (lm-p9c2)', () => {
+  const bottomRow = (container: HTMLElement) => inStatus(container)!.parentElement!
+
+  it('drops the unlabelled updated time from the bottom row of a card that shows its last activity', () => {
+    const container = render(
+      issue({ status: 'in_progress', statusSince: ago(14 * 60 * 60_000), activity: 'quiet', lastActivity: ago(7 * 60 * 60_000), updated: ago(7 * 60 * 60_000) }),
+    )
+    expect(container.querySelector('[data-last-activity]')?.textContent).toBe('last activity 7h ago')
+    expect(container.querySelector('[title^="Updated "]')).toBeNull()
+    expect(inStatus(container)?.textContent).toBe('14h in status')
+    expect(inStatus(container)?.nextElementSibling).toBeNull()
+    expect(bottomRow(container).textContent).toMatch(/14h in status$/)
+    expect(bottomRow(container).textContent).not.toContain('7h')
+  })
+
+  it('keeps the updated time on a working card that has no activity recorded', () => {
+    const container = render(issue({ status: 'in_progress', statusSince: ago(14 * 60 * 60_000), activity: 'quiet', lastActivity: null }))
+    expect(container.querySelector('[data-last-activity]')?.textContent).toBe('no activity recorded')
+    expect(updated(container).textContent).toBe('2h')
+    expect(inStatus(container)?.nextElementSibling).toBe(updated(container))
+  })
+
+  it('keeps the updated time on a card without a liveness line', () => {
+    const container = render(issue({ status: 'open', statusSince: ago(3 * DAY), lastActivity: ago(60 * 60_000) }))
+    expect(container.querySelector('[data-liveness]')).toBeNull()
+    expect(updated(container).textContent).toBe('2h')
+  })
+
+  it('keeps the updated time on a container, which reads N of M in work instead', () => {
+    const container = render(issue({ type: 'epic', isContainer: true, activity: 'active', lastActivity: ago(60 * 60_000) }))
+    expect(container.querySelector('[data-last-activity]')).toBeNull()
+    expect(updated(container).textContent).toBe('2h')
+  })
+})
+
 describe('BoardCard blocker chip', () => {
   const waiting = (values: Partial<Issue>) =>
     issue({ status: 'open', ready: false, notReady: 'deps', ...values })

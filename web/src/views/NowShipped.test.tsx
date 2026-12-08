@@ -359,9 +359,10 @@ describe('Now: Shipped', () => {
     expect(markAll()!.title).toBe('What shipped could not be read, so there is nothing to mark reviewed')
   })
 
-  it('keeps a heading for each project it could not read, with Mark reviewed off and why', async () => {
+  async function renderWithUnreachable() {
     const down: Project = { ...testProject('forge'), reachable: false, reason: 'no dolt server on port 3307' }
     const mill = testProject('mill')
+    const reviewed = (name: string) => () => ({ status: 200, body: { project: name, reviewedAt: hoursAgo(1), moved: true } })
     view = await renderWithProjects(
       <Routes>
         <Route path="/now" element={<NowView projects={[down, loom, mill]} />} />
@@ -375,22 +376,55 @@ describe('Now: Shipped', () => {
             status: 200,
             body: shipped([ticket('mill', 'mill-1', 1)], { skipped: ['forge', 'loom'], reviewedAt: { mill: null } }),
           }),
+          '/api/projects/forge/reviewed': reviewed('forge'),
+          '/api/projects/loom/reviewed': reviewed('loom'),
+          '/api/projects/mill/reviewed': reviewed('mill'),
         },
       },
     )
     await until(() => loaded())
+  }
+
+  it('keeps a heading for a reachable project it could not read, with Mark reviewed off and why', async () => {
+    await renderWithUnreachable()
     expect(groupOf('loom')!.dataset.shippedUnread).toBe('')
     expect(markWords('loom')).toBe('what shipped could not be read')
     expect(markButton('loom')!.disabled).toBe(true)
     expect(markButton('loom')!.title).toBe('What shipped in loom could not be read, so there is nothing to mark reviewed')
-    expect(markWords('forge')).toBe('unreachable')
-    expect(markButton('forge')!.disabled).toBe(true)
-    expect(markButton('forge')!.title).toBe('forge is unreachable: no dolt server on port 3307, so its review mark cannot be read or moved')
     expect(markButton('mill')!.disabled).toBe(false)
     expect(markAll()!.title).toContain('Mark mill reviewed')
     expect(markAll()!.title).toContain('Left as they are: forge is unreachable')
     expect(markAll()!.title).toContain('What shipped in loom could not be read')
     expect(shownIds()).toEqual(['mill-1'])
+  })
+
+  it('draws no line for an unreachable project, leaving it to the not-counted chip and its list (lm-p9c2)', async () => {
+    await renderWithUnreachable()
+    expect(groupOf('forge')).toBeNull()
+    expect(shippedSection()!.querySelector('button[data-mark-reviewed="forge"]')).toBeNull()
+    expect(shippedSection()!.textContent).not.toContain('unreachable')
+    expect([...shippedSection()!.querySelectorAll('[data-shipped-project]')].map((g) => g.getAttribute('data-shipped-project'))).toEqual([
+      'mill',
+      'loom',
+    ])
+
+    const notCounted = view!.container.querySelector<HTMLButtonElement>('header [data-not-counted]')!
+    expect(notCounted.textContent).toBe('2 projects not counted')
+    await act(async () => notCounted.click())
+    const items = [...view!.container.querySelectorAll('[data-not-counted-list] li')].map((li) => li.textContent)
+    expect(items).toEqual([
+      'forgeUnreachable — no dolt server on port 3307',
+      'loomCould not be read just now, so it is missing from Shipped',
+    ])
+  })
+
+  it('Mark all reviewed skips an unreachable project it no longer draws (lm-p9c2)', async () => {
+    await renderWithUnreachable()
+    expect(markAll()!.disabled).toBe(false)
+    expect(markAll()!.title).toContain('Left as they are: forge is unreachable')
+    await click(markAll())
+    await until(() => marksWritten().length > 0)
+    expect(marksWritten().map(([project]) => project)).toEqual(['mill'])
   })
 
   it('says why Mark all is off when no project could be read', async () => {

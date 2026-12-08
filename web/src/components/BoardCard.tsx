@@ -69,7 +69,9 @@ export function BoardCard({
   const blocked = reason === 'deps'
   const deferred = reason === 'deferred'
   const chip = blocked ? blockerChip(issue) : null
-  const inStatus = timeInStatus(issue, Date.now())
+  const now = Date.now()
+  const inStatus = timeInStatus(issue, now)
+  const showsLastActivity = lastActivityLine(issue, now) !== null
 
   return (
     <article
@@ -229,12 +231,14 @@ export function BoardCard({
               {inStatus} in status
             </span>
           )}
-          <span
-            className={clsx('mono text-[10px]', ready || staged || inStatus ? '' : 'ml-auto')}
-            title={`Updated ${absoluteTime(issue.updated)}`}
-          >
-            {relativeTime(issue.updated)}
-          </span>
+          {!showsLastActivity && (
+            <span
+              className={clsx('mono text-[10px]', ready || staged || inStatus ? '' : 'ml-auto')}
+              title={`Updated ${absoluteTime(issue.updated)}`}
+            >
+              {relativeTime(issue.updated)}
+            </span>
+          )}
         </div>
       </div>
     </article>
@@ -259,7 +263,7 @@ function Liveness({ issue, count }: { issue: Issue; count?: ContainerCount }) {
     )
   }
   if (!issue.activity) return null
-  const ago = lastActivityAgo(issue.lastActivity, now)
+  const ago = lastActivityLine(issue, now)
   return (
     <span className="flex flex-wrap items-center gap-x-1.5 text-[10.5px] text-muted" data-liveness="">
       <ActivityMark activity={issue.activity} lastActivity={issue.lastActivity} lease={issue.lease} now={now} dot>
@@ -269,6 +273,11 @@ function Liveness({ issue, count }: { issue: Issue; count?: ContainerCount }) {
       </ActivityMark>
     </span>
   )
+}
+
+function lastActivityLine(issue: Issue, now: number): string | null {
+  if (issue.isContainer || !issue.activity) return null
+  return lastActivityAgo(issue.lastActivity, now)
 }
 
 function timeInStatus(issue: Issue, now: number): string | null {

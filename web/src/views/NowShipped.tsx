@@ -50,7 +50,9 @@ const NOTHING_SKIPPED: string[] = []
  * the rows on screen, in drawn order, through `onGroups` (none while an error
  * stands in for them), and passes the highlighted row's key. The projects this
  * answer could not read go to Now through `onSkipped`, which counts them in its
- * header; here each still has its heading and its Mark reviewed, off, with why.
+ * header and says why. An unreachable one is left to that header; one that
+ * answered but could not be read still has its heading here and its Mark
+ * reviewed, off, with why.
  */
 export function NowShipped({
   now,
@@ -240,15 +242,15 @@ export function NowShipped({
               ))}
             </div>
           ))}
-          {skipped.map((name) => (
-            <div key={name} className="mb-3" data-shipped-project={name} data-shipped-unread="">
-              <UnreadProjectHeading
-                name={name}
-                project={projects.find((p) => p.name === name)}
-                blocked={marks.get(name)!.blocked}
-              />
-            </div>
-          ))}
+          {skipped.flatMap((name) => {
+            const project = projects.find((p) => p.name === name)
+            if (!project?.reachable) return []
+            return (
+              <div key={name} className="mb-3" data-shipped-project={name} data-shipped-unread="">
+                <UnreadProjectHeading name={name} blocked={marks.get(name)!.blocked} />
+              </div>
+            )
+          })}
           {data?.more && (
             <p className="px-2 py-1 text-[11.5px] text-faint">
               Showing the newest {tickets.length}; more closed in this window.
@@ -303,15 +305,16 @@ function ProjectHeading({
 }
 
 /**
- * A project this answer could not read: its name, why, and its Mark reviewed,
- * off with the reason as its tooltip, so the owner sees the mark cannot move.
+ * A reachable project this answer could not read: its name, why, and its Mark
+ * reviewed, off with the reason as its tooltip, so the owner sees the mark
+ * cannot move.
  */
-function UnreadProjectHeading({ name, project, blocked }: { name: string; project: Project | undefined; blocked: string | null }) {
+function UnreadProjectHeading({ name, blocked }: { name: string; blocked: string | null }) {
   return (
     <h3 className="mb-1 flex items-center gap-2 px-2 text-[11.5px] font-semibold text-ink">
       {name}
       <span className="min-w-0 truncate text-[11px] font-normal text-danger" data-review-mark="unread">
-        {project && !project.reachable ? 'unreachable' : 'what shipped could not be read'}
+        what shipped could not be read
       </span>
       <MarkReviewedButton
         className="ml-auto h-5 px-2 text-[11px] font-normal"

@@ -3,6 +3,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { IssueDetail as Detail, IssueRef } from '@/api/types'
 import { ToastProvider } from '@/components/Toast'
+import { absoluteTime } from '@/lib/time'
 import { IssueDetail } from './IssueDetail'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
@@ -267,16 +268,19 @@ it('leads a closed bead with its outcome, then Commits, then the follow-ups file
   ])
 })
 
-it('shows the close reason in normal text with when it closed and how long it took', () => {
+it('shows the close reason in normal text with the exact time it closed, once (lm-p9c2)', () => {
   render(closed())
   const reason = sectionOf('Outcome').querySelector('[data-close-reason]')!
   expect(reason.textContent).toBe('Shipped in abc123: the sheet reorders by shape')
   expect(reason.className).toContain('text-ink')
   expect(reason.className).not.toMatch(/text-(muted|faint)/)
   const times = sectionOf('Outcome').querySelector('[data-outcome-times]')!.textContent
-  expect(times).toContain('closed ')
-  expect(times).toContain('20h ago')
-  expect(times).toContain('took 3h 30m')
+  expect(times).toBe(`closed ${absoluteTime('2026-10-04T15:30:00Z')}`)
+  expect(times).not.toContain('ago')
+  expect(times).not.toContain('took')
+  const summary = document.querySelector('[data-ticket-summary]')?.textContent
+  expect(summary).toContain('closed 20h ago')
+  expect(summary).toContain('took 3h 30m')
   expect(document.querySelector('[data-sheet-fields]')!.parentElement!.textContent).not.toContain('closed:')
 })
 

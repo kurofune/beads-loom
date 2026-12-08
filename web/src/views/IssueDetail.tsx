@@ -41,8 +41,7 @@ import {
   statusLabel,
 } from '@/lib/beads'
 import { absoluteTime, dateOnly, relativeTime } from '@/lib/time'
-import { ago, openBlockerCount } from '@/lib/summary'
-import { timeTaken } from '@/lib/timing'
+import { openBlockerCount } from '@/lib/summary'
 import {
   CHILD_GROUP_LABEL,
   CHILD_GROUPS,
@@ -1031,10 +1030,12 @@ function WaitingOn({ refs, onNavigate }: { refs: IssueRef[]; onNavigate: (id: st
   )
 }
 
-/** A closed bead's close reason, read as its lead, with when it closed and how long it took. */
+/**
+ * A closed bead's close reason, read as its lead, with the exact time it
+ * closed. How long ago and how long it took are on the line under the title.
+ */
 function Outcome({ issue }: { issue: Detail }) {
   const closedAt = issue.closed ?? issue.timing.closedAt
-  const took = timeTaken(issue)
   const reason = issue.closeReason.trim()
   return (
     <Section legend="Outcome">
@@ -1048,14 +1049,7 @@ function Outcome({ issue }: { issue: Detail }) {
         </p>
       )}
       <p className="mt-1.5 text-[11.5px] text-muted" data-outcome-times="">
-        {closedAt ? (
-          <span title={absoluteTime(closedAt)}>
-            closed {absoluteTime(closedAt)} ({ago(closedAt)})
-          </span>
-        ) : (
-          'closed'
-        )}
-        {took && ` · took ${took}`}
+        {closedAt ? `closed ${absoluteTime(closedAt)}` : 'closed'}
       </p>
     </Section>
   )
