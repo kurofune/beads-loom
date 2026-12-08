@@ -216,6 +216,7 @@ export function NowView({ projects }: { projects: Project[] }) {
           <AskedOfYou list={askedOfYou} now={now} rowProps={rowProps} workingOf={workingOf} />
           <NowShipped
             now={now}
+            projects={projects}
             onCount={setShippedCount}
             onGroups={setShippedGroups}
             onSkipped={setShippedSkipped}

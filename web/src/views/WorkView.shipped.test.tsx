@@ -7,7 +7,7 @@ import { api, ApiError } from '@/api/client'
 import { BUILTIN_SCHEMA, type Issue, type IssueDetail, type Project, type ShippedResponse, type ShippedTicket } from '@/api/types'
 import { ToastProvider } from '@/components/Toast'
 import { IntegrationRoots } from '@/integrations'
-import { REVIEW_MARKER_KEY } from '@/lib/shipped'
+import { compareInstants, REVIEW_MARKER_KEY } from '@/lib/shipped'
 import { NowShipped } from './NowShipped'
 import { WorkView } from './WorkView'
 
@@ -100,9 +100,36 @@ const answer = (tickets: ShippedTicket[], extra: Partial<ShippedResponse> = {}):
   since: null,
   more: false,
   skipped: [],
+  reviewedAt: {},
   commitsFailed: [],
   ...extra,
 })
+
+const mill: Project = { ...project, name: 'mill', db: 'mill', workdir: '/work/mill' }
+
+/**
+ * The server over tickets in several projects, keeping each project's review
+ * mark as `bd kv set` would: Since review starts each project just after its
+ * own mark, and a mark written for one project moves no other.
+ */
+function fakeServer(tickets: ShippedTicket[], marks: Record<string, string | null>) {
+  const store = { ...marks }
+  const shipped = (since?: string, only?: string, fromReview?: boolean) => {
+    const names = only ? [only] : Object.keys(store)
+    const from = since ? Date.parse(since) : 0
+    const list = tickets.filter((t) => {
+      if (!names.includes(t.project)) return false
+      const mark = store[t.project]
+      return fromReview && mark ? compareInstants(t.closedAt, mark) > 0 : Date.parse(t.closedAt) >= from
+    })
+    return Promise.resolve(answer(list, { reviewedAt: Object.fromEntries(names.map((n) => [n, store[n] ?? null])) }))
+  }
+  const markReviewed = vi.spyOn(api, 'markReviewed').mockImplementation((name, at) => {
+    store[name] = at
+    return Promise.resolve({ project: name, reviewedAt: at, moved: true })
+  })
+  return { store, tickets, shipped, markReviewed }
+}
 
 /** Docs closed most recently, then Pilot; Infra and Loose end shipped nothing. */
 const SHIPPED = [
@@ -138,8 +165,12 @@ async function settle(ms = 20) {
 }
 
 async function render(
-  shipped: ShippedTicket[] | ((since?: string, project?: string) => Promise<ShippedResponse>) = SHIPPED,
-  { withNow = false, issues = ISSUES }: { withNow?: boolean; issues?: Issue[] } = {},
+  shipped: ShippedTicket[] | ((since?: string, project?: string, fromReview?: boolean) => Promise<ShippedResponse>) = SHIPPED,
+  {
+    withNow = false,
+    issues = ISSUES,
+    projects = [project],
+  }: { withNow?: boolean; issues?: Issue[]; projects?: Project[] } = {},
 ): Promise<HTMLElement> {
   vi.spyOn(api, 'issues').mockResolvedValue({ issues, total: issues.length })
   vi.spyOn(api, 'schema').mockResolvedValue(BUILTIN_SCHEMA)
@@ -161,13 +192,13 @@ async function render(
               <Where />
               {withNow && (
                 <div data-now="">
-                  <NowShipped now={Date.now()} onOpenIssue={() => undefined} />
+                  <NowShipped now={Date.now()} projects={projects} onOpenIssue={() => undefined} />
                 </div>
               )}
               <div data-work="">
                 <Routes>
-                  <Route path="/:project/work" element={<WorkView projects={[project]} />} />
-                  <Route path="/:project/work/issue/:id" element={<WorkView projects={[project]} />} />
+                  <Route path="/:project/work" element={<WorkView projects={projects} />} />
+                  <Route path="/:project/work/issue/:id" element={<WorkView projects={projects} />} />
                 </Routes>
               </div>
             </MemoryRouter>
@@ -224,12 +255,12 @@ const click = async (el: HTMLElement) => {
 }
 
 describe('Work: Shipped', () => {
-  it('asks for this project’s shipped work, in the window, against the review marker', async () => {
+  it('asks for this project’s shipped work from its own review mark, the old browser marker standing in for none', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(T0)
     localStorage.setItem(REVIEW_MARKER_KEY, hoursAgo(3))
     await render()
-    expect(api.shipped).toHaveBeenCalledWith(hoursAgo(3), 'kas')
+    expect(api.shipped).toHaveBeenCalledWith(hoursAgo(3), 'kas', true)
   })
 
   it('starts each block with its Shipped part, above In work, newest first', async () => {
@@ -308,7 +339,7 @@ describe('Work: Shipped', () => {
     vi.setSystemTime(T0)
     localStorage.setItem(REVIEW_MARKER_KEY, hoursAgo(3))
     const container = await render()
-    expect(summary(container)).toBe('Since you marked reviewed 3h ago: 4 shipped in 2 epics · 2 with no commits')
+    expect(summary(container)).toBe('Since the review mark 3h ago (kept in this browser): 4 shipped in 2 epics · 2 with no commits')
 
     await click(buttonIn(work(container).querySelector('[data-shipped-bar]') as HTMLElement, '7d'))
     expect(summary(container)).toMatch(/^In the last 7 days: 4 shipped in 2 epics · 2 with no commits$/)
@@ -527,38 +558,132 @@ describe('Work: Shipped', () => {
     expect(parts(blockEl(container, 'kas-p'))).toEqual(['Shipped', 'In work', 'Ready next'])
   })
 
-  it('shares the review marker with Now: Mark reviewed in either moves both', async () => {
+  it('Mark reviewed moves only this project’s mark, to the newest closure loaded, not to now', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(T0)
-    localStorage.setItem(REVIEW_MARKER_KEY, hoursAgo(3))
-    const container = await render(SHIPPED, { withNow: true })
+    const server = fakeServer([...SHIPPED, ticket('mill-1', 0.2, null, { project: 'mill' })], {
+      kas: hoursAgo(4),
+      mill: hoursAgo(5),
+    })
+    const container = await render(server.shipped, { withNow: true, projects: [project, mill] })
     const now = container.querySelector('[data-now]') as HTMLElement
-    const nowWords = () => now.querySelector('[data-window-words]')?.textContent
-    expect(nowWords()).toBe('since you marked reviewed 3h ago')
-    expect(summary(container)).toMatch(/^Since you marked reviewed 3h ago:/)
+    const markOn = (name: string) => now.querySelector(`[data-shipped-project="${name}"] [data-review-mark]`)?.textContent
+    expect(summary(container)).toBe('Since the review mark 4h ago: 4 shipped in 2 epics · 2 with no commits')
+    expect(markOn('kas')).toBe('reviewed up to 4h ago')
+    expect(markOn('mill')).toBe('reviewed up to 5h ago')
 
+    // kas-new closes after the list loaded; the page has not seen it.
+    server.tickets.push(ticket('kas-new', 0.1, 'kas-d'))
     vi.setSystemTime(T0 + HOUR)
     await click(buttonIn(work(container), 'Mark reviewed'))
-    expect(localStorage.getItem(REVIEW_MARKER_KEY)).toBe(new Date(T0 + HOUR).toISOString())
-    expect(summary(container)).toMatch(/^Since you marked reviewed just now:/)
-    expect(nowWords()).toBe('since you marked reviewed just now')
-    expect(api.shipped).toHaveBeenCalledWith(new Date(T0 + HOUR).toISOString(), 'kas')
-    expect(api.shipped).toHaveBeenCalledWith(new Date(T0 + HOUR).toISOString())
+    await settle()
 
-    vi.setSystemTime(T0 + 5 * HOUR)
-    await click(buttonIn(now, 'Mark reviewed'))
-    expect(localStorage.getItem(REVIEW_MARKER_KEY)).toBe(new Date(T0 + 5 * HOUR).toISOString())
-    expect(api.shipped).toHaveBeenCalledWith(new Date(T0 + 5 * HOUR).toISOString(), 'kas')
-    expect(summary(container)).toMatch(/^Since you marked reviewed just now:/)
+    expect(server.markReviewed).toHaveBeenCalledTimes(1)
+    expect(server.markReviewed).toHaveBeenCalledWith('kas', hoursAgo(0.5))
+    expect(server.store).toEqual({ kas: hoursAgo(0.5), mill: hoursAgo(5) })
+    expect(shippedIds(blockEl(container, 'kas-d'))).toEqual(['kas-new'])
+    // The clocks on screen still read T0: the mark is half an hour before it.
+    expect(summary(container)).toMatch(/^Since the review mark 30m ago: 1 shipped in 1 epic/)
+    expect(markOn('kas')).toBe('reviewed up to 30m ago')
+    expect(markOn('mill')).toBe('reviewed up to 5h ago')
+    expect(now.querySelector('[data-shipped-project="mill"] li[data-shipped-ticket="mill-1"]')).not.toBeNull()
   })
 
-  it('reads a marker Now stored before the view opened', async () => {
+  it('reads the mark stored in the project, which outranks the old browser marker', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(T0)
-    localStorage.setItem(REVIEW_MARKER_KEY, hoursAgo(26))
-    const container = await render()
-    expect(summary(container)).toMatch(/^Since you marked reviewed 1d ago:/)
-    expect(api.shipped).toHaveBeenCalledWith(hoursAgo(26), 'kas')
+    localStorage.setItem(REVIEW_MARKER_KEY, hoursAgo(2))
+    const server = fakeServer(SHIPPED, { kas: hoursAgo(26) })
+    const container = await render(server.shipped)
+    expect(summary(container)).toMatch(/^Since the review mark 1d ago: 4 shipped/)
+  })
+
+  it('shows the old browser marker for a project with no stored mark, and writes it only when marked', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(T0)
+    localStorage.setItem(REVIEW_MARKER_KEY, hoursAgo(2.5))
+    const server = fakeServer(SHIPPED, { kas: null })
+    const container = await render(server.shipped)
+    expect(summary(container)).toMatch(/^Since the review mark 2h ago \(kept in this browser\): 3 shipped/)
+    expect(shippedIds(blockEl(container, 'kas-p'))).toEqual(['kas-p.9', 'kas-p.8'])
+    expect(server.markReviewed).not.toHaveBeenCalled()
+    expect(server.store.kas).toBeNull()
+
+    await click(buttonIn(work(container), 'Mark reviewed'))
+    await settle()
+    expect(server.markReviewed).toHaveBeenCalledWith('kas', hoursAgo(0.5))
+    expect(localStorage.getItem(REVIEW_MARKER_KEY)).toBe(hoursAgo(2.5))
+  })
+
+  it('a refused mark says so and changes nothing on screen', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(T0)
+    const server = fakeServer(SHIPPED, { kas: hoursAgo(4) })
+    server.markReviewed.mockRejectedValue(new ApiError('bd kv set failed', 422, { stderr: 'database is locked' }))
+    const container = await render(server.shipped)
+    const before = summary(container)
+    const ids = shippedIds(blockEl(container, 'kas-p'))
+    const reads = vi.mocked(api.shipped).mock.calls.length
+
+    await click(buttonIn(work(container), 'Mark reviewed'))
+    await settle()
+    const alert = work(container).querySelector('[data-mark-failed]')
+    expect(alert?.getAttribute('role')).toBe('alert')
+    expect(alert?.textContent).toContain('bd kv set failed: database is locked')
+    expect(summary(container)).toBe(before)
+    expect(shippedIds(blockEl(container, 'kas-p'))).toEqual(ids)
+    expect(vi.mocked(api.shipped).mock.calls.length).toBe(reads)
+    expect(server.store.kas).toBe(hoursAgo(4))
+  })
+
+  describe('Mark reviewed is off, with the reason as its tooltip', () => {
+    const markButton = (container: HTMLElement) =>
+      work(container).querySelector<HTMLButtonElement>('[data-shipped-bar] button[data-mark-reviewed]')!
+
+    it('for a read-only project', async () => {
+      const server = fakeServer(SHIPPED, { kas: null })
+      const ro = { ...project, writable: false, writeReason: 'bd writes to kas_other, Loom reads kas' }
+      const container = await render(server.shipped, { projects: [ro] })
+      const button = markButton(container)
+      expect(button.disabled).toBe(true)
+      expect(button.title).toBe('kas is read-only: bd writes to kas_other, Loom reads kas, so its review mark cannot be moved')
+      await click(button)
+      expect(server.markReviewed).not.toHaveBeenCalled()
+    })
+
+    it('for an unreachable project', async () => {
+      const server = fakeServer(SHIPPED, { kas: null })
+      const down = { ...project, reachable: false, reason: 'no dolt server on port 3307' }
+      const container = await render(server.shipped, { projects: [down] })
+      const button = markButton(container)
+      expect(button.disabled).toBe(true)
+      expect(button.title).toBe('kas is unreachable: no dolt server on port 3307, so its review mark cannot be read or moved')
+      expect(summary(container)).toContain('could not be read: the project is unreachable')
+    })
+
+    it('when the shipped list could not be read', async () => {
+      vi.spyOn(api, 'markReviewed')
+      const failed = await render(() => Promise.reject(new Error('boom')))
+      expect(markButton(failed).disabled).toBe(true)
+      expect(markButton(failed).title).toBe('What shipped in kas could not be read, so there is nothing to mark reviewed')
+      act(() => root?.unmount())
+      root = undefined
+      document.body.replaceChildren()
+
+      const skipped = await render(() => Promise.resolve(answer([], { skipped: ['kas'] })))
+      expect(markButton(skipped).disabled).toBe(true)
+      expect(markButton(skipped).title).toBe('What shipped in kas could not be read, so there is nothing to mark reviewed')
+      expect(summary(skipped)).toContain('could not be read: the server could not read what shipped in this project')
+      expect(summary(skipped)).not.toContain('unreachable')
+      expect(api.markReviewed).not.toHaveBeenCalled()
+    })
+
+    it('when nothing listed closed after the mark', async () => {
+      const server = fakeServer(SHIPPED, { kas: hoursAgo(0.25) })
+      const container = await render(server.shipped)
+      expect(markButton(container).disabled).toBe(true)
+      expect(markButton(container).title).toBe('Nothing listed in kas closed after its review mark')
+    })
   })
 
   it('still shows a project whose open work is all done when it shipped in the window', async () => {

@@ -1,12 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ShippedTicket } from '@/api/types'
+import { testProject } from '@/test/projects'
 import {
+  compareInstants,
   describeShippedWindow,
   groupShipped,
   loadReviewMarker,
   REVIEW_MARKER_KEY,
-  REVIEW_MARKER_EVENT,
-  saveReviewMarker,
+  reviewBlocker,
+  reviewMarkOf,
+  reviewMarkWords,
+  reviewTarget,
   shippedSince,
   shippedWindowLead,
 } from './shipped'
@@ -70,7 +74,7 @@ describe('groupShipped', () => {
 })
 
 describe('shippedSince', () => {
-  it('starts Since review at the marker, or 24 hours back with none', () => {
+  it("starts Since review, for a project with no mark, at the browser's old marker, or 24 hours back with none", () => {
     expect(shippedSince('review', T0 - 3 * HOUR, T0)).toBe(new Date(T0 - 3 * HOUR).toISOString())
     expect(shippedSince('review', null, T0)).toBe(new Date(T0 - 24 * HOUR).toISOString())
   })
@@ -85,22 +89,94 @@ describe('shippedSince', () => {
 
 describe('describeShippedWindow', () => {
   it('states each window in words', () => {
-    expect(describeShippedWindow('review', T0 - 3 * HOUR, T0)).toBe('since you marked reviewed 3h ago')
-    expect(describeShippedWindow('review', T0 - 10_000, T0)).toBe('since you marked reviewed just now')
-    expect(describeShippedWindow('review', null, T0)).toBe('in the last 24 hours: nothing is marked reviewed yet')
-    expect(describeShippedWindow('review', T0 - 9 * 24 * HOUR, T0)).toBe(
-      'since you marked reviewed 1w ago, cut to the last 7 days',
-    )
-    expect(describeShippedWindow('today', null, T0)).toBe('since midnight today')
-    expect(describeShippedWindow('7d', null, T0)).toBe('in the last 7 days')
+    expect(describeShippedWindow('review')).toBe("since each project's review mark")
+    expect(describeShippedWindow('today')).toBe('since midnight today')
+    expect(describeShippedWindow('7d')).toBe('in the last 7 days')
   })
 })
 
-describe('review marker storage', () => {
-  it('round-trips the marker through localStorage', () => {
+const iso = (h: number) => new Date(T0 - h * HOUR).toISOString()
+
+describe('reviewMarkOf', () => {
+  it("takes each project's own stored mark, never another project's", () => {
+    const reviewedAt = { loom: iso(3), forge: iso(30) }
+    expect(reviewMarkOf(reviewedAt, 'loom', null)).toEqual({ at: iso(3), stored: true })
+    expect(reviewMarkOf(reviewedAt, 'forge', null)).toEqual({ at: iso(30), stored: true })
+  })
+
+  it("falls back to the browser's old marker for a project with no stored mark, and only then", () => {
+    const reviewedAt = { loom: iso(3), forge: null }
+    expect(reviewMarkOf(reviewedAt, 'forge', T0 - 5 * HOUR)).toEqual({ at: iso(5), stored: false })
+    expect(reviewMarkOf(reviewedAt, 'loom', T0 - 5 * HOUR)).toEqual({ at: iso(3), stored: true })
+    expect(reviewMarkOf(reviewedAt, 'forge', null)).toBeNull()
+    expect(reviewMarkOf(undefined, 'forge', null)).toBeNull()
+  })
+})
+
+describe('reviewTarget', () => {
+  const loaded = [ticket('loom', 'loom-1', 2), ticket('loom', 'loom-2', 1), ticket('forge', 'forge-1', 0.5)]
+
+  it("moves to the project's newest closure loaded, not to now, and ignores other projects' tickets", () => {
+    expect(reviewTarget(loaded, 'loom', null)).toBe(iso(1))
+    expect(reviewTarget(loaded, 'loom', { at: iso(5), stored: true })).toBe(iso(1))
+    expect(reviewTarget(loaded, 'forge', { at: iso(5), stored: true })).toBe(iso(0.5))
+  })
+
+  it('has nothing to move to with nothing loaded, or nothing newer than a stored mark', () => {
+    expect(reviewTarget([], 'loom', null)).toBeNull()
+    expect(reviewTarget(loaded, 'mill', null)).toBeNull()
+    expect(reviewTarget(loaded, 'loom', { at: iso(1), stored: true })).toBeNull()
+    expect(reviewTarget(loaded, 'loom', { at: iso(0.1), stored: true })).toBeNull()
+  })
+
+  it("writes the browser's old marker as it stands when nothing loaded is newer", () => {
+    expect(reviewTarget(loaded, 'loom', { at: iso(0.1), stored: false })).toBe(iso(0.1))
+    expect(reviewTarget(loaded, 'loom', { at: iso(5), stored: false })).toBe(iso(1))
+  })
+
+  it('keeps the microseconds a closure carries', () => {
+    const fine = [
+      { ...ticket('loom', 'loom-a', 1), closedAt: '2026-08-10T11:00:00.123456Z' },
+      { ...ticket('loom', 'loom-b', 1), closedAt: '2026-08-10T11:00:00.123999Z' },
+    ]
+    expect(reviewTarget(fine, 'loom', null)).toBe('2026-08-10T11:00:00.123999Z')
+    expect(reviewTarget(fine, 'loom', { at: '2026-08-10T11:00:00.123456Z', stored: true })).toBe('2026-08-10T11:00:00.123999Z')
+    expect(compareInstants('2026-08-10T11:00:00Z', '2026-08-10T11:00:00.000Z')).toBe(0)
+    expect(compareInstants('2026-08-10T11:00:00.5Z', '2026-08-10T11:00:00.499999Z')).toBeGreaterThan(0)
+  })
+})
+
+describe('reviewBlocker', () => {
+  const ok = { name: 'loom', project: testProject('loom'), loading: false, unread: false, pending: false, target: iso(1) }
+
+  it('is on for a readable, reachable, writable project with something to mark', () => {
+    expect(reviewBlocker(ok)).toBeNull()
+  })
+
+  it('is off, with the reason, for a project that is unreachable, read-only or unread', () => {
+    const down = { ...testProject('loom'), reachable: false, reason: 'dolt server not running' }
+    expect(reviewBlocker({ ...ok, project: down })).toBe(
+      'loom is unreachable: dolt server not running, so its review mark cannot be read or moved',
+    )
+    const ro = { ...testProject('loom'), writable: false, writeReason: 'bd writes to another database' }
+    expect(reviewBlocker({ ...ok, project: ro })).toBe(
+      'loom is read-only: bd writes to another database, so its review mark cannot be moved',
+    )
+    expect(reviewBlocker({ ...ok, unread: true })).toBe('What shipped in loom could not be read, so there is nothing to mark reviewed')
+    expect(reviewBlocker({ ...ok, project: undefined })).toBe('Loom does not know a project called loom')
+  })
+
+  it('is off while reading, while saving and with nothing to mark', () => {
+    expect(reviewBlocker({ ...ok, loading: true })).toBe('Reading what shipped in loom…')
+    expect(reviewBlocker({ ...ok, pending: true })).toBe("Saving loom's review mark…")
+    expect(reviewBlocker({ ...ok, target: null })).toBe('Nothing listed in loom closed after its review mark')
+  })
+})
+
+describe('the browser review marker', () => {
+  it('is read as the old fallback, never written', () => {
     expect(loadReviewMarker()).toBeNull()
-    saveReviewMarker(T0)
-    expect(localStorage.getItem(REVIEW_MARKER_KEY)).toBe(new Date(T0).toISOString())
+    localStorage.setItem(REVIEW_MARKER_KEY, new Date(T0).toISOString())
     expect(loadReviewMarker()).toBe(T0)
   })
 
@@ -109,36 +185,33 @@ describe('review marker storage', () => {
     expect(loadReviewMarker()).toBeNull()
   })
 
-  it('tells this page’s other readers when it moves, storage or not', () => {
-    const heard = vi.fn()
-    window.addEventListener(REVIEW_MARKER_EVENT, heard)
-    saveReviewMarker(T0)
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
-      throw new Error('denied')
-    })
-    saveReviewMarker(T0 + HOUR)
-    window.removeEventListener(REVIEW_MARKER_EVENT, heard)
-    expect(heard.mock.calls.map(([e]) => (e as CustomEvent<number>).detail)).toEqual([T0, T0 + HOUR])
-  })
-
   it('survives storage that throws', () => {
     vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
       throw new Error('denied')
     })
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
-      throw new Error('denied')
-    })
     expect(loadReviewMarker()).toBeNull()
-    expect(() => saveReviewMarker(T0)).not.toThrow()
+  })
+})
+
+describe('reviewMarkWords', () => {
+  it("says where the project's mark stands and where it is kept", () => {
+    expect(reviewMarkWords({ at: iso(3), stored: true }, T0)).toBe('reviewed up to 3h ago')
+    expect(reviewMarkWords({ at: iso(3), stored: false }, T0)).toBe('reviewed up to 3h ago in this browser')
+    expect(reviewMarkWords(null, T0)).toBe('not marked reviewed yet')
   })
 })
 
 describe('shippedWindowLead', () => {
   it('leads a sentence with the window in words', () => {
-    expect(shippedWindowLead('review', T0 - 3 * HOUR, T0)).toBe('Since you marked reviewed 3h ago')
+    expect(shippedWindowLead('review', { at: iso(3), stored: true }, T0)).toBe('Since the review mark 3h ago')
+    expect(shippedWindowLead('review', { at: iso(3), stored: false }, T0)).toBe(
+      'Since the review mark 3h ago (kept in this browser)',
+    )
     expect(shippedWindowLead('review', null, T0)).toBe('In the last 24 hours (nothing is marked reviewed yet)')
-    expect(shippedWindowLead('review', T0 - 9 * 24 * HOUR, T0)).toBe('Since you marked reviewed 1w ago (cut to the last 7 days)')
-    expect(shippedWindowLead('today', T0, T0)).toBe('Since midnight today')
-    expect(shippedWindowLead('7d', T0, T0)).toBe('In the last 7 days')
+    expect(shippedWindowLead('review', { at: iso(9 * 24), stored: true }, T0)).toBe(
+      'Since the review mark 1w ago (cut to the last 7 days)',
+    )
+    expect(shippedWindowLead('today', null, T0)).toBe('Since midnight today')
+    expect(shippedWindowLead('7d', null, T0)).toBe('In the last 7 days')
   })
 })

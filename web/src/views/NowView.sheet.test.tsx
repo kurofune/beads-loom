@@ -83,6 +83,7 @@ const NOW: NowResponse = {
   skipped: [],
 }
 const SHIPPED: ShippedResponse = {
+  reviewedAt: {},
   tickets: [
     ticket('loom', 'loom-1', 10, { followUps: [{ id: 'loom-9', title: 'found one', status: 'open' }] }),
     ticket('loom', 'loom-2', 20),

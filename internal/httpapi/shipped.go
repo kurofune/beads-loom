@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -39,6 +40,9 @@ type shippedResponse struct {
 	// Skipped names the projects this answer excludes because they could not
 	// be read.
 	Skipped []string `json:"skipped"`
+	// ReviewedAt holds each project read for this answer and its review mark,
+	// the bd kv value under queries.ReviewedAtKey; null when it has none.
+	ReviewedAt map[string]*time.Time `json:"reviewedAt"`
 	// CommitsFailed names the projects whose git history could not be read
 	// for this answer: the git executable could not be started, git found a
 	// repository it could not read (such as a linked worktree whose main
@@ -49,9 +53,10 @@ type shippedResponse struct {
 
 // shippedProject is one project's share of the answer while it is assembled.
 type shippedProject struct {
-	name    string
-	workdir string
-	result  queries.ShippedResult
+	name       string
+	workdir    string
+	result     queries.ShippedResult
+	reviewedAt *time.Time
 }
 
 // handleShipped lists what closed since ?since= (RFC 3339; by default, and at
@@ -59,6 +64,8 @@ type shippedProject struct {
 // its close reason, parent, follow-ups and the number of commits naming it.
 // ?project= limits the answer to that one project: an unknown name is a 404,
 // and an unreachable one is in skipped, as it would be without the parameter.
+// ?fromReview=true starts each project's window just after its own review
+// mark instead; since is then the start for a project with no mark.
 //
 // Projects are read concurrently and an unreachable one is skipped, as /api/now
 // does. The commit counts cost one git scan per project, for the tickets that
@@ -66,10 +73,19 @@ type shippedProject struct {
 func (s *Server) handleShipped(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	for key := range q {
-		if key != "since" && key != "project" {
-			writeError(w, http.StatusBadRequest, fmt.Sprintf("unknown query parameter %q (known: since, project)", key))
+		if key != "since" && key != "project" && key != "fromReview" {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("unknown query parameter %q (known: since, project, fromReview)", key))
 			return
 		}
+	}
+	fromReview := false
+	if raw := strings.TrimSpace(q.Get("fromReview")); raw != "" {
+		parsed, err := strconv.ParseBool(raw)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, errInvalid("fromReview", raw, "expected true or false").Error())
+			return
+		}
+		fromReview = parsed
 	}
 	var since time.Time
 	if raw := strings.TrimSpace(q.Get("since")); raw != "" {
@@ -110,10 +126,25 @@ func (s *Server) handleShipped(w http.ResponseWriter, r *http.Request) {
 		wg.Add(1)
 		go func(p registry.Project) {
 			defer wg.Done()
-			var got queries.ShippedResult
+			var (
+				got    queries.ShippedResult
+				marked *time.Time
+			)
 			err := s.queryDB(ctx, p.Name, func(ctx context.Context, db *sql.DB) error {
-				var err error
-				got, err = queries.ShippedFor(ctx, db, p.Name, since, queries.MaxShipped)
+				at, found, err := queries.ReviewedAt(ctx, db)
+				switch {
+				case errors.Is(err, queries.ErrUnreadableReviewMark):
+					s.log.Warn("review mark ignored", "project", p.Name, "err", err)
+				case err != nil:
+					return err
+				case found:
+					marked = &at
+				}
+				if fromReview && marked != nil {
+					got, err = queries.ShippedAfter(ctx, db, p.Name, *marked, queries.MaxShipped)
+				} else {
+					got, err = queries.ShippedFor(ctx, db, p.Name, since, queries.MaxShipped)
+				}
 				return err
 			})
 			mu.Lock()
@@ -123,13 +154,14 @@ func (s *Server) handleShipped(w http.ResponseWriter, r *http.Request) {
 				skipped = append(skipped, p.Name)
 				return
 			}
-			read = append(read, shippedProject{name: p.Name, workdir: p.Workdir, result: got})
+			read = append(read, shippedProject{name: p.Name, workdir: p.Workdir, result: got, reviewedAt: marked})
 		}(p)
 	}
 	wg.Wait()
 
-	out := shippedResponse{Tickets: []queries.ShippedTicket{}, Skipped: skipped}
+	out := shippedResponse{Tickets: []queries.ShippedTicket{}, Skipped: skipped, ReviewedAt: map[string]*time.Time{}}
 	for _, p := range read {
+		out.ReviewedAt[p.name] = p.reviewedAt
 		out.Tickets = append(out.Tickets, p.result.Tickets...)
 		out.More = out.More || p.result.More
 		if out.Since == nil || p.result.Since.After(*out.Since) {

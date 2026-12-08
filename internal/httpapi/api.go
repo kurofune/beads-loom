@@ -101,6 +101,7 @@ type Server struct {
 	cache   *readcache.Cache
 
 	memoryWrites workdirLocks
+	reviewWrites workdirLocks
 
 	hub          *sse.Hub
 	monitor      HealthSource
@@ -218,6 +219,7 @@ func (s *Server) routes() chi.Router {
 				s.sweepRoutes(r)
 				s.updateRoutes(r)
 				s.memoryRoutes(r)
+				s.reviewRoutes(r)
 			}
 
 			// Writes only exist when a bd client is configured, so a

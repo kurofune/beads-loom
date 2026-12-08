@@ -1,3 +1,4 @@
+import { useCallback, useState } from 'react'
 import {
   useMutation,
   useQueryClient,
@@ -480,4 +481,49 @@ export function useForgetMemory(project: string) {
       list.filter((m) => m.key !== result.key),
     ),
   )
+}
+
+/** One project's review mark to store: the RFC 3339 time it moves to. */
+export interface ReviewMarkWrite {
+  project: string
+  at: string
+}
+
+const NO_PROJECTS: ReadonlySet<string> = new Set()
+
+/**
+ * Mark reviewed, for one project or several at once: each project's own mark
+ * is written through `bd kv set` and nothing moves on screen until it is
+ * stored. Then every shipped answer is read again. A refused write is kept by
+ * project, with its message, until that project is marked again.
+ */
+export function useMarkReviewed() {
+  const qc = useQueryClient()
+  const [pending, setPending] = useState<ReadonlySet<string>>(NO_PROJECTS)
+  const [failed, setFailed] = useState<Readonly<Record<string, string>>>({})
+
+  const mark = useCallback(
+    async (marks: readonly ReviewMarkWrite[]) => {
+      if (marks.length === 0) return
+      const names = marks.map((m) => m.project)
+      const without = <T,>(from: Readonly<Record<string, T>>) =>
+        Object.fromEntries(Object.entries(from).filter(([name]) => !names.includes(name)))
+      setPending((now) => new Set([...now, ...names]))
+      setFailed((now) => without(now))
+      const results = await Promise.allSettled(marks.map((m) => api.markReviewed(m.project, m.at)))
+      const refused: Record<string, string> = {}
+      results.forEach((result, i) => {
+        if (result.status === 'rejected') {
+          const err: unknown = result.reason
+          refused[names[i]!] =
+            err instanceof ApiError && err.stderr ? `${err.message}: ${err.stderr}` : err instanceof Error ? err.message : String(err)
+        }
+      })
+      if (results.some((r) => r.status === 'fulfilled')) await qc.invalidateQueries({ queryKey: ['shipped'] })
+      setFailed((now) => ({ ...now, ...refused }))
+      setPending((now) => new Set([...now].filter((name) => !names.includes(name))))
+    },
+    [qc],
+  )
+  return { mark, pending, failed }
 }

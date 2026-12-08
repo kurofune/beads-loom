@@ -29,6 +29,7 @@ import type {
   LogChunk,
   Memory,
   NowResponse,
+  ReviewedResponse,
   ShippedResponse,
   Project,
   ProjectSchema,
@@ -231,9 +232,13 @@ export interface LoomClient {
   doltSync(project: string, verb: 'push' | 'pull'): Promise<DoltSyncResult>
 
   now(): Promise<NowResponse>
-  /** Tickets closed at or after `since` (RFC 3339); omitted, the last 7 days. */
-  /** What closed since `since`, across every project or, given `project`, in that one. */
-  shipped(since?: string, project?: string): Promise<ShippedResponse>
+  /** What closed since `since` (RFC 3339; omitted, the last 7 days), across
+   *  every project or, given `project`, in that one. With `fromReview`, each
+   *  project starts just after its own review mark, and `since` is the start
+   *  for a project with none. */
+  shipped(since?: string, project?: string, fromReview?: boolean): Promise<ShippedResponse>
+  /** Store the project's review mark, through `bd kv set`; no other project's moves. */
+  markReviewed(project: string, reviewedAt: string): Promise<ReviewedResponse>
   runs(project: string): Promise<RunList>
   run(project: string, runId: string): Promise<RunDetail>
   runLog(project: string, runId: string, offset?: number): Promise<LogChunk>
@@ -349,7 +354,10 @@ export const httpClient: LoomClient = {
     request<DoltSyncResult>(`/api/projects/${p(project)}/dolt/${verb}`, json({})),
 
   now: () => request<NowResponse>('/api/now'),
-  shipped: (since, project) => request<ShippedResponse>(`/api/shipped${toQuery({ since, project })}`),
+  shipped: (since, project, fromReview) =>
+    request<ShippedResponse>(`/api/shipped${toQuery({ since, project, fromReview })}`),
+  markReviewed: (project, reviewedAt) =>
+    request<ReviewedResponse>(`/api/projects/${p(project)}/reviewed`, { ...json({ reviewedAt }), method: 'PUT' }),
   runs: (project) => request<RunList>(`${djinn(project)}/runs`),
   run: (project, runId) => request<RunDetail>(`${djinn(project)}/runs/${p(runId)}`),
   runLog: (project, runId, offset = 0) =>
@@ -459,7 +467,8 @@ export const api: LoomClient = MOCK_MODE
       addDep: (project, body) => getMock().then((c) => c.addDep(project, body)),
       removeDep: (project, body) => getMock().then((c) => c.removeDep(project, body)),
       now: () => getMock().then((c) => c.now()),
-      shipped: (since, project) => getMock().then((c) => c.shipped(since, project)),
+      shipped: (since, project, fromReview) => getMock().then((c) => c.shipped(since, project, fromReview)),
+      markReviewed: (project, reviewedAt) => getMock().then((c) => c.markReviewed(project, reviewedAt)),
       runs: (project) => getMock().then((c) => c.runs(project)),
       run: (project, runId) => getMock().then((c) => c.run(project, runId)),
       runLog: (project, runId, offset) => getMock().then((c) => c.runLog(project, runId, offset)),

@@ -3,6 +3,7 @@ package queries_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"reflect"
 	"testing"
@@ -43,6 +44,7 @@ func openShippedDB(t *testing.T) (*sql.DB, time.Time) {
 			ephemeral TINYINT NULL, is_template TINYINT NULL, event_kind VARCHAR(32) NULL)`,
 		`CREATE TABLE dependencies (issue_id VARCHAR(64), depends_on_issue_id VARCHAR(64),
 			type VARCHAR(32), PRIMARY KEY (issue_id, depends_on_issue_id))`,
+		"CREATE TABLE config (`key` VARCHAR(255) PRIMARY KEY, `value` TEXT)",
 	} {
 		if _, err := db.Exec(q); err != nil {
 			t.Fatalf("%s: %v", q, err)
@@ -174,6 +176,68 @@ func TestShippedIncludesATicketClosedAtTheWindowStart(t *testing.T) {
 	}
 	if len(later.Tickets) != 0 {
 		t.Fatalf("ids = %v, want none after the close", shippedIDs(later))
+	}
+}
+
+func TestShippedAfterAReviewMarkLeavesOutTheTicketClosedAtTheMark(t *testing.T) {
+	db, now := openShippedDB(t)
+	mark, later := now.Add(-3*time.Hour), now.Add(-time.Hour)
+	before := mark.Add(-time.Second)
+	seedShipped(t, db, []shippedBead{
+		{id: "t-before", status: "closed", closedAt: &before},
+		{id: "t-mark", status: "closed", closedAt: &mark},
+		{id: "t-later", status: "closed", closedAt: &later},
+	}, nil)
+
+	got, err := queries.ShippedAfter(context.Background(), db, "forge", mark, 300)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ids := shippedIDs(got); !reflect.DeepEqual(ids, []string{"t-later"}) {
+		t.Fatalf("ids = %v, want [t-later]: the ticket closed at the mark is the one marked reviewed", ids)
+	}
+	old, err := queries.ShippedAfter(context.Background(), db, "forge", now.Add(-30*24*time.Hour), 300)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ids := shippedIDs(old); len(ids) != 3 {
+		t.Fatalf("ids = %v, want all three: a mark older than the reach is cut to seven days", ids)
+	}
+}
+
+func TestReviewedAtReadsOnlyItsOwnKey(t *testing.T) {
+	db, _ := openShippedDB(t)
+	ctx := context.Background()
+	if _, found, err := queries.ReviewedAt(ctx, db); err != nil || found {
+		t.Fatalf("empty store: found = %v, err = %v; want no mark", found, err)
+	}
+	for _, q := range []string{
+		"INSERT INTO config VALUES ('kv.loom.reviewed-at-other', '2020-01-01T00:00:00Z')",
+		"INSERT INTO config VALUES ('kv.memory.loom.reviewed-at', '2020-01-01T00:00:00Z')",
+		"INSERT INTO config VALUES ('loom.reviewed-at', '2020-01-01T00:00:00Z')",
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, found, err := queries.ReviewedAt(ctx, db); err != nil || found {
+		t.Fatalf("only look-alike keys: found = %v, err = %v; want no mark", found, err)
+	}
+	if _, err := db.Exec("INSERT INTO config VALUES ('kv.loom.reviewed-at', '2026-08-01T09:30:00.123456Z')"); err != nil {
+		t.Fatal(err)
+	}
+	at, found, err := queries.ReviewedAt(ctx, db)
+	if err != nil || !found {
+		t.Fatalf("found = %v, err = %v; want the stored mark", found, err)
+	}
+	if want := time.Date(2026, 8, 1, 9, 30, 0, 123456000, time.UTC); !at.Equal(want) {
+		t.Errorf("at = %v, want %v to the microsecond", at, want)
+	}
+	if _, err := db.Exec("UPDATE config SET `value` = 'yesterday' WHERE `key` = 'kv.loom.reviewed-at'"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := queries.ReviewedAt(ctx, db); !errors.Is(err, queries.ErrUnreadableReviewMark) {
+		t.Errorf("err = %v, want ErrUnreadableReviewMark", err)
 	}
 }
 

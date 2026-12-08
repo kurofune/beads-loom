@@ -934,6 +934,15 @@ export interface NowResponse {
 
 /* --- shipped --------------------------------------------------------------- */
 
+/** PUT /api/projects/{project}/reviewed: the project's review mark as stored.
+ *  A mark only moves forward: when the stored one is already as late, it is
+ *  kept and returned with `moved` false. */
+export interface ReviewedResponse {
+  project: string
+  reviewedAt: string
+  moved: boolean
+}
+
 /** A ticket that has a discovered-from dependency on a shipped one. */
 export interface ShippedFollowUp {
   id: string
@@ -959,7 +968,9 @@ export interface ShippedTicket {
   followUps: ShippedFollowUp[]
 }
 
-/** GET /api/shipped?since=<RFC 3339>. */
+/** GET /api/shipped?since=<RFC 3339>[&project=][&fromReview=true]. With
+ *  fromReview, each project's window starts just after its own review mark,
+ *  and `since` is the start for a project with none. */
 export interface ShippedResponse {
   /** Newest closed first, at most 300. */
   tickets: ShippedTicket[]
@@ -970,6 +981,10 @@ export interface ShippedResponse {
   more: boolean
   /** Projects this answer excludes because they could not be read. */
   skipped: string[]
+  /** Each project read for this answer and its review mark, stored in the
+   *  project through `bd kv set loom.reviewed-at`; null when it has none. A
+   *  project not read has no entry. Truth: internal/httpapi/shipped.go. */
+  reviewedAt: Record<string, string | null>
   /** Projects with a git repository that could not be read for this answer
    *  (git refused it or the deadline ran out): their tickets' `commits` is
    *  null for that reason, not for want of a repository. */

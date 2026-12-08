@@ -5,7 +5,9 @@ import clsx from 'clsx'
 import { api, ApiError } from '@/api/client'
 import type { Issue, Project, ShippedResponse } from '@/api/types'
 import { qk, useIssues, useProjectSchema } from '@/api/hooks'
+import { useMarkReviewed } from '@/api/mutations'
 import { ActivityMark } from '@/components/ActivityMark'
+import { MarkReviewedButton } from '@/components/MarkReviewedButton'
 import { CloseDialog } from '@/components/CloseDialog'
 import { useInteractionLock } from '@/components/Live'
 import { ReleaseDialog, type StaleClaim } from '@/components/ReleaseDialog'
@@ -24,10 +26,14 @@ import { statusLabel } from '@/lib/beads'
 import { reveal } from '@/lib/reveal'
 import {
   DEFAULT_SHIPPED_WINDOW,
+  loadReviewMarker,
+  newestClosure,
+  reviewBlocker,
+  reviewMarkOf,
+  reviewTarget,
   SHIPPED_WINDOWS,
   shippedSince,
   shippedWindowLead,
-  useReviewMarker,
   type ShippedWindow,
 } from '@/lib/shipped'
 import { workingStatuses } from '@/lib/stale'
@@ -72,8 +78,8 @@ const NONE: Issue[] = []
  * take it, and which ticket gates the rest. It reads the board's page of the
  * issue list (closed rows included, for each epic's progress), so it carries
  * the board's sample notice when the project outgrows that page, and the
- * project's share of Shipped, in the window and against the review marker Now
- * uses.
+ * project's share of Shipped, in the window and against the project's own
+ * review mark, the one Now shows beside its group.
  */
 export function WorkView({ projects }: { projects: Project[] }) {
   const { project = '' } = useParams<{ project: string }>()
@@ -97,10 +103,12 @@ function WorkScreen({ projects, projectName }: { projects: Project[]; projectNam
   const stale = !reachable && issues.length > 0
 
   const [shippedWindow, setShippedWindow] = useState<ShippedWindow>(DEFAULT_SHIPPED_WINDOW)
-  const [marker, markReviewed] = useReviewMarker()
+  const [legacy] = useState(loadReviewMarker)
+  const reviews = useMarkReviewed()
   const shippedQuery = useQuery<ShippedResponse, ApiError>({
-    queryKey: qk.projectShipped(projectName, shippedWindow, shippedWindow === 'review' ? marker : null),
-    queryFn: () => api.shipped(shippedSince(shippedWindow, marker, Date.now()), projectName),
+    queryKey: qk.projectShipped(projectName, shippedWindow, shippedWindow === 'review' ? legacy : null),
+    queryFn: () =>
+      api.shipped(shippedSince(shippedWindow, legacy, Date.now()), projectName, shippedWindow === 'review'),
     enabled: reachable,
     refetchInterval: 60_000,
     staleTime: 30_000,
@@ -136,6 +144,20 @@ function WorkScreen({ projects, projectName }: { projects: Project[]; projectNam
     [issues, working, placed, outside],
   )
   const summary = useMemo(() => summarizeShipped(allBlocks), [allBlocks])
+
+  const unread = shippedQuery.data?.skipped.includes(projectName) ?? false
+  const shippedLoading = reachable && (shippedQuery.isLoading || (shipped !== undefined && !placed && !placeError))
+  const reviewMark = reviewMarkOf(shippedQuery.data?.reviewedAt, projectName, legacy)
+  const reviewAt = reviewTarget(shipped ?? [], projectName, reviewMark)
+  const newestShipped = newestClosure(shipped ?? [], projectName)
+  const reviewBlocked = reviewBlocker({
+    name: projectName,
+    project,
+    loading: shippedLoading,
+    unread: unread || Boolean(shippedQuery.error ?? placeError),
+    pending: reviews.pending.has(projectName),
+    target: reviewAt,
+  })
 
   const [choices, setChoices] = useFoldChoices(projectName)
   const [allReady, setAllReady] = useState<ReadonlySet<string>>(() => new Set())
@@ -321,16 +343,21 @@ function WorkScreen({ projects, projectName }: { projects: Project[]; projectNam
       </div>
 
       <ShippedBar
-        lead={shippedWindowLead(shippedWindow, marker, now)}
+        lead={shippedWindowLead(shippedWindow, reviewMark, now)}
         window={shippedWindow}
         onWindow={setShippedWindow}
-        onMarkReviewed={markReviewed}
+        review={{
+          blocked: reviewBlocked,
+          title: `Mark ${projectName} reviewed up to ${newestShipped?.id ?? 'its newest closure'}, the newest closure listed here; what closes after this list loaded stays unreviewed. Stored in the project, so Now and every browser see it; no other project's mark moves.`,
+          failed: reviews.failed[projectName] ?? null,
+          onMark: () => void (reviewAt && reviews.mark([{ project: projectName, at: reviewAt }])),
+        }}
         reachable={reachable}
-        loading={reachable && (shippedQuery.isLoading || (shipped !== undefined && !placed && !placeError))}
+        loading={shippedLoading}
         error={shippedQuery.error ?? placeError}
         errorLead={shippedQuery.error ? 'could not read what shipped' : 'could not read the epics above what shipped'}
         onRetry={() => void (shippedQuery.error ? shippedQuery.refetch() : ancestryQuery.refetch())}
-        unread={shippedQuery.data?.skipped.includes(projectName) ?? false}
+        unread={unread}
         more={shippedQuery.data?.more ?? false}
         summary={summary}
         listed={shipped?.length ?? 0}
@@ -359,15 +386,15 @@ function WorkScreen({ projects, projectName }: { projects: Project[]; projectNam
 
 /**
  * The top of the view: what shipped in the window in one line, the window
- * chips and Mark reviewed. The chips and the marker are Now's: the same
- * windows, and the same stored marker, so Mark reviewed here moves Now's
- * Since review too, and the other way round.
+ * chips and Mark reviewed. The chips and the mark are Now's: the same
+ * windows, and the project's own stored mark, so Mark reviewed here moves
+ * this project's Since review on Now too, and the other way round.
  */
 function ShippedBar({
   lead,
   window,
   onWindow,
-  onMarkReviewed,
+  review,
   reachable,
   loading,
   error,
@@ -383,7 +410,14 @@ function ShippedBar({
   lead: string
   window: ShippedWindow
   onWindow: (window: ShippedWindow) => void
-  onMarkReviewed: () => void
+  review: {
+    /** Why Mark reviewed is off, or null while it is on. */
+    blocked: string | null
+    title: string
+    /** Why the last mark was refused, until the next one. */
+    failed: string | null
+    onMark: () => void
+  }
   reachable: boolean
   loading: boolean
   error: ApiError | null
@@ -399,7 +433,8 @@ function ShippedBar({
   onNoCommits: () => void
 }) {
   const counts = () => {
-    if (!reachable || unread) return 'could not be read: the project is unreachable'
+    if (!reachable) return 'could not be read: the project is unreachable'
+    if (unread) return 'could not be read: the server could not read what shipped in this project'
     if (loading) return 'reading what shipped…'
     if (error) {
       return (
@@ -484,14 +519,18 @@ function ShippedBar({
           )
         })}
       </div>
-      <button
-        type="button"
-        className="btn h-6 shrink-0 text-[11.5px]"
-        onClick={onMarkReviewed}
-        title="Start Since review from now, here and on Now. Kept in this browser; nothing else moves it."
-      >
-        Mark reviewed
-      </button>
+      <MarkReviewedButton
+        className="h-6 text-[11.5px]"
+        blocked={review.blocked}
+        title={review.title}
+        onClick={review.onMark}
+        data-mark-reviewed=""
+      />
+      {review.failed && (
+        <p className="basis-full text-[12px] text-danger" role="alert" data-mark-failed="">
+          Could not mark reviewed, so the review mark has not moved: {review.failed}
+        </p>
+      )}
     </div>
   )
 }

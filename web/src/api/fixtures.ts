@@ -1156,16 +1156,22 @@ function mockCloseReason(issue: Issue): string {
  * what the detail and the commits fixtures answer for it, so Shipped and the
  * ticket it opens agree.
  */
-function mockShipped(since?: string, only?: string): ShippedResponse {
+function mockShipped(since?: string, only?: string, fromReview?: boolean): ShippedResponse {
   const floor = Date.now() - SHIPPED_REACH_MS
   const from = Math.max(floor, since ? Date.parse(since) : floor)
   const tickets: ShippedTicket[] = []
+  const reviewedAt: Record<string, string | null> = {}
   const projects = !only ? PROJECTS : PROJECTS.filter((p) => p.name === only)
   for (const project of projects) {
     if (!project.reachable) continue
+    const mark = MOCK_REVIEWED.get(project.name) ?? null
+    reviewedAt[project.name] = mark
+    const after = fromReview && mark !== null ? Date.parse(mark) : null
     const all = BY_PROJECT[project.name] ?? []
     for (const issue of all) {
-      if (issue.status !== 'closed' || !issue.closed || Date.parse(issue.closed) < from) continue
+      if (issue.status !== 'closed' || !issue.closed) continue
+      const closed = Date.parse(issue.closed)
+      if (closed < floor || (after !== null ? closed <= after : closed < from)) continue
       const followUps = all
         .filter((candidate) => MOCK_DISCOVERED_FROM[candidate.id] === issue.id)
         .map(({ id, title, status }) => ({ id, title, status }))
@@ -1195,9 +1201,14 @@ function mockShipped(since?: string, only?: string): ShippedResponse {
     since: new Date(from).toISOString(),
     more: tickets.length > 300,
     skipped: projects.filter((p) => !p.reachable).map((p) => p.name),
+    reviewedAt,
     commitsFailed: [],
   }
 }
+
+/** Each fixture project's review mark, as `bd kv set loom.reviewed-at` would
+ *  keep it: loom is marked, the others are not. */
+const MOCK_REVIEWED = new Map<string, string>([['loom', new Date(Date.now() - 3 * 24 * 3_600_000).toISOString()]])
 
 const delay = <T,>(value: T): Promise<T> =>
   new Promise((resolve) => setTimeout(() => resolve(value), LATENCY_MS))
@@ -1728,10 +1739,19 @@ export const mockClient: LoomClient = {
    * --------------------------------------------------------------------- */
 
   now: () => delay(mockNow()),
-  shipped: (since?: string, project?: string) =>
+  shipped: (since?: string, project?: string, fromReview?: boolean) =>
     project && !PROJECTS.some((p) => p.name === project)
       ? Promise.reject(new ApiError(`no such project: ${project}`, 404))
-      : delay(mockShipped(since, project)),
+      : delay(mockShipped(since, project, fromReview)),
+  markReviewed: (project: string, reviewedAt: string) => {
+    const known = PROJECTS.find((p) => p.name === project)
+    if (!known) return Promise.reject(new ApiError(`no such project: ${project}`, 404))
+    if (!known.writable) return Promise.reject(new ApiError(known.writeReason, 409))
+    const stored = MOCK_REVIEWED.get(project)
+    if (stored && Date.parse(stored) >= Date.parse(reviewedAt)) return delay({ project, reviewedAt: stored, moved: false })
+    MOCK_REVIEWED.set(project, new Date(reviewedAt).toISOString())
+    return delay({ project, reviewedAt: MOCK_REVIEWED.get(project)!, moved: true })
+  },
 
   runs: (project) =>
     delay({ runs: project === 'loom' ? [] : [MOCK_RUN, MOCK_EXTERNAL_RUN] }),

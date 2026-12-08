@@ -50,6 +50,7 @@ func newShippedDB(t *testing.T) *shippedDB {
 		ephemeral TINYINT NULL, is_template TINYINT NULL, event_kind VARCHAR(32) NULL)`)
 	f.exec(`CREATE TABLE dependencies (issue_id VARCHAR(64), depends_on_issue_id VARCHAR(64),
 		type VARCHAR(32), PRIMARY KEY (issue_id, depends_on_issue_id))`)
+	f.exec("CREATE TABLE config (`key` VARCHAR(255) PRIMARY KEY, `value` TEXT)")
 	if err := db.QueryRow("SELECT UTC_TIMESTAMP()").Scan(&f.now); err != nil {
 		t.Fatal(err)
 	}
@@ -436,7 +437,7 @@ func TestShippedJSONShapeAndEmptyAnswer(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200 with everything down", rec.Code)
 	}
-	if got, want := strings.TrimSpace(rec.Body.String()), `{"tickets":[],"since":null,"more":false,"skipped":["loom"],"commitsFailed":[]}`; got != want {
+	if got, want := strings.TrimSpace(rec.Body.String()), `{"tickets":[],"since":null,"more":false,"skipped":["loom"],"reviewedAt":{},"commitsFailed":[]}`; got != want {
 		t.Errorf("body = %s, want %s", got, want)
 	}
 
@@ -527,7 +528,7 @@ func TestShippedAnswers404ForAnUnknownProject(t *testing.T) {
 	}
 	rec := httptest.NewRecorder()
 	s.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/shipped?project=loom", nil))
-	if got, want := strings.TrimSpace(rec.Body.String()), `{"tickets":[],"since":null,"more":false,"skipped":["loom"],"commitsFailed":[]}`; rec.Code != http.StatusOK || got != want {
+	if got, want := strings.TrimSpace(rec.Body.String()), `{"tickets":[],"since":null,"more":false,"skipped":["loom"],"reviewedAt":{},"commitsFailed":[]}`; rec.Code != http.StatusOK || got != want {
 		t.Errorf("GET ?project=loom = %d %s, want 200 %s", rec.Code, got, want)
 	}
 }

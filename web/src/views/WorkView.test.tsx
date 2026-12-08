@@ -124,7 +124,7 @@ async function renderWork(
 ): Promise<HTMLElement> {
   vi.spyOn(api, 'issues').mockImplementation(reply ?? (() => Promise.resolve({ issues, total })))
   vi.spyOn(api, 'schema').mockResolvedValue(BUILTIN_SCHEMA)
-  vi.spyOn(api, 'shipped').mockResolvedValue({ tickets: [], since: null, more: false, skipped: [], commitsFailed: [] })
+  vi.spyOn(api, 'shipped').mockResolvedValue({ tickets: [], since: null, more: false, skipped: [], reviewedAt: {}, commitsFailed: [] })
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const container = document.createElement('div')
   document.body.append(container)

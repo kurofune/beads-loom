@@ -72,7 +72,7 @@ LEFT JOIN issues p ON p.id = pd.parent_id
 WHERE %s
   AND i.status = ?
   AND i.closed_at IS NOT NULL
-  AND i.closed_at >= ?
+  AND i.closed_at %s ?
 ORDER BY i.closed_at DESC, i.id ASC
 LIMIT ?`
 
@@ -92,6 +92,17 @@ ORDER BY f.id ASC`
 // ShippedReach before the database's own clock, and a zero since asks for
 // all of that. closed_at is stored in UTC, so the clock read is UTC_TIMESTAMP().
 func ShippedFor(ctx context.Context, db *sql.DB, project string, since time.Time, limit int) (ShippedResult, error) {
+	return shippedFrom(ctx, db, project, since, ">=", limit)
+}
+
+// ShippedAfter is ShippedFor for the tickets closed strictly after a review
+// mark: a mark is the newest closure the owner reviewed, so the ticket closed
+// at that instant is reviewed.
+func ShippedAfter(ctx context.Context, db *sql.DB, project string, mark time.Time, limit int) (ShippedResult, error) {
+	return shippedFrom(ctx, db, project, mark, ">", limit)
+}
+
+func shippedFrom(ctx context.Context, db *sql.DB, project string, since time.Time, cmp string, limit int) (ShippedResult, error) {
 	var dbNow time.Time
 	if err := db.QueryRowContext(ctx, "SELECT UTC_TIMESTAMP()").Scan(&dbNow); err != nil {
 		return ShippedResult{}, fmt.Errorf("shipped: read database clock: %w", err)
@@ -102,7 +113,7 @@ func ShippedFor(ctx context.Context, db *sql.DB, project string, since time.Time
 	}
 	since = since.UTC()
 
-	rows, err := db.QueryContext(ctx, fmt.Sprintf(shippedSelect, VisiblePredicate("i")),
+	rows, err := db.QueryContext(ctx, fmt.Sprintf(shippedSelect, VisiblePredicate("i"), cmp),
 		StatusClosed, since, limit+1)
 	if err != nil {
 		return ShippedResult{}, fmt.Errorf("shipped query: %w", err)
