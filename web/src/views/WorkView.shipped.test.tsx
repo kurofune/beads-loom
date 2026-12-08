@@ -1,4 +1,4 @@
-import { act } from 'react'
+import { act, useState, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -7,7 +7,9 @@ import { api, ApiError } from '@/api/client'
 import { BUILTIN_SCHEMA, type Issue, type IssueDetail, type Project, type ShippedResponse, type ShippedTicket } from '@/api/types'
 import { ToastProvider } from '@/components/Toast'
 import { IntegrationRoots } from '@/integrations'
+import { OverlayOpen } from '@/keyboard/overlay'
 import { compareInstants, REVIEW_MARKER_KEY } from '@/lib/shipped'
+import type { SheetStep } from './IssueDetail'
 import { NowShipped } from './NowShipped'
 import { WorkView } from './WorkView'
 
@@ -19,7 +21,20 @@ vi.mock('@/components/Live', () => ({
   useActiveRun: () => undefined,
 }))
 vi.mock('@/views/IssueDetail', () => ({
-  IssueDetail: ({ id }: { id: string }) => <div data-sheet={id} />,
+  IssueDetail: ({ id, step }: { id: string; step?: SheetStep }) => (
+    <div data-sheet={id}>
+      <textarea aria-label="Add a comment" />
+      {step && (
+        <header data-step="">
+          <span data-position="">
+            {step.at} of {step.total}
+          </span>
+          <button type="button" aria-label="Previous shipped bead" disabled={!step.onPrev} onClick={() => step.onPrev?.()} />
+          <button type="button" aria-label="Next shipped bead" disabled={!step.onNext} onClick={() => step.onNext?.()} />
+        </header>
+      )}
+    </div>
+  ),
 }))
 
 const project: Project = {
@@ -164,6 +179,15 @@ async function settle(ms = 20) {
   })
 }
 
+let setOverlay: ((open: boolean) => void) | undefined
+
+/** Stands in for the shell, which says when the ? sheet or the palette is up. */
+function Overlay({ children }: { children: ReactNode }) {
+  const [open, setOpen] = useState(false)
+  setOverlay = setOpen
+  return <OverlayOpen.Provider value={open}>{children}</OverlayOpen.Provider>
+}
+
 async function render(
   shipped: ShippedTicket[] | ((since?: string, project?: string, fromReview?: boolean) => Promise<ShippedResponse>) = SHIPPED,
   {
@@ -195,12 +219,14 @@ async function render(
                   <NowShipped now={Date.now()} projects={projects} onOpenIssue={() => undefined} />
                 </div>
               )}
-              <div data-work="">
-                <Routes>
-                  <Route path="/:project/work" element={<WorkView projects={projects} />} />
-                  <Route path="/:project/work/issue/:id" element={<WorkView projects={projects} />} />
-                </Routes>
-              </div>
+              <Overlay>
+                <div data-work="">
+                  <Routes>
+                    <Route path="/:project/work" element={<WorkView projects={projects} />} />
+                    <Route path="/:project/work/issue/:id" element={<WorkView projects={projects} />} />
+                  </Routes>
+                </div>
+              </Overlay>
             </MemoryRouter>
           </IntegrationRoots>
         </ToastProvider>
@@ -704,5 +730,102 @@ describe('Work: Shipped', () => {
     const container = await render(() => Promise.reject(new Error('boom')))
     expect(summary(container)).toContain('could not read what shipped: boom')
     expect(buttonIn(work(container), 'Retry')).toBeTruthy()
+  })
+})
+
+describe('Work: stepping through Shipped in the sheet', () => {
+  const shippedRow = (container: HTMLElement, id: string) =>
+    work(container).querySelector<HTMLElement>(`li[data-shipped-ticket="${id}"] [data-shipped-row]`)!
+  const sheetEl = (container: HTMLElement) => work(container).querySelector<HTMLElement>('[data-sheet]')
+  const position = (container: HTMLElement) => sheetEl(container)?.querySelector('[data-position]')?.textContent ?? null
+  const stepButton = (container: HTMLElement, label: string) =>
+    sheetEl(container)?.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`) ?? null
+  const focusedShipped = (container: HTMLElement) =>
+    work(container).querySelector('[data-focused]')?.closest('li')?.getAttribute('data-shipped-ticket')
+  async function pressOn(key: string, target: EventTarget = window) {
+    await act(async () => {
+      target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
+    })
+    await settle()
+  }
+
+  it('shows the place in the list and steps across blocks with j, k and the buttons, the sheet staying open', async () => {
+    const container = await render()
+    await click(shippedRow(container, 'kas-d.0'))
+    expect(location).toBe('/kas/work/issue/kas-d.0')
+    expect(position(container)).toBe('1 of 4')
+    expect(stepButton(container, 'Previous shipped bead')?.disabled).toBe(true)
+    await pressOn('k')
+    expect(location).toBe('/kas/work/issue/kas-d.0')
+
+    await pressOn('j')
+    expect(location).toBe('/kas/work/issue/kas-p.9')
+    expect(sheetEl(container)?.getAttribute('data-sheet')).toBe('kas-p.9')
+    expect(position(container)).toBe('2 of 4')
+    expect(focusedShipped(container)).toBe('kas-p.9')
+
+    await click(stepButton(container, 'Next shipped bead')!)
+    expect(location).toBe('/kas/work/issue/kas-p.8')
+    expect(focusedShipped(container)).toBe('kas-p.8')
+    await pressOn('j')
+    expect(position(container)).toBe('4 of 4')
+    expect(stepButton(container, 'Next shipped bead')?.disabled).toBe(true)
+    await pressOn('j')
+    expect(location).toBe('/kas/work/issue/kas-p.7')
+
+    await click(stepButton(container, 'Previous shipped bead')!)
+    expect(location).toBe('/kas/work/issue/kas-p.8')
+    await pressOn('k')
+    expect(location).toBe('/kas/work/issue/kas-p.9')
+  })
+
+  it('does not step while the focus is in a text field of the sheet', async () => {
+    const container = await render()
+    await click(shippedRow(container, 'kas-p.9'))
+    const field = sheetEl(container)!.querySelector('textarea')!
+    field.focus()
+    await pressOn('j', field)
+    await pressOn('k', field)
+    expect(location).toBe('/kas/work/issue/kas-p.9')
+    field.blur()
+    await pressOn('j')
+    expect(location).toBe('/kas/work/issue/kas-p.8')
+  })
+
+  it('does not step while the ? sheet or the palette is up', async () => {
+    const container = await render()
+    await click(shippedRow(container, 'kas-p.9'))
+    await act(async () => setOverlay?.(true))
+    await pressOn('j')
+    expect(location).toBe('/kas/work/issue/kas-p.9')
+    await pressOn('k')
+    expect(location).toBe('/kas/work/issue/kas-p.9')
+    expect(focusedShipped(container)).toBe('kas-p.9')
+    await act(async () => setOverlay?.(false))
+    await pressOn('j')
+    expect(location).toBe('/kas/work/issue/kas-p.8')
+  })
+
+  it('keeps the row behind the sheet on the open bead when g g or G is pressed', async () => {
+    const container = await render()
+    await click(shippedRow(container, 'kas-p.9'))
+    await pressOn('G')
+    expect(location).toBe('/kas/work/issue/kas-p.9')
+    expect(focusedShipped(container)).toBe('kas-p.9')
+    await pressOn('g')
+    await pressOn('g')
+    expect(focusedShipped(container)).toBe('kas-p.9')
+    await pressOn('j')
+    expect(location).toBe('/kas/work/issue/kas-p.8')
+    expect(focusedShipped(container)).toBe('kas-p.8')
+  })
+
+  it('shows no place and no buttons, and j does not step, on a sheet opened from elsewhere', async () => {
+    const container = await render()
+    await click(work(container).querySelector<HTMLElement>('button[title="Open kas-p"]')!)
+    expect(location).toBe('/kas/work/issue/kas-p')
+    expect(sheetEl(container)?.querySelector('[data-step]')).toBeNull()
+    await pressOn('j')
+    expect(location).toBe('/kas/work/issue/kas-p')
   })
 })

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { api, ApiError } from '@/api/client'
@@ -20,10 +20,12 @@ import { BacklogSkeleton, EmptyState, ErrorState, UnreachableState } from '@/com
 import { Assignee, PriorityBadge, StatusDot } from '@/components/primitives'
 import { TypeGlyph } from '@/components/TypeGlyph'
 import { IssueDetail } from '@/views/IssueDetail'
+import { useOverlayOpen } from '@/keyboard/overlay'
 import { useShortcuts } from '@/keyboard/useShortcuts'
 import { BOARD_PAGE_SIZE, boardScope } from '@/lib/board'
 import { statusLabel } from '@/lib/beads'
 import { reveal } from '@/lib/reveal'
+import { FROM_SHIPPED, isFromShipped, shippedWalk } from '@/lib/shipped-walk'
 import {
   DEFAULT_SHIPPED_WINDOW,
   loadReviewMarker,
@@ -63,6 +65,7 @@ import {
   type ShippedSummary,
   type WorkBlock,
   type WorkDisplay,
+  type WorkRow,
 } from '@/lib/work'
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
@@ -92,6 +95,8 @@ function WorkScreen({ projects, projectName }: { projects: Project[]; projectNam
   const navigate = useNavigate()
   const project = projects.find((p) => p.name === projectName)
   const openId = params.id
+  const fromShipped = isFromShipped(useLocation().state)
+  const overlayOpen = useOverlayOpen()
   const reachable = project?.reachable ?? true
 
   const { issues, total, isLoading, isFetching, error, refetch } = useIssues(projectName, {
@@ -191,14 +196,26 @@ function WorkScreen({ projects, projectName }: { projects: Project[]; projectNam
   })
 
   const toRoute = useCallback(
-    (id?: string) =>
+    (id?: string, state?: typeof FROM_SHIPPED) =>
       navigate(
         id
           ? `/${encodeURIComponent(projectName)}/work/issue/${encodeURIComponent(id)}`
           : `/${encodeURIComponent(projectName)}/work`,
+        state && { state },
       ),
     [navigate, projectName],
   )
+  const openRow = (row: WorkRow) => {
+    setFocusKey(row.key)
+    toRoute(row.id, row.section === 'shipped' ? FROM_SHIPPED : undefined)
+  }
+  const walk = openId && fromShipped ? shippedWalk(rows, (r) => r.id === openId) : null
+  const walkKey = walk?.row.key ?? null
+  useEffect(() => {
+    if (walkKey) setFocusKey(walkKey)
+  }, [walkKey])
+  const stepTo = (row: WorkRow | null) => (row ? () => openRow(row) : null)
+  const step = walk && { at: walk.at, total: walk.total, onPrev: stepTo(walk.prev), onNext: stepTo(walk.next) }
 
   const steer = (key: string | null) => {
     setFocusKey(key)
@@ -207,12 +224,16 @@ function WorkScreen({ projects, projectName }: { projects: Project[]; projectNam
   }
 
   useShortcuts({
-    'row.next': () => steer(stepWork(rows, focusKey, 1)),
-    'row.prev': () => steer(stepWork(rows, focusKey, -1)),
-    'row.first': () => steer(rows[0]?.key ?? null),
-    'row.last': () => steer(rows[rows.length - 1]?.key ?? null),
+    ...(step
+      ? { 'sheet.next': () => step.onNext?.(), 'sheet.prev': () => step.onPrev?.() }
+      : {
+          'row.next': () => steer(stepWork(rows, focusKey, 1)),
+          'row.prev': () => steer(stepWork(rows, focusKey, -1)),
+          'row.first': () => steer(rows[0]?.key ?? null),
+          'row.last': () => steer(rows[rows.length - 1]?.key ?? null),
+        }),
     'issue.open': () => {
-      if (focused) toRoute(focused.id)
+      if (focused) openRow(focused)
     },
     'issue.close': () => {
       if (openId) return toRoute()
@@ -220,7 +241,7 @@ function WorkScreen({ projects, projectName }: { projects: Project[]; projectNam
     },
     'view.backlog': () => navigate(`/${encodeURIComponent(projectName)}/backlog`),
     'view.board': () => navigate(`/${encodeURIComponent(projectName)}/board`),
-  }, releasing === null && closing === null)
+  }, releasing === null && closing === null && !overlayOpen)
 
   // Keyed on focus alone, as the board's is: a refetch must not drag the
   // viewport back to a row the reader scrolled away from.
@@ -306,9 +327,9 @@ function WorkScreen({ projects, projectName }: { projects: Project[]; projectNam
             onFold={() => setChoices(block.key, !display.folded(block))}
             onShowAllReady={() => toggle(setAllReady, block.key)}
             onShowAllWaiting={() => toggle(setAllWaiting, block.key)}
-            onOpen={(key, id) => {
-              setFocusKey(key)
-              toRoute(id)
+            onOpen={(key) => {
+              const row = rows.find((r) => r.key === key)
+              if (row) openRow(row)
             }}
             onOpenIssue={toRoute}
             onFocus={steer}
@@ -368,7 +389,13 @@ function WorkScreen({ projects, projectName }: { projects: Project[]; projectNam
       <div className="min-h-0 flex-1">{body()}</div>
 
       {openId && (
-        <IssueDetail project={projectName} id={openId} onClose={() => toRoute()} onNavigate={(id) => toRoute(id)} />
+        <IssueDetail
+          project={projectName}
+          id={openId}
+          onClose={() => toRoute()}
+          onNavigate={(id) => toRoute(id)}
+          step={step ?? undefined}
+        />
       )}
 
       {releasing && <ReleaseDialog claims={[releasing]} onClose={() => setReleasing(null)} />}

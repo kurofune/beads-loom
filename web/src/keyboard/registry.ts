@@ -106,6 +106,22 @@ export const SHORTCUTS: Shortcut[] = [
     alsoBy: 'Click the ✕, or the backdrop',
   },
   {
+    id: 'sheet.next',
+    surfaces: ['detail'],
+    keys: ['j'],
+    label: 'Next shipped bead, in a sheet opened from Shipped',
+    group: 'Navigation',
+    alsoBy: 'Click › in the sheet header',
+  },
+  {
+    id: 'sheet.prev',
+    surfaces: ['detail'],
+    keys: ['k'],
+    label: 'Previous shipped bead, in a sheet opened from Shipped',
+    group: 'Navigation',
+    alsoBy: 'Click ‹ in the sheet header',
+  },
+  {
     id: 'shipped.toggle',
     surfaces: ['now'],
     keys: ['x'],

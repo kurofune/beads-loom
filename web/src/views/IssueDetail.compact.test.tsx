@@ -5,7 +5,7 @@ import type { IssueDetail as Detail, IssueEvent, IssueRef } from '@/api/types'
 import type { MenuRequest } from '@/components/Menu'
 import { ToastProvider } from '@/components/Toast'
 import { dateOnly } from '@/lib/time'
-import { IssueDetail } from './IssueDetail'
+import { IssueDetail, type SheetStep } from './IssueDetail'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
@@ -96,7 +96,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-function render(detail: Detail): HTMLElement {
+function render(detail: Detail, step?: SheetStep): HTMLElement {
   mocked.detail = detail
   const container = document.createElement('div')
   document.body.append(container)
@@ -104,7 +104,7 @@ function render(detail: Detail): HTMLElement {
   act(() => {
     root?.render(
       <ToastProvider>
-        <IssueDetail project="loom" id={detail.id} onClose={vi.fn()} onNavigate={vi.fn()} />
+        <IssueDetail project="loom" id={detail.id} onClose={vi.fn()} onNavigate={vi.fn()} step={step} />
       </ToastProvider>,
     )
   })
@@ -362,4 +362,40 @@ it('shows related-bead ids in full', () => {
     expect(el.className).not.toContain('truncate')
     expect(el.className).not.toMatch(/(^|\s)w-\[/)
   }
+})
+
+// — Stepping through a Shipped list ——————————————————————————————————————
+
+const header = () => document.querySelector('header')!
+const stepButton = (label: string) => header().querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)
+
+it('shows its place in the Shipped list it was opened from, and steps both ways from the header', () => {
+  const onPrev = vi.fn()
+  const onNext = vi.fn()
+  render(bead({ status: 'closed' }), { at: 3, total: 32, onPrev, onNext })
+  expect(header().textContent).toContain('3 of 32')
+  click(stepButton('Next shipped bead'))
+  click(stepButton('Previous shipped bead'))
+  expect(onNext).toHaveBeenCalledOnce()
+  expect(onPrev).toHaveBeenCalledOnce()
+})
+
+it('disables the button that would step past either end of the list', () => {
+  render(bead({ status: 'closed' }), { at: 1, total: 2, onPrev: null, onNext: vi.fn() })
+  expect(stepButton('Previous shipped bead')?.disabled).toBe(true)
+  expect(stepButton('Next shipped bead')?.disabled).toBe(false)
+
+  act(() => root?.unmount())
+  render(bead({ status: 'closed' }), { at: 2, total: 2, onPrev: vi.fn(), onNext: null })
+  expect(header().textContent).toContain('2 of 2')
+  expect(stepButton('Previous shipped bead')?.disabled).toBe(false)
+  expect(stepButton('Next shipped bead')?.disabled).toBe(true)
+})
+
+it('shows no place and no step buttons when it was not opened from a Shipped list', () => {
+  render(bead({ status: 'closed' }))
+  expect(header().querySelector('[data-shipped-step]')).toBeNull()
+  expect(stepButton('Next shipped bead')).toBeNull()
+  expect(stepButton('Previous shipped bead')).toBeNull()
+  expect(header().textContent).not.toMatch(/\d+ of \d+/)
 })

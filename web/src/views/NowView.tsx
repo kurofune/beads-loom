@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import clsx from 'clsx'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, ApiError } from '@/api/client'
@@ -18,9 +18,10 @@ import { ReleaseDialog, type StaleClaim } from '@/components/ReleaseDialog'
 import { SectionHeading } from '@/components/SectionHeading'
 import { useOverlayOpen } from '@/keyboard/overlay'
 import { isTyping, useShortcuts } from '@/keyboard/useShortcuts'
-import { inWorkByProject, nowRowKey, nowRows, type NowRowSection } from '@/lib/now-walk'
+import { inWorkByProject, nowRowKey, nowRows, type NowRow, type NowRowSection } from '@/lib/now-walk'
 import type { ShippedProjectGroup } from '@/lib/shipped'
 import { reveal } from '@/lib/reveal'
+import { FROM_SHIPPED, isFromShipped, shippedWalk } from '@/lib/shipped-walk'
 import { inWork, splitNeedsYou } from '@/lib/stale'
 import { formatDuration } from '@/lib/time'
 import { absoluteTime } from '@/lib/time'
@@ -64,6 +65,7 @@ export function NowView({ projects }: { projects: Project[] }) {
   const navigate = useNavigate()
   const params = useParams<{ project?: string; id?: string }>()
   const sheet = params.project && params.id ? { project: params.project, id: params.id } : null
+  const fromShipped = isFromShipped(useLocation().state)
   const now = useTicker()
   const qc = useQueryClient()
   const [releasing, setReleasing] = useState<StaleClaim[] | null>(null)
@@ -111,12 +113,21 @@ export function NowView({ projects }: { projects: Project[] }) {
   const byProject = inWorkByProject(working)
   const rows = nowRows({ asked: askedOfYou, shipped: shippedGroups, inWork: byProject, stale: staleClaims })
   const focused = rows.find((r) => r.key === focusKey) ?? null
+  const walk =
+    sheet && fromShipped ? shippedWalk(rows, (r) => r.project === sheet.project && r.id === sheet.id) : null
+  const walkKey = walk?.row.key ?? null
+  useEffect(() => {
+    if (walkKey) setFocusKey(walkKey)
+  }, [walkKey])
 
-  const openIssue = (project: string, id: string) => navigate(nowIssuePath(project, id))
+  const openIssue = (project: string, id: string, section?: NowRowSection) =>
+    navigate(nowIssuePath(project, id), section === 'shipped' ? { state: FROM_SHIPPED } : undefined)
   const openRow = (section: NowRowSection, project: string, id: string) => {
     setFocusKey(nowRowKey(section, project, id))
-    openIssue(project, id)
+    openIssue(project, id, section)
   }
+  const stepTo = (row: NowRow | null | undefined) => (row ? () => openRow(row.section, row.project, row.id) : null)
+  const step = walk && { at: walk.at, total: walk.total, onPrev: stepTo(walk.prev), onNext: stepTo(walk.next) }
   const steer = (key: string | null) => {
     setFocusKey(key)
     const row = key === null ? null : rowElement(key)
@@ -135,12 +146,16 @@ export function NowView({ projects }: { projects: Project[] }) {
           'issue.close': (event) => {
             if (!isTyping(event.target)) navigate(NOW_PATH)
           },
+          ...(step && {
+            'sheet.next': () => step.onNext?.(),
+            'sheet.prev': () => step.onPrev?.(),
+          }),
         }
       : {
           'row.next': () => steer(stepWork(rows, focusKey, 1)),
           'row.prev': () => steer(stepWork(rows, focusKey, -1)),
           'issue.open': () => {
-            if (focused) openIssue(focused.project, focused.id)
+            if (focused) openIssue(focused.project, focused.id, focused.section)
           },
           'shipped.toggle': () => {
             if (focused?.section === 'shipped') toggleShipped(shippedKey(focused.project, focused.id))
@@ -162,6 +177,7 @@ export function NowView({ projects }: { projects: Project[] }) {
       id={sheet.id}
       onClose={() => navigate(NOW_PATH)}
       onNavigate={(id) => openIssue(sheet.project, id)}
+      step={step ?? undefined}
     />
   )
 

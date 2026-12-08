@@ -84,11 +84,14 @@ export function IssueDetail({
   id,
   onClose,
   onNavigate,
+  step,
 }: {
   project: string
   id: string
   onClose: () => void
   onNavigate: (id: string) => void
+  /** The sheet's place in the Shipped list it was opened from, if it was. */
+  step?: SheetStep | undefined
 }) {
   const { data, dataUpdatedAt, isLoading, error, refetch } = useIssue(project, id)
   const panelRef = useRef<HTMLElement>(null)
@@ -129,10 +132,11 @@ export function IssueDetail({
           boxShadow: 'var(--shadow-panel)',
         }}
       >
+        {isLoading && step && <SheetHeader id={id} onClose={onClose} step={step} />}
         {isLoading && <DetailSkeleton />}
         {error && (
           <div className="flex h-full flex-col">
-            <SheetHeader id={id} onClose={onClose} />
+            <SheetHeader id={id} onClose={onClose} step={step} />
             <div className="flex-1">
               <ErrorState error={error} onRetry={refetch} />
             </div>
@@ -146,6 +150,7 @@ export function IssueDetail({
             fetchedAt={dataUpdatedAt}
             onClose={onClose}
             onNavigate={onNavigate}
+            step={step}
           />
         )}
       </aside>
@@ -153,15 +158,25 @@ export function IssueDetail({
   )
 }
 
+/** Where a sheet opened from a Shipped list sits in it; a null step is an end. */
+export interface SheetStep {
+  at: number
+  total: number
+  onPrev: (() => void) | null
+  onNext: (() => void) | null
+}
+
 function SheetHeader({
   id,
   type,
   onClose,
+  step,
   children,
 }: {
   id: string
   type?: string
   onClose: () => void
+  step?: SheetStep | undefined
   children?: ReactNode
 }) {
   return (
@@ -182,6 +197,7 @@ function SheetHeader({
       )}
       <div className="ml-auto flex shrink-0 items-center gap-2">
         {children}
+        {step && <ShippedStepper step={step} />}
         <button
           type="button"
           className="icon-btn"
@@ -193,6 +209,51 @@ function SheetHeader({
         </button>
       </div>
     </header>
+  )
+}
+
+function ShippedStepper({ step }: { step: SheetStep }) {
+  return (
+    <span className="flex shrink-0 items-center gap-0.5" data-shipped-step="">
+      <span className="mono mr-1 text-[11px] whitespace-nowrap text-faint" title="Place in the Shipped list">
+        {step.at} of {step.total}
+      </span>
+      <button
+        type="button"
+        className="icon-btn disabled:cursor-default disabled:opacity-40"
+        aria-label="Previous shipped bead"
+        title="Previous shipped (k)"
+        disabled={!step.onPrev}
+        onClick={step.onPrev ?? undefined}
+      >
+        <ChevronGlyph flip />
+      </button>
+      <button
+        type="button"
+        className="icon-btn disabled:cursor-default disabled:opacity-40"
+        aria-label="Next shipped bead"
+        title="Next shipped (j)"
+        disabled={!step.onNext}
+        onClick={step.onNext ?? undefined}
+      >
+        <ChevronGlyph />
+      </button>
+    </span>
+  )
+}
+
+function ChevronGlyph({ flip = false }: { flip?: boolean }) {
+  return (
+    <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
+      <path
+        d={flip ? 'M7.5 3L4.5 6l3 3' : 'M4.5 3l3 3-3 3'}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.3"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
   )
 }
 
@@ -233,12 +294,14 @@ function SheetBody({
   fetchedAt,
   onClose,
   onNavigate,
+  step,
 }: {
   project: string
   issue: Detail
   fetchedAt: number
   onClose: () => void
   onNavigate: (id: string) => void
+  step: SheetStep | undefined
 }) {
   const mounted = useIntegrations(project)
   const labelRules = useLabelRules()
@@ -575,7 +638,7 @@ function SheetBody({
 
   return (
     <>
-      <SheetHeader id={issue.id} type={issue.type} onClose={onClose}>
+      <SheetHeader id={issue.id} type={issue.type} onClose={onClose} step={step}>
         {issue.status === 'closed' ? (
           <button
             type="button"

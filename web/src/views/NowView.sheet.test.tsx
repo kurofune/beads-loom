@@ -9,6 +9,7 @@ import { SHORTCUTS } from '@/keyboard/registry'
 import { isNowSheet, nowIssuePath } from '@/lib/views'
 import { testProject } from '@/test/projects'
 import { renderWithProjects, settle, until, type Rendered } from '@/test/render'
+import type { SheetStep } from './IssueDetail'
 import { NowView } from './NowView'
 
 vi.mock('@/views/IssueDetail', () => ({
@@ -17,16 +18,27 @@ vi.mock('@/views/IssueDetail', () => ({
     id,
     onClose,
     onNavigate,
+    step,
   }: {
     project: string
     id: string
     onClose: () => void
     onNavigate: (id: string) => void
+    step?: SheetStep
   }) => (
     <aside role="dialog" data-sheet={`${project}/${id}`}>
       <button type="button" aria-label="Close issue" onClick={onClose} />
       <button type="button" data-link-to="forge-9" onClick={() => onNavigate('forge-9')} />
       <textarea aria-label="Add a comment" />
+      {step && (
+        <header data-step="">
+          <span data-position="">
+            {step.at} of {step.total}
+          </span>
+          <button type="button" aria-label="Previous shipped bead" disabled={!step.onPrev} onClick={() => step.onPrev?.()} />
+          <button type="button" aria-label="Next shipped bead" disabled={!step.onNext} onClick={() => step.onNext?.()} />
+        </header>
+      )}
     </aside>
   ),
 }))
@@ -473,5 +485,151 @@ describe('Now: the keyboard', () => {
     const help = container().textContent ?? ''
     expect(help).toContain('Now')
     expect(help).toContain('Expand / fold the highlighted shipped ticket')
+  })
+})
+
+/** Shipped in two projects, so the list on screen has two project groups. */
+const TWO_GROUPS: ShippedResponse = {
+  ...SHIPPED,
+  tickets: [ticket('loom', 'loom-1', 10), ticket('forge', 'forge-8', 15), ticket('loom', 'loom-2', 20), ticket('forge', 'forge-6', 30)],
+}
+
+const position = () => sheet()?.querySelector('[data-position]')?.textContent ?? null
+const stepButton = (label: 'Previous shipped bead' | 'Next shipped bead') =>
+  sheet()?.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`) ?? null
+/** The shipped rows in the order the screen draws them. */
+const shippedOnScreen = () =>
+  [...container().querySelectorAll<HTMLElement>('[data-row-key^="shipped "]')].map((el) =>
+    el.getAttribute('data-row-key')!.slice('shipped '.length),
+  )
+const sheetPath = (projectAndId: string) => `/now/issue/${projectAndId}`
+
+describe('Now: stepping through Shipped in the sheet', () => {
+  it('shows the place in the list and steps with j and k, the buttons too, keeping the sheet open', async () => {
+    shippedReply = () => ({ status: 200, body: TWO_GROUPS })
+    await renderNow()
+    await until(() => shippedOnScreen().length === 4)
+    const order = shippedOnScreen()
+
+    await click(rowEl(`shipped ${order[0]}`))
+    expect(location).toBe(sheetPath(order[0]!))
+    expect(position()).toBe('1 of 4')
+
+    await press('j')
+    await settle()
+    expect(location).toBe(sheetPath(order[1]!))
+    expect(sheet()?.getAttribute('data-sheet')).toBe(order[1])
+    expect(position()).toBe('2 of 4')
+    expect(highlighted()).toEqual([`shipped ${order[1]}`])
+
+    await click(stepButton('Next shipped bead'))
+    expect(location).toBe(sheetPath(order[2]!))
+    expect(position()).toBe('3 of 4')
+    expect(highlighted()).toEqual([`shipped ${order[2]}`])
+
+    await press('k')
+    await settle()
+    expect(location).toBe(sheetPath(order[1]!))
+    await click(stepButton('Previous shipped bead'))
+    expect(location).toBe(sheetPath(order[0]!))
+    expect(position()).toBe('1 of 4')
+  })
+
+  it('follows the order on screen across project groups', async () => {
+    shippedReply = () => ({ status: 200, body: TWO_GROUPS })
+    await renderNow()
+    await until(() => shippedOnScreen().length === 4)
+    const order = shippedOnScreen()
+    const projectOf = (key: string) => key.split('/')[0]
+    expect(new Set(order.map(projectOf)).size).toBe(2)
+
+    await click(rowEl(`shipped ${order[0]}`))
+    const visited = [location]
+    for (let i = 1; i < order.length; i++) {
+      await press('j')
+      await settle()
+      visited.push(location)
+    }
+    expect(visited).toEqual(order.map(sheetPath))
+    const crossing = order.findIndex((key, i) => i > 0 && projectOf(key) !== projectOf(order[i - 1]!))
+    expect(crossing).toBeGreaterThan(0)
+  })
+
+  it('does nothing past either end, and disables the matching button there', async () => {
+    shippedReply = () => ({ status: 200, body: TWO_GROUPS })
+    await renderNow()
+    await until(() => shippedOnScreen().length === 4)
+    const order = shippedOnScreen()
+
+    await click(rowEl(`shipped ${order[0]}`))
+    expect(stepButton('Previous shipped bead')?.disabled).toBe(true)
+    expect(stepButton('Next shipped bead')?.disabled).toBe(false)
+    await press('k')
+    await settle()
+    expect(location).toBe(sheetPath(order[0]!))
+
+    await press('Escape')
+    await settle()
+    await click(rowEl(`shipped ${order[3]}`))
+    expect(position()).toBe('4 of 4')
+    expect(stepButton('Next shipped bead')?.disabled).toBe(true)
+    expect(stepButton('Previous shipped bead')?.disabled).toBe(false)
+    await press('j')
+    await settle()
+    expect(location).toBe(sheetPath(order[3]!))
+    expect(sheet()).not.toBeNull()
+  })
+
+  it('does not step while the focus is in a text field of the sheet', async () => {
+    await renderNow()
+    await click(rowEl('shipped loom/loom-1'))
+    const field = sheet()!.querySelector<HTMLTextAreaElement>('textarea')!
+    field.focus()
+    await press('j', field)
+    await press('k', field)
+    await settle()
+    expect(location).toBe('/now/issue/loom/loom-1')
+
+    field.blur()
+    await press('j')
+    await settle()
+    expect(location).toBe('/now/issue/loom/loom-2')
+  })
+
+  it('opens Enter’s shipped row with its place too, and Back returns to the bead before with its place', async () => {
+    await renderNow()
+    await press('j')
+    await press('j')
+    expect(highlighted()).toEqual(['shipped loom/loom-1'])
+    await pressFocused('Enter')
+    expect(position()).toBe('1 of 2')
+    await press('j')
+    await settle()
+    expect(location).toBe('/now/issue/loom/loom-2')
+
+    await act(async () => {
+      void navigate!(-1)
+    })
+    await settle()
+    expect(location).toBe('/now/issue/loom/loom-1')
+    expect(position()).toBe('1 of 2')
+    expect(highlighted()).toEqual(['shipped loom/loom-1'])
+  })
+
+  it('shows no place and no buttons, and j and k do not step, on a sheet opened from anywhere else', async () => {
+    await renderNow()
+    await click(rowEl('asked forge/forge-1'))
+    expect(sheet()?.querySelector('[data-step]')).toBeNull()
+    await press('j')
+    await settle()
+    expect(location).toBe('/now/issue/forge/forge-1')
+
+    view?.unmount()
+    await renderNow('/now/issue/loom/loom-1')
+    expect(sheet()?.getAttribute('data-sheet')).toBe('loom/loom-1')
+    expect(sheet()?.querySelector('[data-step]')).toBeNull()
+    await press('j')
+    await settle()
+    expect(location).toBe('/now/issue/loom/loom-1')
   })
 })
