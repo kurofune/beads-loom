@@ -434,7 +434,7 @@ describe('opening on Now (lm-jrg)', () => {
 
     const labels = options().map((o) => o.textContent ?? '')
     for (const scoped of [
-      'Go to initiatives',
+      'Epics table',
       'Issues: List',
       'Issues: Board',
       'Go to the dependency graph',
@@ -700,5 +700,96 @@ describe('theme in the shell (lm-rrn)', () => {
 
     expect(document.documentElement.dataset.theme).toBe(stored.id)
     expect(control()?.textContent).toContain(stored.label)
+  })
+})
+
+describe('the epics table, reached from Work (lm-g1u0)', () => {
+  const routes = () => ({
+    '/api/projects': () => ({ status: 200, body: [testProject('alpha')] }),
+    '/api/now': () => ({ status: 200, body: { entries: [], skipped: [] } }),
+  })
+
+  const tabs = () => [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
+  const selected = () => tabs().filter((t) => t.getAttribute('aria-selected') === 'true').map((t) => t.textContent)
+  const link = (text: string) => [...container.querySelectorAll('a')].find((a) => a.textContent?.includes(text))
+  const options = () => [...container.querySelectorAll('[role="option"]')]
+  const option = (text: string) => options().find((o) => o.textContent?.includes(text))
+
+  async function click(el: Element | undefined) {
+    expect(el).toBeDefined()
+    await act(async () => {
+      el?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }))
+    })
+  }
+
+  async function press(...keys: string[]) {
+    for (const key of keys) {
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
+      })
+    }
+  }
+
+  beforeEach(() => localStorage.clear())
+
+  it('has no Initiatives tab', async () => {
+    await mountApp(routes(), '/alpha/work')
+    await until(() => tabs().length > 0)
+    expect(tabs().map((t) => t.textContent)).toEqual(['Work', 'Issues', 'Graph', 'Memories'])
+  })
+
+  it("opens from Work's Epics table link, with Work still the selected tab", async () => {
+    await mountApp(routes(), '/alpha/work')
+    await until(() => link('Epics table') !== undefined)
+    expect(link('Epics table')?.closest('[data-shipped-bar]')).not.toBeNull()
+
+    await click(link('Epics table'))
+    await until(() => window.location.pathname === '/alpha/initiatives')
+    expect(window.location.pathname).toBe('/alpha/initiatives')
+    await until(() => selected().length > 0)
+    expect(selected()).toEqual(['Work'])
+  })
+
+  it.each(['/alpha/initiatives', '/alpha/initiatives/issue/alpha-1', '/alpha/initiatives/alpha-1/updates'])(
+    'keeps %s working, with Work the selected tab',
+    async (path) => {
+      await mountApp(routes(), path)
+      await until(() => selected().length > 0)
+      await settle(20)
+      expect(window.location.pathname).toBe(path)
+      expect(container.querySelector('[aria-label="Sort initiatives"]')).not.toBeNull()
+      expect(selected()).toEqual(['Work'])
+    },
+  )
+
+  it('links back to Work from the epics table', async () => {
+    await mountApp(routes(), '/alpha/initiatives')
+    await until(() => link('Work') !== undefined)
+    await click(link('Work'))
+    await until(() => window.location.pathname === '/alpha/work')
+    expect(window.location.pathname).toBe('/alpha/work')
+  })
+
+  it('still opens on g i', async () => {
+    await mountApp(routes(), '/alpha/work')
+    await until(() => tabs().length > 0)
+    await press('g', 'i')
+    await until(() => window.location.pathname === '/alpha/initiatives')
+    expect(window.location.pathname).toBe('/alpha/initiatives')
+  })
+
+  it("is listed in the command palette as 'Epics table'", async () => {
+    Element.prototype.scrollIntoView ??= () => undefined
+    await mountApp(routes(), '/alpha/work')
+    await until(() => tabs().length > 0)
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true }))
+    })
+    await until(() => option('Epics table') !== undefined)
+    expect(option('Go to initiatives')).toBeUndefined()
+
+    await click(option('Epics table'))
+    await until(() => window.location.pathname === '/alpha/initiatives')
+    expect(window.location.pathname).toBe('/alpha/initiatives')
   })
 })

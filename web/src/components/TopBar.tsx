@@ -19,13 +19,13 @@ interface Tab {
 }
 
 /**
- * Core's tabs. Issues stands for the list and the board, and opens whichever
- * of the two was last used in the project. Integrations add theirs through
- * their `views` slot.
+ * Core's tabs. Work stands for itself and the epics table it links to.
+ * Issues stands for the list and the board, and opens whichever of the two
+ * was last used in the project. Integrations add theirs through their
+ * `views` slot.
  */
 const CORE_TABS: Tab[] = [
-  { id: 'work', label: 'Work', path: () => 'work', chord: 'g w', views: ['work'] },
-  { id: 'initiatives', label: 'Initiatives', path: () => 'initiatives', chord: 'g i', views: ['initiatives'] },
+  { id: 'work', label: 'Work', path: () => 'work', chord: 'g w', views: ['work', 'initiatives'] },
   {
     id: 'issues',
     label: 'Issues',

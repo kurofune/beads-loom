@@ -97,9 +97,9 @@ export function buildActions(ctx: PaletteContext): PaletteAction[] {
     {
       id: 'view:initiatives',
       group: 'Views',
-      label: 'Go to initiatives',
+      label: 'Epics table',
       hint: 'g i',
-      keywords: 'epics progress rollup subtree',
+      keywords: 'go to initiatives epics progress rollup subtree',
       run: () => ctx.goView('initiatives'),
     },
     {

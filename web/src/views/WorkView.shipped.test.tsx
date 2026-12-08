@@ -360,6 +360,18 @@ describe('Work: Shipped', () => {
     expect(bar.closest('section[data-block]')).toBeNull()
   })
 
+  it('links the epics table from the top line, beside Mark reviewed', async () => {
+    const container = await render()
+    const bar = work(container).querySelector('[data-shipped-bar]') as HTMLElement
+    const link = [...bar.querySelectorAll('a')].find((a) => a.textContent === 'Epics table')
+    expect(link).toBeDefined()
+    expect(link?.getAttribute('href')).toBe('/kas/initiatives')
+    expect(buttonIn(bar, 'Mark reviewed').compareDocumentPosition(link!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+
+    await click(link!)
+    expect(location).toBe('/kas/initiatives')
+  })
+
   it('sums the window in one line: when, how many shipped, in how many epics, how many with no commits', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(T0)

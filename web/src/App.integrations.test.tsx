@@ -94,7 +94,7 @@ describe('a project without djinn', () => {
 
   it('renders no Runs tab — absent, not disabled', async () => {
     await mountAt('/plain/backlog', plain)
-    expect(tabs()).toEqual(['Work', 'Initiatives', 'Issues', 'Graph', 'Memories'])
+    expect(tabs()).toEqual(['Work', 'Issues', 'Graph', 'Memories'])
     expect(container.querySelector('[role="tab"][disabled]')).toBeNull()
   })
 
@@ -230,7 +230,7 @@ describe('a project without djinn', () => {
 describe('a djinn project with runs', () => {
   it('renders the Runs tab after Issues, and g r goes there', async () => {
     await mountAt('/loom/backlog', [testProject('loom', DJINN)])
-    expect(tabs()).toEqual(['Work', 'Initiatives', 'Issues', 'Runs', 'Graph', 'Memories'])
+    expect(tabs()).toEqual(['Work', 'Issues', 'Runs', 'Graph', 'Memories'])
     await press('g', 'r')
     expect(window.location.pathname).toBe('/loom/runs')
   })

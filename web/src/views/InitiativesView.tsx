@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import clsx from 'clsx'
 import type { Initiative, InitiativeUpdateSummary, Issue, Project } from '@/api/types'
@@ -368,6 +368,14 @@ export function InitiativesView({ projects }: { projects: Project[] }) {
       >
         Closed
       </button>
+      <Link
+        to={`/${encodeURIComponent(projectName)}/work`}
+        className="whitespace-nowrap text-[11.5px] text-faint underline-offset-2 hover:text-muted hover:underline"
+        title="Back to Work (g w)"
+        data-back-to-work=""
+      >
+        ← Work
+      </Link>
     </>
   )
 

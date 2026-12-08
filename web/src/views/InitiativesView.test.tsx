@@ -151,6 +151,7 @@ async function renderInitiatives({
                 <Route path="/:project/initiatives/:updatesId/updates" element={<InitiativesView projects={projects} />} />
                 <Route path="/:project/backlog" element={<div>Backlog route</div>} />
                 <Route path="/:project/graph" element={<div>Graph route</div>} />
+                <Route path="/:project/work" element={<div>Work route</div>} />
               </Routes>
             </MemoryRouter>
           </IntegrationRoots>
@@ -380,6 +381,21 @@ describe('InitiativesView updates column', () => {
 })
 
 describe('InitiativesView', () => {
+  it('links back to Work among its own controls', async () => {
+    const { container } = await renderView([initiative('epic-a')])
+    const sort = container.querySelector('[aria-label="Sort initiatives"]')
+    const back = [...container.querySelectorAll('a')].find((a) => a.textContent?.includes('Work'))
+    expect(back).toBeDefined()
+    expect(back?.parentElement).toBe(sort?.parentElement)
+    expect(back?.getAttribute('href')).toBe('/loom/work')
+
+    await act(async () => {
+      back?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }))
+    })
+    expect(location(container)).toBe('/loom/work')
+    expect(container.textContent).toContain('Work route')
+  })
+
   it('renders loading state while a reachable initiatives request is pending', async () => {
     vi.spyOn(api, 'initiatives').mockImplementation(() => new Promise(() => undefined))
 

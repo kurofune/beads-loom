@@ -23,7 +23,7 @@ export type Surface = '*' | 'work' | 'initiatives' | 'backlog' | 'board' | 'grap
 export const SURFACE_LABEL: Record<Surface, string> = {
   '*': 'Everywhere',
   work: 'Work',
-  initiatives: 'Initiatives',
+  initiatives: 'Epics table',
   backlog: 'Issues: List',
   board: 'Issues: Board',
   graph: 'Graph',
@@ -245,9 +245,9 @@ export const SHORTCUTS: Shortcut[] = [
   {
     id: 'view.initiatives',
     keys: ['g', 'i'],
-    label: 'Go to initiatives',
+    label: 'Go to the epics table',
     group: 'View',
-    alsoBy: 'Click the Initiatives tab',
+    alsoBy: 'Click Epics table on Work',
   },
   {
     id: 'view.board',

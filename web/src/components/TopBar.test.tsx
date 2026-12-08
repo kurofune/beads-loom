@@ -95,9 +95,14 @@ describe('TopBar tab row', () => {
     await settle()
   }
 
-  it('shows Work, Initiatives, Issues, Graph and Memories, and no Backlog, Board or Sweep tab', async () => {
+  it('shows Work, Issues, Graph and Memories, and no Initiatives, Backlog, Board or Sweep tab', async () => {
     const root = await bar('work')
-    expect(tabs(root).map((t) => t.textContent)).toEqual(['Work', 'Initiatives', 'Issues', 'Graph', 'Memories'])
+    expect(tabs(root).map((t) => t.textContent)).toEqual(['Work', 'Issues', 'Graph', 'Memories'])
+  })
+
+  it.each(['work', 'initiatives'])('selects Work on %s, since Work links to the epics table', async (current) => {
+    const root = await bar(current)
+    expect(selectedTabs(root)).toEqual(['Work'])
   })
 
   it.each(['work', 'backlog', 'board'])('ends the navigation with Sweep on %s, after every tab and toggle', async (current) => {

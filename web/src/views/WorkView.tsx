@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react'
-import { useLocation, useNavigate, useParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { api, ApiError } from '@/api/client'
@@ -384,6 +384,7 @@ function WorkScreen({ projects, projectName }: { projects: Project[]; projectNam
         listed={shipped?.length ?? 0}
         noCommitsOnly={noCommitsOnly}
         onNoCommits={() => setNoCommitsOnly((on) => !on)}
+        epicsTable={`/${encodeURIComponent(projectName)}/initiatives`}
       />
 
       <div className="min-h-0 flex-1">{body()}</div>
@@ -413,7 +414,7 @@ function WorkScreen({ projects, projectName }: { projects: Project[]; projectNam
 
 /**
  * The top of the view: what shipped in the window in one line, the window
- * chips and Mark reviewed. The chips and the mark are Now's: the same
+ * chips, Mark reviewed and the link to the epics table. The chips and the mark are Now's: the same
  * windows, and the project's own stored mark, so Mark reviewed here moves
  * this project's Since review on Now too, and the other way round.
  */
@@ -433,6 +434,7 @@ function ShippedBar({
   listed,
   noCommitsOnly,
   onNoCommits,
+  epicsTable,
 }: {
   lead: string
   window: ShippedWindow
@@ -458,6 +460,8 @@ function ShippedBar({
   listed: number
   noCommitsOnly: boolean
   onNoCommits: () => void
+  /** Where the project's epics table is. */
+  epicsTable: string
 }) {
   const counts = () => {
     if (!reachable) return 'could not be read: the project is unreachable'
@@ -553,6 +557,14 @@ function ShippedBar({
         onClick={review.onMark}
         data-mark-reviewed=""
       />
+      <Link
+        to={epicsTable}
+        className="whitespace-nowrap text-[11.5px] text-faint underline-offset-2 hover:text-muted hover:underline"
+        title="Every epic in one table, with its progress and rollups (g i)"
+        data-epics-table=""
+      >
+        Epics table
+      </Link>
       {review.failed && (
         <p className="basis-full text-[12px] text-danger" role="alert" data-mark-failed="">
           Could not mark reviewed, so the review mark has not moved: {review.failed}
