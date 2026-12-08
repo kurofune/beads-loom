@@ -125,9 +125,9 @@ export const SHORTCUTS: Shortcut[] = [
     id: 'shipped.toggle',
     surfaces: ['now'],
     keys: ['x'],
-    label: 'Expand / fold the highlighted shipped ticket',
+    label: 'Expand / fold the highlighted shipped ticket, or stale claims project',
     group: 'Issue',
-    alsoBy: 'Click the ▸ beside a shipped ticket',
+    alsoBy: 'Click the ▸ beside a shipped ticket, or a project’s line in Stale claims',
   },
   {
     id: 'card.prevColumn',

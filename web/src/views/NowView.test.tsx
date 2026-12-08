@@ -3,6 +3,7 @@ import { Route, Routes, useParams } from 'react-router-dom'
 import { onlineManager } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { IssueDetail, NeedsYouEntry, NowEntry, NowIssue, NowResponse, Project } from '@/api/types'
+import { saveOpenStaleGroups } from '@/lib/stale-groups'
 import { testProject } from '@/test/projects'
 import { renderWithProjects, until, type Rendered } from '@/test/render'
 import { NowView } from './NowView'
@@ -52,7 +53,12 @@ afterEach(() => {
   view?.unmount()
   view = undefined
   vi.useRealTimers()
+  localStorage.clear()
 })
+
+/** Leaves every project's stale claims open in this browser, as the owner
+ *  would have, for the tests about what a stale row does. */
+const openEveryStaleGroup = () => saveOpenStaleGroups(new Set(['forge', 'loom']))
 
 type Routes = Record<string, () => { status: number; body: unknown } | 'pending'>
 
@@ -156,6 +162,7 @@ describe('NowView', () => {
   })
 
   it('puts what was asked of you first and stale claims after the working list, each counted', async () => {
+    openEveryStaleGroup()
     vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
     vi.setSystemTime(T0)
     await renderNow({
@@ -202,6 +209,7 @@ describe('NowView', () => {
   })
 
   it('shows a stale ticket once, in Stale claims, and keeps it out of In work', async () => {
+    openEveryStaleGroup()
     await renderNow({
       entries: [entry('forge', 'forge-1', 'implementing', true), entry('forge', 'forge-2', 'in_progress')],
       needsYou: [need('forge', 'forge-1', 'implementing', ['stale'], minutesAgo(2000))],
@@ -231,6 +239,7 @@ describe('NowView', () => {
   })
 
   it('keeps a ticket the server lists as stale out of In work even if its working entry was not marked', async () => {
+    openEveryStaleGroup()
     await renderNow({
       entries: [entry('forge', 'forge-1', 'implementing')],
       needsYou: [need('forge', 'forge-1', 'implementing', ['stale'], minutesAgo(2000))],
@@ -261,6 +270,7 @@ describe('NowView', () => {
   })
 
   it('says Nothing is in work when every working ticket is stale', async () => {
+    openEveryStaleGroup()
     await renderNow({
       entries: [entry('loom', 'loom-1', 'in_progress', true)],
       needsYou: [need('loom', 'loom-1', 'in_progress', ['stale'], minutesAgo(3000))],
@@ -374,6 +384,7 @@ describe('NowView', () => {
   })
 
   it('marks a stale claim and a stale ask with the same value, reason and idle time as Board and Work (lm-gqp)', async () => {
+    openEveryStaleGroup()
     vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
     vi.setSystemTime(T0)
     await renderNow({
@@ -416,6 +427,7 @@ describe('NowView', () => {
   })
 
   it('keeps a ticket flagged for a person under Asked of you even when it is also stale, with both chips', async () => {
+    openEveryStaleGroup()
     await renderNow({
       entries: [entry('loom', 'loom-4', 'in_progress')],
       needsYou: [
@@ -446,6 +458,7 @@ describe('NowView', () => {
   })
 
   it('opens the ticket from the stale row itself, not the release button', async () => {
+    openEveryStaleGroup()
     await renderNow({
       entries: [],
       needsYou: [need('forge', 'forge-2', 'in_progress', ['stale'], minutesAgo(2000))],
@@ -469,6 +482,7 @@ describe('NowView', () => {
   })
 
   it('releases a stale claim after a confirmation that names the ticket and the effect', async () => {
+    openEveryStaleGroup()
     await renderNow(
       {
         entries: [],
@@ -495,6 +509,7 @@ describe('NowView', () => {
   })
 
   it('sends nothing when the confirmation is cancelled', async () => {
+    openEveryStaleGroup()
     await renderNow({
       entries: [],
       needsYou: [need('loom', 'loom-3', 'in_progress', ['stale'], minutesAgo(2000))],
@@ -507,6 +522,7 @@ describe('NowView', () => {
   })
 
   it('shows bd’s message when it refuses a release, and leaves the row where it was', async () => {
+    openEveryStaleGroup()
     await renderNow(
       {
         entries: [],
@@ -646,6 +662,7 @@ describe('NowView', () => {
   })
 
   it('keeps the confirmation open when a refresh fails while it waits', async () => {
+    openEveryStaleGroup()
     const body: NowResponse = {
       entries: [],
       needsYou: [need('loom', 'loom-3', 'in_progress', ['stale'], minutesAgo(3000))],
@@ -671,6 +688,7 @@ describe('NowView', () => {
   })
 
   it('drops a released claim from Stale claims at once, keeping a person’s flag on it', async () => {
+    openEveryStaleGroup()
     const body: NowResponse = {
       entries: [entry('loom', 'loom-3', 'in_progress')],
       needsYou: [
@@ -701,6 +719,7 @@ describe('NowView', () => {
   })
 
   it('sends a release while the browser reports itself offline: the server is on this machine', async () => {
+    openEveryStaleGroup()
     await renderNow(
       {
         entries: [],
@@ -730,6 +749,7 @@ describe('NowView', () => {
   })
 
   it('closes a stale claim from its row through the close dialog, in the row’s own project', async () => {
+    openEveryStaleGroup()
     const before: NowResponse = {
       entries: [],
       needsYou: [
@@ -775,6 +795,7 @@ describe('NowView', () => {
   })
 
   it('sends no close when the close dialog is cancelled', async () => {
+    openEveryStaleGroup()
     await renderNow({
       entries: [],
       needsYou: [need('loom', 'loom-3', 'in_progress', ['stale'], minutesAgo(2000))],
@@ -788,6 +809,7 @@ describe('NowView', () => {
   })
 
   it('disables close on a read-only project’s stale row, naming why, and leaves other projects’ rows alone', async () => {
+    openEveryStaleGroup()
     const reason = 'Loom and bd disagree on this project’s database'
     const readOnlyForge: Project = { ...forge, writable: false, writeReason: reason }
     await renderNow(
@@ -822,6 +844,7 @@ describe('NowView', () => {
   })
 
   it('opens neither ticket from the close or release button, and names both by the ticket id', async () => {
+    openEveryStaleGroup()
     await renderNow({
       entries: [],
       needsYou: [need('forge', 'forge-2', 'in_progress', ['stale'], minutesAgo(2000))],
@@ -851,6 +874,7 @@ describe('NowView', () => {
   })
 
   it('keeps focus where the user put it in the close and release dialogs while the clock ticks', async () => {
+    openEveryStaleGroup()
     vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
     vi.setSystemTime(T0)
     await renderNow({
@@ -939,5 +963,143 @@ describe('NowView: projects not counted', () => {
     await renderNow({ entries: [], needsYou: [], skipped: [] })
     expect(notCounted()).toBeNull()
     expect(view!.container.textContent).not.toContain('not counted')
+  })
+})
+
+describe('NowView: stale claims folded by project', () => {
+  const groupLines = () => [...(staleSection()?.querySelectorAll<HTMLElement>('[data-stale-group]') ?? [])]
+  const groupLine = (project: string) =>
+    staleSection()?.querySelector<HTMLButtonElement>(`[data-stale-group="${project}"] > button[aria-expanded]`) ?? null
+  const staleRowIds = () =>
+    [...(staleSection()?.querySelectorAll('li') ?? [])].map((li) => li.querySelector('.mono.text-faint')?.textContent)
+
+  /** Three stale claims in loom, two in forge; the oldest in each is 3 and 2 days old. */
+  const FIVE: NowResponse = {
+    entries: [],
+    needsYou: [
+      need('loom', 'loom-1', 'in_progress', ['stale'], minutesAgo(3 * 24 * 60 + 30)),
+      need('forge', 'forge-1', 'implementing', ['stale'], minutesAgo(2 * 24 * 60 + 5)),
+      need('loom', 'loom-2', 'in_progress', ['stale'], minutesAgo(2000)),
+      need('forge', 'forge-2', 'implementing', ['stale'], minutesAgo(1900)),
+      need('loom', 'loom-3', 'in_progress', ['stale'], minutesAgo(1600)),
+    ],
+    skipped: [],
+  }
+
+  it('shows each project as one folded line with its count and the age of its oldest claim, in project order', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    vi.setSystemTime(T0)
+    await renderNow(FIVE)
+
+    expect(groupLines().map((g) => g.getAttribute('data-stale-group'))).toEqual(['forge', 'loom'])
+    expect(groupLine('forge')!.textContent).toBe('▸forge · 2 stale · oldest 2d')
+    expect(groupLine('loom')!.textContent).toBe('▸loom · 3 stale · oldest 3d')
+    for (const project of ['forge', 'loom']) expect(groupLine(project)!.getAttribute('aria-expanded')).toBe('false')
+    expect(staleRowIds()).toEqual([])
+    expect(buttonIn(staleSection(), 'release')).toBeUndefined()
+
+    expect(staleSection()!.querySelector('[data-count]')?.textContent).toBe('5')
+    await until(() => countsLine()?.querySelector('[data-section-link="shipped"] [data-count]')?.textContent === '0')
+    expect(countsLine()!.textContent).toBe('0 asked of you · 0 shipped · 0 in work · 5 stale claims')
+    expect(buttonIn(staleSection()!.querySelector('header'), 'Release all')).toBeTruthy()
+  })
+
+  it('follows the sidebar order of the projects, not which project’s claim is oldest', async () => {
+    await renderNow(FIVE, {}, [loom, forge])
+    expect(groupLines().map((g) => g.getAttribute('data-stale-group'))).toEqual(['loom', 'forge'])
+  })
+
+  it('opens a group on a click to its rows as they were, with release and close, and folds it on another', async () => {
+    await renderNow(FIVE)
+    await click(groupLine('loom')!)
+    expect(groupLine('loom')!.getAttribute('aria-expanded')).toBe('true')
+    expect(groupLine('forge')!.getAttribute('aria-expanded')).toBe('false')
+    expect(staleRowIds()).toEqual(['loom-1', 'loom-2', 'loom-3'])
+    for (const id of ['loom-1', 'loom-2', 'loom-3']) {
+      const row = staleRow(id)!
+      expect([...row.querySelectorAll('.chip')].map((c) => c.textContent)).toEqual(['stale'])
+      expect(buttonIn(row, 'release')?.getAttribute('aria-label')).toBe(`Release ${id}`)
+      expect(buttonIn(row, 'close')?.getAttribute('aria-label')).toBe(`Close ${id}`)
+    }
+    expect(view!.container.querySelector('[data-opened]')).toBeNull()
+    expect(staleSection()!.querySelector('[data-count]')?.textContent).toBe('5')
+
+    await click(groupLine('forge')!)
+    expect(staleRowIds()).toEqual(['forge-1', 'forge-2', 'loom-1', 'loom-2', 'loom-3'])
+
+    await click(groupLine('loom')!)
+    expect(groupLine('loom')!.getAttribute('aria-expanded')).toBe('false')
+    expect(staleRowIds()).toEqual(['forge-1', 'forge-2'])
+  })
+
+  it('remembers which groups are open in this browser, across a reload', async () => {
+    await renderNow(FIVE)
+    await click(groupLine('forge')!)
+    expect(JSON.parse(localStorage.getItem('loom.now.staleOpen')!)).toEqual(['forge'])
+
+    view!.unmount()
+    await renderNow(FIVE)
+    expect(groupLine('forge')!.getAttribute('aria-expanded')).toBe('true')
+    expect(groupLine('loom')!.getAttribute('aria-expanded')).toBe('false')
+    expect(staleRowIds()).toEqual(['forge-1', 'forge-2'])
+
+    await click(groupLine('forge')!)
+    view!.unmount()
+    await renderNow(FIVE)
+    expect(groupLine('forge')!.getAttribute('aria-expanded')).toBe('false')
+    expect(staleRowIds()).toEqual([])
+  })
+
+  it('drops a group whose last claim is released, and keeps the others', async () => {
+    const body: NowResponse = {
+      entries: [],
+      needsYou: [
+        need('loom', 'loom-3', 'in_progress', ['stale'], minutesAgo(3000)),
+        need('forge', 'forge-7', 'implementing', ['stale'], minutesAgo(2000)),
+      ],
+      skipped: [],
+    }
+    let nowAnswers = 0
+    await renderNow(body, {
+      '/api/now': () => (nowAnswers++ === 0 ? { status: 200, body } : 'pending'),
+      '/api/projects/loom/issues/loom-3/release': () => released('loom-3'),
+    })
+    await click(groupLine('loom')!)
+    await click(buttonIn(staleRow('loom-3'), 'release'))
+    await click(buttonIn(dialog(), 'Release'))
+    await until(() => dialog() === null)
+
+    expect(groupLine('loom')).toBeNull()
+    expect(groupLines().map((g) => g.getAttribute('data-stale-group'))).toEqual(['forge'])
+    expect(staleSection()!.querySelector('[data-count]')?.textContent).toBe('1')
+  })
+
+  it('drops a group whose last claim is closed', async () => {
+    const before: NowResponse = {
+      entries: [],
+      needsYou: [
+        need('loom', 'loom-3', 'in_progress', ['stale'], minutesAgo(3000)),
+        need('forge', 'forge-7', 'implementing', ['stale'], minutesAgo(2000)),
+      ],
+      skipped: [],
+    }
+    const after: NowResponse = { ...before, needsYou: [before.needsYou[0]!] }
+    let isClosed = false
+    await renderNow(before, {
+      '/api/now': () => ({ status: 200, body: isClosed ? after : before }),
+      '/api/projects/forge/issues/forge-7/close': () => {
+        isClosed = true
+        return closed('forge-7')
+      },
+    })
+    await click(groupLine('forge')!)
+    await click(buttonIn(staleRow('forge-7'), 'close'))
+    typeReason('superseded by forge-9')
+    await click(buttonIn(dialog(), 'Close issue'))
+    await until(() => dialog() === null)
+    await until(() => groupLine('forge') === null)
+
+    expect(groupLines().map((g) => g.getAttribute('data-stale-group'))).toEqual(['loom'])
+    expect(staleSection()!.querySelector('[data-count]')?.textContent).toBe('1')
   })
 })

@@ -105,17 +105,24 @@ const SHIPPED: ShippedResponse = {
   skipped: [],
   commitsFailed: [],
 }
-/** Every row j and k walk, in page order. */
+/** Every line j and k walk, in page order; Stale claims starts folded. */
 const PAGE_ORDER = [
   'asked forge/forge-1',
   'shipped loom/loom-1',
   'shipped loom/loom-2',
   'inWork forge/forge-3',
   'inWork loom/loom-4',
-  'stale forge/forge-5',
+  'staleGroup forge',
 ]
 
+/** Two stale claims in forge and one in loom. */
+const TWO_STALE: NowResponse = {
+  ...NOW,
+  needsYou: [...NOW.needsYou, need('loom', 'loom-7', ['stale']), need('forge', 'forge-6', ['stale'])],
+}
+
 let view: Rendered | undefined
+let staleReply: NowResponse = NOW
 let shippedReply: () => { status: number; body: unknown } = () => ({ status: 200, body: SHIPPED })
 let location = ''
 let navigate: NavigateFunction | undefined
@@ -124,6 +131,7 @@ afterEach(() => {
   view?.unmount()
   view = undefined
   shippedReply = () => ({ status: 200, body: SHIPPED })
+  staleReply = NOW
   localStorage.clear()
 })
 
@@ -163,7 +171,7 @@ async function renderNow(path = '/now') {
       projects: [forge, loom],
       path,
       routes: {
-        '/api/now': () => ({ status: 200, body: NOW }),
+        '/api/now': () => ({ status: 200, body: staleReply }),
         '/api/shipped': () => shippedReply(),
         '/api/projects/loom/issues/loom-1/commits': () => ({ status: 200, body: { available: true, commits: [] } }),
       },
@@ -180,6 +188,7 @@ const rowEl = (key: string) =>
   [...(view?.container.querySelectorAll<HTMLElement>('[data-row-key]') ?? [])].find(
     (el) => el.getAttribute('data-row-key') === key,
   )
+const staleGroupOpen = (project: string) => rowEl(`staleGroup ${project}`)?.getAttribute('aria-expanded') ?? null
 const highlighted = () =>
   [...container().querySelectorAll('[data-focused]')].map((el) => el.getAttribute('data-row-key'))
 const shippedToggle = (id: string) =>
@@ -243,6 +252,8 @@ describe('Now: a bead opens in a sheet over Now', () => {
     expect(location).toBe('/now/issue/loom/loom-2')
     await click(rowEl('inWork loom/loom-4'))
     expect(location).toBe('/now/issue/loom/loom-4')
+    expect(rowEl('stale forge/forge-5')).toBeUndefined()
+    await click(rowEl('staleGroup forge'))
     await click(rowEl('stale forge/forge-5'))
     expect(location).toBe('/now/issue/forge/forge-5')
   })
@@ -354,7 +365,7 @@ describe('Now: the keyboard', () => {
   it('starts k from the last row', async () => {
     await renderNow()
     await press('k')
-    expect(highlighted()).toEqual(['stale forge/forge-5'])
+    expect(highlighted()).toEqual(['staleGroup forge'])
   })
 
   it('opens the highlighted row with Enter, in the sheet over Now', async () => {
@@ -469,6 +480,94 @@ describe('Now: the keyboard', () => {
     await press('x')
     expect(highlighted()).toEqual(['asked forge/forge-1'])
     expect(location).toBe('/now/issue/forge/forge-1')
+  })
+
+  it('opens a stale claims project with Enter, walks into its rows, and folds it with x', async () => {
+    staleReply = TWO_STALE
+    await renderNow()
+    await press('k')
+    expect(highlighted()).toEqual(['staleGroup loom'])
+    await press('k')
+    expect(highlighted()).toEqual(['staleGroup forge'])
+    expect(staleGroupOpen('forge')).toBe('false')
+
+    await act(async () => (document.activeElement as HTMLElement | null)?.blur())
+    await press('Enter')
+    expect(staleGroupOpen('forge')).toBe('true')
+    expect(location).toBe('/now')
+
+    const seen: (string | null)[] = []
+    for (let i = 0; i < 4; i++) {
+      await press('j')
+      seen.push(...highlighted())
+    }
+    expect(seen).toEqual(['stale forge/forge-5', 'stale forge/forge-6', 'staleGroup loom', 'staleGroup loom'])
+
+    await press('x')
+    expect(staleGroupOpen('loom')).toBe('true')
+    await press('j')
+    expect(highlighted()).toEqual(['stale loom/loom-7'])
+    await press('k')
+    await press('k')
+    expect(highlighted()).toEqual(['stale forge/forge-6'])
+
+    await press('k')
+    await press('k')
+    await press('x')
+    expect(staleGroupOpen('forge')).toBe('false')
+    expect(rowEl('stale forge/forge-5')).toBeUndefined()
+    expect(highlighted()).toEqual(['staleGroup forge'])
+    await press('j')
+    expect(highlighted()).toEqual(['staleGroup loom'])
+  })
+
+  it('opens a stale claims project with Enter on its focused line, once, as a click would', async () => {
+    await renderNow()
+    await press('k')
+    expect(document.activeElement).toBe(rowEl('staleGroup forge'))
+    await pressFocused('Enter')
+    expect(staleGroupOpen('forge')).toBe('true')
+    expect(location).toBe('/now')
+    await pressFocused('Enter')
+    expect(staleGroupOpen('forge')).toBe('false')
+  })
+
+  it('starts x and k from the line Tab moved focus to, not the one j left highlighted', async () => {
+    staleReply = TWO_STALE
+    await renderNow()
+    await press('k')
+    await press('k')
+    expect(highlighted()).toEqual(['staleGroup forge'])
+
+    await act(async () => rowEl('staleGroup loom')!.focus())
+    expect(highlighted()).toEqual(['staleGroup loom'])
+    await press('x')
+    expect(staleGroupOpen('loom')).toBe('true')
+    expect(staleGroupOpen('forge')).toBe('false')
+
+    await press('k')
+    expect(highlighted()).toEqual(['staleGroup forge'])
+    await press('j')
+    await press('j')
+    expect(highlighted()).toEqual(['stale loom/loom-7'])
+
+    await act(async () => rowEl('inWork forge/forge-3')!.focus())
+    await press('j')
+    expect(highlighted()).toEqual(['inWork loom/loom-4'])
+  })
+
+  it('leaves a group open when x is pressed on one of its rows, and folds it from its line', async () => {
+    await renderNow()
+    await press('k')
+    await press('x')
+    await press('j')
+    expect(highlighted()).toEqual(['stale forge/forge-5'])
+    await press('x')
+    expect(staleGroupOpen('forge')).toBe('true')
+    expect(highlighted()).toEqual(['stale forge/forge-5'])
+    await press('k')
+    await press('x')
+    expect(staleGroupOpen('forge')).toBe('false')
   })
 
   it('says so in the header and lists exactly these keys in the help, under Now', async () => {

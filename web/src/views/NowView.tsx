@@ -19,13 +19,21 @@ import { ReleaseDialog, type StaleClaim } from '@/components/ReleaseDialog'
 import { SectionHeading } from '@/components/SectionHeading'
 import { useOverlayOpen } from '@/keyboard/overlay'
 import { isTyping, useShortcuts } from '@/keyboard/useShortcuts'
-import { inWorkByProject, nowRowKey, nowRows, type NowRow, type NowRowSection } from '@/lib/now-walk'
+import {
+  inWorkByProject,
+  isIssueRow,
+  nowRowKey,
+  nowRows,
+  staleGroupKey,
+  type NowIssueRow,
+  type NowRowSection,
+} from '@/lib/now-walk'
 import type { ShippedProjectGroup } from '@/lib/shipped'
 import { reveal } from '@/lib/reveal'
 import { FROM_SHIPPED, isFromShipped, shippedWalk } from '@/lib/shipped-walk'
 import { inWork, splitNeedsYou } from '@/lib/stale'
-import { formatDuration } from '@/lib/time'
-import { absoluteTime } from '@/lib/time'
+import { groupStaleClaims, loadOpenStaleGroups, saveOpenStaleGroups, type StaleGroup } from '@/lib/stale-groups'
+import { absoluteTime, formatDuration, relativeTime } from '@/lib/time'
 import { NOW_PATH, nowIssuePath } from '@/lib/views'
 import { stepWork } from '@/lib/work'
 import { IssueDetail } from './IssueDetail'
@@ -48,14 +56,17 @@ import { NOW_SECTION, type NowSectionKey } from './nowSections'
  * only live work: a stale ticket is shown once, in Stale claims (or Asked of
  * you when a person was also asked), which sits apart after In work because
  * an agent's session ending is housekeeping, and two dozen of them must not
- * bury the one ticket that asks for a person. A line of counts under the title
+ * bury the one ticket that asks for a person. It is folded to one line per
+ * project, and which projects are open is kept in this browser, so a long list
+ * does not push the rest of the page away. A line of counts under the title
  * says how long each list is and jumps to it, so nothing sits unseen below the
  * fold.
  *
  * A bead opens in a sheet over Now on Now's own route, so closing it (✕,
  * Escape or back) lands on Now as it was left: same scroll, same tickets
  * expanded. j and k walk a highlight through every row in page order, Enter
- * opens it and x expands a shipped one. None of it acts while a field has
+ * opens it and x expands a shipped one; on a stale-claims project's line
+ * Enter and x open or fold it. None of it acts while a field has
  * focus (Escape included, so an unsent comment is not thrown away), or while
  * the ? sheet or the palette is up.
  *
@@ -76,6 +87,7 @@ export function NowView({ projects }: { projects: Project[] }) {
   const [shippedSkipped, setShippedSkipped] = useState<string[]>([])
   const [showingUncounted, setShowingUncounted] = useState(false)
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
+  const [staleOpen, setStaleOpen] = useState<ReadonlySet<string>>(loadOpenStaleGroups)
   const [focusKey, setFocusKey] = useState<string | null>(null)
   const [answering, setAnswering] = useState<ReadonlySet<string>>(() => new Set())
   const overlayOpen = useOverlayOpen()
@@ -132,10 +144,13 @@ export function NowView({ projects }: { projects: Project[] }) {
   const workingOf: WorkingOf = (project, id) => entryAt.get(`${project}\u0000${id}`)
   const { askedOfYou, staleClaims } = splitNeedsYou(needsYou)
   const byProject = inWorkByProject(working)
-  const rows = nowRows({ asked: askedOfYou, shipped: shippedGroups, inWork: byProject, stale: staleClaims })
+  const staleGroups = groupStaleClaims(staleClaims, projects.map((p) => p.name))
+  const rows = nowRows({ asked: askedOfYou, shipped: shippedGroups, inWork: byProject, stale: staleGroups, staleOpen })
   const focused = rows.find((r) => r.key === focusKey) ?? null
   const walk =
-    sheet && fromShipped ? shippedWalk(rows, (r) => r.project === sheet.project && r.id === sheet.id) : null
+    sheet && fromShipped
+      ? shippedWalk(rows.filter(isIssueRow), (r) => r.project === sheet.project && r.id === sheet.id)
+      : null
   const walkKey = walk?.row.key ?? null
   useEffect(() => {
     if (walkKey) setFocusKey(walkKey)
@@ -147,7 +162,7 @@ export function NowView({ projects }: { projects: Project[] }) {
     setFocusKey(nowRowKey(section, project, id))
     openIssue(project, id, section)
   }
-  const stepTo = (row: NowRow | null | undefined) => (row ? () => openRow(row.section, row.project, row.id) : null)
+  const stepTo = (row: NowIssueRow | null | undefined) => (row ? () => openRow(row.section, row.project, row.id) : null)
   const step = walk && { at: walk.at, total: walk.total, onPrev: stepTo(walk.prev), onNext: stepTo(walk.next) }
   const steer = (key: string | null) => {
     setFocusKey(key)
@@ -160,6 +175,12 @@ export function NowView({ projects }: { projects: Project[] }) {
       if (!next.delete(key)) next.add(key)
       return next
     })
+  const toggleStaleGroup = (project: string) => {
+    const next = new Set(staleOpen)
+    if (!next.delete(project)) next.add(project)
+    saveOpenStaleGroups(next)
+    setStaleOpen(next)
+  }
 
   useShortcuts(
     sheet
@@ -176,10 +197,12 @@ export function NowView({ projects }: { projects: Project[] }) {
           'row.next': () => steer(stepWork(rows, focusKey, 1)),
           'row.prev': () => steer(stepWork(rows, focusKey, -1)),
           'issue.open': () => {
-            if (focused) openIssue(focused.project, focused.id, focused.section)
+            if (focused?.section === 'staleGroup') toggleStaleGroup(focused.project)
+            else if (focused) openIssue(focused.project, focused.id, focused.section)
           },
           'shipped.toggle': () => {
             if (focused?.section === 'shipped') toggleShipped(shippedKey(focused.project, focused.id))
+            if (focused?.section === 'staleGroup') toggleStaleGroup(focused.project)
           },
           'issue.close': (event) => {
             if (!isTyping(event.target)) setFocusKey(null)
@@ -235,6 +258,20 @@ export function NowView({ projects }: { projects: Project[] }) {
       focused: key === focusKey,
       onOpen: () => openRow(section, project, id),
       onHover: () => steer(key),
+      onFocus: () => setFocusKey(key),
+    }
+  }
+  const groupProps = (project: string): RowProps => {
+    const key = staleGroupKey(project)
+    return {
+      rowKey: key,
+      focused: key === focusKey,
+      onOpen: () => {
+        setFocusKey(key)
+        toggleStaleGroup(project)
+      },
+      onHover: () => steer(key),
+      onFocus: () => setFocusKey(key),
     }
   }
 
@@ -289,8 +326,11 @@ export function NowView({ projects }: { projects: Project[] }) {
           </section>
           <StaleClaims
             list={staleClaims}
+            groups={staleGroups}
+            open={staleOpen}
             now={now}
             rowProps={rowProps}
+            groupProps={groupProps}
             workingOf={workingOf}
             onRelease={setReleasing}
             onCloseIssue={setClosing}
@@ -309,6 +349,7 @@ interface RowProps {
   focused: boolean
   onOpen: () => void
   onHover: () => void
+  onFocus: () => void
 }
 
 type RowPropsFor = (section: NowRowSection, project: string, id: string) => RowProps
@@ -540,17 +581,29 @@ const claimOf = (entry: NeedsYouEntry): StaleClaim => ({
   assignee: entry.issue.assignee,
 })
 
+/**
+ * Stale claims, folded by project: each project is one line with its count and
+ * the age of its oldest claim, and opens to its rows. The heading counts every
+ * claim, open or folded.
+ */
 function StaleClaims({
   list,
+  groups,
+  open,
   now,
   rowProps,
+  groupProps,
   workingOf,
   onRelease,
   onCloseIssue,
 }: {
   list: NeedsYouEntry[]
+  groups: StaleGroup[]
+  /** The projects whose group is open. */
+  open: ReadonlySet<string>
   now: number
   rowProps: RowPropsFor
+  groupProps: (project: string) => RowProps
   workingOf: WorkingOf
   onRelease: (claims: StaleClaim[]) => void
   onCloseIssue: (claim: StaleClaim) => void
@@ -575,21 +628,64 @@ function StaleClaims({
       {list.length === 0 ? (
         <p className="px-2 py-1 text-[12px] text-faint">No stale claims</p>
       ) : (
-        <ul className="space-y-0.5">
-          {list.map((entry) => (
-            <StaleClaimRow
-              key={`${entry.project}/${entry.issue.id}`}
-              entry={entry}
-              now={now}
-              working={workingOf(entry.project, entry.issue.id)}
-              row={rowProps('stale', entry.project, entry.issue.id)}
-              onRelease={() => onRelease([claimOf(entry)])}
-              onCloseIssue={() => onCloseIssue(claimOf(entry))}
-            />
-          ))}
-        </ul>
+        <div className="space-y-0.5">
+          {groups.map((group) => {
+            const isOpen = open.has(group.project)
+            const rowsId = `now-stale-${group.project}`
+            return (
+              <div key={group.project} data-stale-group={group.project} data-open={isOpen || undefined}>
+                <StaleGroupLine group={group} now={now} open={isOpen} rowsId={rowsId} {...groupProps(group.project)} />
+                {isOpen && (
+                  <ul id={rowsId} className="space-y-0.5 pl-4" aria-label={`Stale claims in ${group.project}`}>
+                    {group.claims.map((entry) => (
+                      <StaleClaimRow
+                        key={entry.issue.id}
+                        entry={entry}
+                        now={now}
+                        working={workingOf(entry.project, entry.issue.id)}
+                        row={rowProps('stale', entry.project, entry.issue.id)}
+                        onRelease={() => onRelease([claimOf(entry)])}
+                        onCloseIssue={() => onCloseIssue(claimOf(entry))}
+                      />
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )
+          })}
+        </div>
       )}
     </section>
+  )
+}
+
+/** A project's line in Stale claims: 'forge · 6 stale · oldest 3d'. */
+function StaleGroupLine({
+  group,
+  now,
+  open,
+  rowsId,
+  ...row
+}: RowProps & { group: StaleGroup; now: number; open: boolean; rowsId: string }) {
+  const count = group.claims.length
+  return (
+    <RowButton
+      {...row}
+      expanded={open}
+      controls={open ? rowsId : undefined}
+      title={`${open ? 'Fold' : 'Show'} ${group.project}'s ${count} stale claim${count === 1 ? '' : 's'}; the oldest has waited since ${absoluteTime(group.oldest)}`}
+    >
+      <span className="w-3 shrink-0 text-[10px] text-faint" aria-hidden="true">
+        {open ? '▾' : '▸'}
+      </span>
+      <span className="min-w-0 truncate text-[12px] text-muted" data-stale-group-line="">
+        <span className="font-semibold text-ink">{group.project}</span>
+        {' · '}
+        <span className="mono text-[11px]">{count} stale</span>
+        {' · '}
+        <span className="mono text-[11px]">oldest {relativeTime(group.oldest, now)}</span>
+      </span>
+    </RowButton>
   )
 }
 
@@ -659,13 +755,27 @@ function NeedsYouRow({
   )
 }
 
-/** A row's button: opens the bead, and shows the keyboard highlight. */
-function RowButton({ rowKey, focused, onOpen, onHover, children }: RowProps & { children: React.ReactNode }) {
+/** A row's button: opens the bead (or unfolds a group), and shows the keyboard highlight. */
+function RowButton({
+  rowKey,
+  focused,
+  onOpen,
+  onHover,
+  onFocus,
+  expanded,
+  controls,
+  title,
+  children,
+}: RowProps & { expanded?: boolean; controls?: string; title?: string; children: React.ReactNode }) {
   return (
     <button
       type="button"
       onClick={onOpen}
       onMouseEnter={onHover}
+      onFocus={onFocus}
+      aria-expanded={expanded}
+      aria-controls={controls}
+      title={title}
       className={clsx(
         'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors duration-[--dur-fast]',
         focused ? 'bg-hover outline-none' : 'hover:bg-hover',
