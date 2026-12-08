@@ -440,6 +440,13 @@ export interface ReleaseIssueRequest {
   assignee: string
 }
 
+/** POST /api/projects/{p}/issues/{id}/respond — the owner's reply to a bead
+ *  that asks for a person; bd human respond adds it as a comment and closes
+ *  the bead. Never blank: the server answers 400. */
+export interface HumanRespondRequest {
+  text: string
+}
+
 /** One non-merge commit whose message names an issue's id. */
 export interface IssueCommit {
   /** Full object id as the repository stores it: 40 hex characters in a

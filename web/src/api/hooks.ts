@@ -112,6 +112,21 @@ export function useWriteBlock(project: string): string | null {
 }
 
 /**
+ * Why a write that has to be read back is refused here, or null while it is
+ * allowed: the project's write block, or, when Loom cannot reach the project,
+ * the reason it cannot. bd could still write there, but Loom could neither
+ * confirm the write nor show its result.
+ */
+export function useReachableWriteBlock(project: string): string | null {
+  const { data } = useProjects()
+  const writeBlock = useWriteBlock(project)
+  if (writeBlock) return writeBlock
+  const p = data?.find((x) => x.name === project)
+  if (!p || p.reachable) return null
+  return `${project} is unreachable${p.reason ? ` — ${p.reason}` : ''}, so Loom cannot answer it from here.`
+}
+
+/**
  * The statuses and types this project accepts, for the create and edit menus.
  *
  * Never empty and never an error: while the request is in flight, and when it

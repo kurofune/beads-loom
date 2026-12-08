@@ -1663,6 +1663,41 @@ export const mockClient: LoomClient = {
     }))
   },
 
+  respondHuman: (project, id, text) => {
+    if (!text.trim()) return Promise.reject(new Error('text is required to reply'))
+    if (find(project, id)?.status === 'closed') {
+      return Promise.reject(
+        new ApiError('bd human respond failed', 422, { stderr: `Error: issue ${id} is already closed` }),
+      )
+    }
+    mockComments[id] = [
+      ...(mockComments[id] ?? []),
+      { id: `c-${Object.keys(mockComments).length + 1}`, author: 'nate', text: `Response: ${text}`, created: new Date().toISOString() },
+    ]
+    return mutate(project, id, (issue) => ({
+      ...issue,
+      status: 'closed',
+      ready: false,
+      closed: new Date().toISOString(),
+      closeReason: 'Responded',
+    }))
+  },
+
+  dismissHuman: (project, id) => {
+    if (find(project, id)?.status === 'closed') {
+      return Promise.reject(
+        new ApiError('bd human dismiss failed', 422, { stderr: `Error: issue ${id} is already closed` }),
+      )
+    }
+    return mutate(project, id, (issue) => ({
+      ...issue,
+      status: 'closed',
+      ready: false,
+      closed: new Date().toISOString(),
+      closeReason: 'Dismissed',
+    }))
+  },
+
   addComment: (project, id, text) => {
     if (!text.trim()) return Promise.reject(new Error('text is required'))
     mockComments[id] = [

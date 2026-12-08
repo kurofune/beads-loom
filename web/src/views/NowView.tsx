@@ -14,6 +14,7 @@ import { ProjectBadges } from '@/components/ProjectBadges'
 import { ActivityMark } from '@/components/ActivityMark'
 import { NO_LEASE } from '@/lib/activity'
 import { StaleClaimActions } from '@/components/StaleClaimActions'
+import { AnswerableRow } from '@/components/AnswerAsk'
 import { ReleaseDialog, type StaleClaim } from '@/components/ReleaseDialog'
 import { SectionHeading } from '@/components/SectionHeading'
 import { useOverlayOpen } from '@/keyboard/overlay'
@@ -76,18 +77,38 @@ export function NowView({ projects }: { projects: Project[] }) {
   const [showingUncounted, setShowingUncounted] = useState(false)
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
   const [focusKey, setFocusKey] = useState<string | null>(null)
+  const [answering, setAnswering] = useState<ReadonlySet<string>>(() => new Set())
   const overlayOpen = useOverlayOpen()
   useInteractionLock(closing !== null || showingUncounted)
   const stopReleasing = useCallback(() => setReleasing(null), [])
   const stopClosing = useCallback(() => setClosing(null), [])
+  const markAnswering = useCallback(
+    (key: string, busy: boolean) =>
+      setAnswering((current) => {
+        if (current.has(key) === busy) return current
+        const next = new Set(current)
+        if (busy) next.add(key)
+        else next.delete(key)
+        return next
+      }),
+    [],
+  )
+  const busyAnswering = answering.size > 0
+  const held = Boolean(releasing || closing || showingUncounted || busyAnswering)
 
   const query = useQuery<NowResponse, ApiError>({
     queryKey: qk.now,
     queryFn: () => api.now(),
     // Cross-project, so no single db-invalidated covers it; a slow poll is the
-    // honest mechanism here. Held while a dialog is up, so the rows do not move
-    // under it.
-    refetchInterval: releasing || closing || showingUncounted ? false : 20_000,
+    // honest mechanism here. Held while a dialog or a reply is up, so the rows
+    // do not move under it. Under a reply nothing reads Now at all, not even a
+    // write's own invalidation: a read would drop a project that went
+    // unreachable meanwhile, and with it the reply being written. Whatever was
+    // invalidated meanwhile is read once the reply closes.
+    enabled: !busyAnswering,
+    refetchInterval: held ? false : 20_000,
+    refetchOnWindowFocus: !held,
+    refetchOnReconnect: !held,
     staleTime: 10_000,
   })
 
@@ -164,7 +185,7 @@ export function NowView({ projects }: { projects: Project[] }) {
             if (!isTyping(event.target)) setFocusKey(null)
           },
         },
-    releasing === null && closing === null && !showingUncounted && !overlayOpen,
+    releasing === null && closing === null && !showingUncounted && !busyAnswering && !overlayOpen,
   )
 
   useLayoutEffect(() => {
@@ -229,7 +250,13 @@ export function NowView({ projects }: { projects: Project[] }) {
           ]}
         />
         <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-3" data-scroll="now">
-          <AskedOfYou list={askedOfYou} now={now} rowProps={rowProps} workingOf={workingOf} />
+          <AskedOfYou
+            list={askedOfYou}
+            now={now}
+            rowProps={rowProps}
+            workingOf={workingOf}
+            onAnswering={markAnswering}
+          />
           <NowShipped
             now={now}
             projects={projects}
@@ -443,11 +470,13 @@ function AskedOfYou({
   now,
   rowProps,
   workingOf,
+  onAnswering,
 }: {
   list: NeedsYouEntry[]
   now: number
   rowProps: RowPropsFor
   workingOf: WorkingOf
+  onAnswering: (key: string, busy: boolean) => void
 }) {
   return (
     <section id={NOW_SECTION.asked} tabIndex={-1} className="mb-5 outline-none" aria-labelledby="now-asked-of-you">
@@ -456,19 +485,51 @@ function AskedOfYou({
         <p className="px-2 py-1 text-[12px] text-faint">Nothing was asked of you</p>
       ) : (
         <ul className="space-y-0.5">
-          {list.map((entry) => (
-            <li key={`${entry.project}/${entry.issue.id}`}>
+          {list.map((entry) => {
+            const row = (
               <NeedsYouRow
                 entry={entry}
                 now={now}
                 working={workingOf(entry.project, entry.issue.id)}
                 {...rowProps('asked', entry.project, entry.issue.id)}
               />
-            </li>
-          ))}
+            )
+            const key = `${entry.project}/${entry.issue.id}`
+            return (
+              <li key={key}>
+                {entry.reasons.includes('human') ? (
+                  <AskedRow entry={entry} rowKey={key} onAnswering={onAnswering}>
+                    {row}
+                  </AskedRow>
+                ) : (
+                  row
+                )}
+              </li>
+            )
+          })}
         </ul>
       )}
     </section>
+  )
+}
+
+/** A bead labelled human: the owner can reply to it or dismiss it here. */
+function AskedRow({
+  entry,
+  rowKey,
+  onAnswering,
+  children,
+}: {
+  entry: NeedsYouEntry
+  rowKey: string
+  onAnswering: (key: string, busy: boolean) => void
+  children: React.ReactNode
+}) {
+  const onBusy = useCallback((busy: boolean) => onAnswering(rowKey, busy), [onAnswering, rowKey])
+  return (
+    <AnswerableRow project={entry.project} id={entry.issue.id} title={entry.issue.title} onBusy={onBusy}>
+      {children}
+    </AnswerableRow>
   )
 }
 

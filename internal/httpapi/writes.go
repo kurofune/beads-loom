@@ -173,6 +173,8 @@ func (s *Server) writeRoutes(r chi.Router) {
 	r.Post("/issues/{id}/reopen", s.handleReopenIssue)
 	r.Post("/issues/{id}/release", s.handleReleaseIssue)
 	r.Post("/issues/{id}/comments", s.handleCommentIssue)
+	r.Post("/issues/{id}/respond", s.handleHumanRespond)
+	r.Post("/issues/{id}/dismiss", s.handleHumanDismiss)
 	r.Post("/deps", s.handleDepAdd)
 	r.Delete("/deps", s.handleDepRemove)
 	r.Post("/dolt/push", s.handleDoltPush)
@@ -506,6 +508,104 @@ func (s *Server) handleCommentIssue(w http.ResponseWriter, r *http.Request) {
 	}
 	s.reg.MarkWritten(project)
 	s.respondWithIssue(w, r, project, id, http.StatusCreated)
+}
+
+// respondBody is the owner's answer to a bead that asks for a person.
+type respondBody struct {
+	Text string `json:"text"`
+}
+
+// handleHumanRespond answers a bead that asks for a person through
+// `bd human respond`: bd adds the text as a comment and closes the bead.
+func (s *Server) handleHumanRespond(w http.ResponseWriter, r *http.Request) {
+	project := chi.URLParam(r, "project")
+	id := chi.URLParam(r, "id")
+
+	workdir, ok := s.workdirFor(w, project)
+	if !ok {
+		return
+	}
+	if !requireIssueID(w, id) {
+		return
+	}
+
+	var body respondBody
+	if !decodeBody(w, r, &body) {
+		return
+	}
+	if strings.TrimSpace(body.Text) == "" {
+		writeError(w, http.StatusBadRequest, "text is required to reply")
+		return
+	}
+	if !s.requireAsksForPerson(w, r, project, id) {
+		return
+	}
+
+	if err := s.bd.HumanRespond(r.Context(), workdir, id, body.Text); err != nil {
+		s.writeWriteError(w, "bd human respond failed", err)
+		return
+	}
+	s.reg.MarkWritten(project)
+	s.respondWithIssue(w, r, project, id, http.StatusOK)
+}
+
+// handleHumanDismiss dismisses a bead that asks for a person through
+// `bd human dismiss`, which closes it without an answer.
+func (s *Server) handleHumanDismiss(w http.ResponseWriter, r *http.Request) {
+	project := chi.URLParam(r, "project")
+	id := chi.URLParam(r, "id")
+
+	workdir, ok := s.workdirFor(w, project)
+	if !ok {
+		return
+	}
+	if !requireIssueID(w, id) {
+		return
+	}
+
+	var body struct{}
+	if !decodeBody(w, r, &body) {
+		return
+	}
+	if !s.requireAsksForPerson(w, r, project, id) {
+		return
+	}
+
+	if err := s.bd.HumanDismiss(r.Context(), workdir, id); err != nil {
+		s.writeWriteError(w, "bd human dismiss failed", err)
+		return
+	}
+	s.reg.MarkWritten(project)
+	s.respondWithIssue(w, r, project, id, http.StatusOK)
+}
+
+// requireAsksForPerson refuses an answer to a bead that no longer asks for a
+// person, before bd runs: bd human respond and dismiss close any bead they are
+// given, and the row the owner answered may have been read minutes ago, before
+// an agent closed the bead or took the human label off and went on with it.
+// It writes the refusal and returns false; nothing has been written then.
+func (s *Server) requireAsksForPerson(w http.ResponseWriter, r *http.Request, project, id string) bool {
+	var asks bool
+	err := s.reg.Do(r.Context(), project, func(ctx context.Context, db *sql.DB) error {
+		var err error
+		asks, err = queries.AsksForPerson(ctx, db, id)
+		return err
+	})
+	switch {
+	case errors.Is(err, queries.ErrNotFound):
+		writeError(w, http.StatusNotFound, "no issue "+id+" in project "+project)
+		return false
+	case err != nil:
+		s.log.Warn("could not check that a bead still asks for a person", "project", project, "issue", id, "err", err)
+		writeError(w, http.StatusServiceUnavailable,
+			"could not check that "+id+" still asks for you, so nothing was sent: "+err.Error())
+		return false
+	case !asks:
+		writeError(w, http.StatusConflict,
+			id+" no longer asks for you: it is closed or no longer labelled "+queries.HumanLabel+". Nothing was sent.")
+		return false
+	}
+	return true
 }
 
 // depSpec is one dependency edge in a create request.

@@ -335,6 +335,9 @@ POST /api/projects/{p}/issues               → create (bd create + bd tag)
 PATCH /api/projects/{p}/issues/{id}         → {status?|priority?|assignee?|title?|labelsAdd?|labelsRemove?|…} via bd update
 POST /api/projects/{p}/issues/{id}/close    → {reason} ; /reopen ; /comments {text}
 POST /api/projects/{p}/issues/{id}/release  → {assignee} → bd unclaim --if-assignee; "" → bd update --status open
+POST /api/projects/{p}/issues/{id}/respond  → {text} (not blank, sent as typed) → bd human respond <id> --stdin: comment + close as Responded
+POST /api/projects/{p}/issues/{id}/dismiss  → {} → bd human dismiss <id>: close as Dismissed, no reply
+                                              (both 409 without running bd unless the bead is still open and labelled human)
 POST /api/projects/{p}/issues/bulk          → {ids[], patch} (single bd update id... invocation)
 GET  /api/projects/{p}/graph?epic=          → {nodes[], edges[{from,to,type}]} for dep graph
 GET  /api/projects/{p}/stats                → open/closed trend (events table), ready count, blocked count

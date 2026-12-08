@@ -198,6 +198,21 @@ func TestVerbArgv(t *testing.T) {
 			wantStdin: "--force -rm -rf",
 		},
 		{
+			name: "human respond pipes the reply through stdin",
+			call: func(c *Client) error {
+				return c.HumanRespond(context.Background(), wd, "loom-1", "Use OAuth2\n--force is fine")
+			},
+			want:      []string{"human", "respond", "loom-1", "--stdin"},
+			wantStdin: "Use OAuth2\n--force is fine",
+		},
+		{
+			name: "human dismiss",
+			call: func(c *Client) error {
+				return c.HumanDismiss(context.Background(), wd, "loom-1")
+			},
+			want: []string{"human", "dismiss", "loom-1"},
+		},
+		{
 			name: "tag",
 			call: func(c *Client) error {
 				return c.Tag(context.Background(), wd, "loom-1", "needs-operator")
@@ -413,6 +428,9 @@ func TestGuardsAgainstUnscopedInvocations(t *testing.T) {
 		{"reopen with no ids", c.Reopen(ctx, wd, nil, "")},
 		{"comment with no id", c.Comment(ctx, wd, "", "text")},
 		{"comment with blank text", c.Comment(ctx, wd, "loom-1", "   ")},
+		{"human respond with no id", c.HumanRespond(ctx, wd, "", "text")},
+		{"human respond with blank text", c.HumanRespond(ctx, wd, "loom-1", " \n ")},
+		{"human dismiss with no id", c.HumanDismiss(ctx, wd, "")},
 		{"tag with no label", c.Tag(ctx, wd, "loom-1", "")},
 		{"dep add missing target", c.DepAdd(ctx, wd, "loom-1", "", "")},
 		{"dep add self-dependency", c.DepAdd(ctx, wd, "loom-1", "loom-1", "")},

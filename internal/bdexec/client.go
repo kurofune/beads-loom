@@ -209,6 +209,33 @@ func (c *Client) Comment(ctx context.Context, workdir, id, text string) error {
 	return nil
 }
 
+// HumanRespond answers a bead that asks for a person: bd adds the text as a
+// comment and closes the bead with reason "Responded". The text goes through
+// stdin for the same reason Comment's does.
+func (c *Client) HumanRespond(ctx context.Context, workdir, id, text string) error {
+	if err := checkIssueID("human respond", id); err != nil {
+		return err
+	}
+	if strings.TrimSpace(text) == "" {
+		return errors.New("human respond: empty text")
+	}
+	args := []string{"human", "respond", id, "--stdin"}
+	stdout, stderr, err := c.runner.RunStdin(ctx, workdir, text, args...)
+	if err != nil {
+		return newBdError(args, stdout, stderr, err)
+	}
+	return nil
+}
+
+// HumanDismiss dismisses a bead that asks for a person without answering it:
+// bd closes it with reason "Dismissed".
+func (c *Client) HumanDismiss(ctx context.Context, workdir, id string) error {
+	if err := checkIssueID("human dismiss", id); err != nil {
+		return err
+	}
+	return c.exec(ctx, workdir, []string{"human", "dismiss", id})
+}
+
 // Dep is one dependency edge to create alongside a new issue.
 type Dep struct {
 	// ID is the issue the new one depends on.

@@ -37,6 +37,7 @@ import type {
   PublishUpdateResult,
   QueryResult,
   ReleaseIssueRequest,
+  HumanRespondRequest,
   RunDetail,
   RunList,
   Stats,
@@ -223,6 +224,10 @@ export interface LoomClient {
   closeIssue(project: string, id: string, reason: string, force?: boolean): Promise<IssueDetail>
   reopenIssue(project: string, id: string, reason?: string): Promise<IssueDetail>
   releaseIssue(project: string, id: string, body: ReleaseIssueRequest): Promise<IssueDetail>
+  /** bd human respond: the text becomes a comment and the bead closes. */
+  respondHuman(project: string, id: string, text: string): Promise<IssueDetail>
+  /** bd human dismiss: the bead closes without an answer. */
+  dismissHuman(project: string, id: string): Promise<IssueDetail>
   addComment(project: string, id: string, text: string): Promise<IssueDetail>
   createIssue(project: string, body: CreateIssueRequest): Promise<IssueDetail>
   addDep(project: string, body: DepRequest): Promise<void>
@@ -338,6 +343,12 @@ export const httpClient: LoomClient = {
     request<IssueDetail>(`/api/projects/${p(project)}/issues/${p(id)}/reopen`, json({ reason: reason ?? '' })),
   releaseIssue: (project, id, body) =>
     request<IssueDetail>(`/api/projects/${p(project)}/issues/${p(id)}/release`, json(body)),
+  respondHuman: (project, id, text) => {
+    const body: HumanRespondRequest = { text }
+    return request<IssueDetail>(`/api/projects/${p(project)}/issues/${p(id)}/respond`, json(body))
+  },
+  dismissHuman: (project, id) =>
+    request<IssueDetail>(`/api/projects/${p(project)}/issues/${p(id)}/dismiss`, json({})),
   addComment: (project, id, text) =>
     request<IssueDetail>(`/api/projects/${p(project)}/issues/${p(id)}/comments`, json({ text })),
   createIssue: (project, body) =>
@@ -462,6 +473,8 @@ export const api: LoomClient = MOCK_MODE
       closeIssue: (project, id, reason) => getMock().then((c) => c.closeIssue(project, id, reason)),
       reopenIssue: (project, id, reason) => getMock().then((c) => c.reopenIssue(project, id, reason)),
       releaseIssue: (project, id, body) => getMock().then((c) => c.releaseIssue(project, id, body)),
+      respondHuman: (project, id, text) => getMock().then((c) => c.respondHuman(project, id, text)),
+      dismissHuman: (project, id) => getMock().then((c) => c.dismissHuman(project, id)),
       addComment: (project, id, text) => getMock().then((c) => c.addComment(project, id, text)),
       createIssue: (project, body) => getMock().then((c) => c.createIssue(project, body)),
       addDep: (project, body) => getMock().then((c) => c.addDep(project, body)),

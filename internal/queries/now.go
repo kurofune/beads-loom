@@ -3,6 +3,7 @@ package queries
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -19,6 +20,23 @@ const StaleAfter = 24 * time.Hour
 // HumanLabel is the label bd puts on a bead that asks for a person
 // (`bd human list`).
 const HumanLabel = "human"
+
+// AsksForPerson reports whether id still asks for a person by the rule Now's
+// Asked of you list uses: it is not closed and it carries HumanLabel. It
+// returns ErrNotFound when there is no such bead.
+func AsksForPerson(ctx context.Context, db *sql.DB, id string) (bool, error) {
+	var asks bool
+	err := db.QueryRowContext(ctx, `
+SELECT i.status <> ? AND EXISTS (SELECT 1 FROM labels l WHERE l.issue_id = i.id AND l.label = ?)
+FROM issues i WHERE i.id = ?`, StatusClosed, HumanLabel, id).Scan(&asks)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, ErrNotFound
+	}
+	if err != nil {
+		return false, fmt.Errorf("asks for person %s: %w", id, err)
+	}
+	return asks, nil
+}
 
 // NowIssue is one issue in the cross-project Now view.
 type NowIssue struct {
