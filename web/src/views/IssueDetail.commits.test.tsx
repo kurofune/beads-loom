@@ -118,8 +118,8 @@ it('keeps an open commit open, in place and unrefetched across refetches of the 
       },
     },
   )
-  const toggle = () => document.querySelector<HTMLButtonElement>('button[aria-expanded]')!
-  await until(() => document.querySelector('button[aria-expanded]') != null)
+  const toggle = () => document.querySelector<HTMLButtonElement>('li button[aria-expanded]')!
+  await until(() => toggle() != null)
   act(() => toggle().click())
   await until(() => document.querySelector('[data-patch]') != null)
   const patch = document.querySelector<HTMLElement>('[data-patch]')!

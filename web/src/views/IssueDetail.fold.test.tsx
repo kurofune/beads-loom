@@ -208,7 +208,7 @@ it('shows no fold button on a field shorter than the fold height', () => {
   layOutByParagraphs()
   const body = render(ticket)
   expect(foldButton(section(body, 'Description'))).toBeUndefined()
-  expect(foldButton(section(body, 'Design'))).toBeUndefined()
+  expect(body.querySelector('[data-empty-fields]')?.textContent).toBe('+ design')
   expect(foldButton(section(body, 'Notes'))).toBeDefined()
 })
 

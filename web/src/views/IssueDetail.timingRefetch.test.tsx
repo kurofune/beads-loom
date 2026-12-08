@@ -56,8 +56,8 @@ afterEach(() => {
 })
 
 const inStatus = () => {
-  const term = [...document.querySelectorAll('dt')].find((dt) => dt.textContent === 'in status')
-  return term?.nextElementSibling?.textContent ?? null
+  const text = document.querySelector('[data-ticket-summary] [data-part="status"]')?.textContent
+  return text?.replace(/^in progress /, '') ?? null
 }
 
 it('takes the time in status again when the detail refetches the same data', async () => {

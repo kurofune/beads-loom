@@ -114,7 +114,7 @@ it('shows epic health with the server explanation as visible detail text', () =>
   expect(section.textContent).toContain(explanation)
 })
 
-it('shows an always-visible edit affordance for the title and every prose section', () => {
+it('shows an always-visible edit or add affordance for the title and every prose field', () => {
   mocked.detail = epic
   const container = document.createElement('div')
   document.body.append(container)
@@ -132,7 +132,10 @@ it('shows an always-visible edit affordance for the title and every prose sectio
     [...container.querySelectorAll<HTMLButtonElement>('button[aria-label^="Edit "]')].map(
       (button) => button.getAttribute('aria-label'),
     ),
-  ).toEqual(['Edit title', 'Edit description', 'Edit acceptance', 'Edit design', 'Edit notes'])
+  ).toEqual(['Edit title', 'Edit description'])
+  expect(
+    [...container.querySelectorAll<HTMLButtonElement>('[data-empty-fields] button')].map((button) => button.textContent),
+  ).toEqual(['+ acceptance', '+ design', '+ notes'])
 })
 
 it('opens the description editor with the literal raw markdown source', () => {

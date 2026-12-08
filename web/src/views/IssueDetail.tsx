@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import clsx from 'clsx'
 import type { IssueDetail as Detail, IssueEvent, IssueRef } from '@/api/types'
 import { BUILTIN_SCHEMA } from '@/api/types'
@@ -41,19 +41,23 @@ import {
   statusLabel,
 } from '@/lib/beads'
 import { absoluteTime, dateOnly, relativeTime } from '@/lib/time'
-import { timeInStatus, timeTaken } from '@/lib/timing'
+import { openBlockerCount } from '@/lib/summary'
 import { isSubmitEnter } from '@/lib/enter'
 import { isStaleClaim } from '@/lib/stale'
 
 type ProseField = 'description' | 'acceptance' | 'design' | 'notes'
+type FoldableField = Exclude<ProseField, 'description'>
+
+const FOLDABLE_FIELDS: FoldableField[] = ['acceptance', 'design', 'notes']
 
 /**
  * The issue sheet.
  *
  * Laid out as a datasheet, not a card stack: a fixed 92px left gutter of
- * uppercase legends against a single content column. Every section — meta,
- * prose field, dependency bucket — hangs off the same gutter, so the eye has
- * one rail to travel down instead of hunting card headers.
+ * uppercase legends against a single content column. Every section — prose
+ * field, dependency bucket — hangs off the same gutter, so the eye has
+ * one rail to travel down instead of hunting card headers. The fields sit
+ * above the rail as the chips that edit them, in two rows at most.
  */
 export function IssueDetail({
   project,
@@ -133,30 +137,73 @@ function SheetHeader({
   id,
   type,
   onClose,
+  children,
 }: {
   id: string
   type?: string
   onClose: () => void
+  children?: ReactNode
 }) {
   return (
-    <header className="flex shrink-0 items-center gap-2 border-b border-line px-5" style={{ height: 'var(--header-h)' }}>
+    <header className="@container flex shrink-0 items-center gap-2 border-b border-line px-5" style={{ height: 'var(--header-h)' }}>
       {type && (
-        <span className="text-faint" title={type}>
+        <span className="shrink-0 text-faint" title={type}>
           <TypeGlyph type={type} />
         </span>
       )}
-      <span className="mono text-[11.5px] text-muted">{id}</span>
-      {type && <span className="text-[11px] font-medium" style={{ color: typeColor(type) }}>{type}</span>}
-      <button
-        type="button"
-        className="icon-btn ml-auto"
-        onClick={onClose}
-        aria-label="Close issue"
-        title="Close (esc)"
-      >
-        <CloseGlyph />
-      </button>
+      <span className="mono min-w-0 truncate text-[11.5px] text-muted" title={id}>
+        {id}
+      </span>
+      <CopyIdButton id={id} />
+      {type && (
+        <span className="hidden shrink-0 text-[11px] font-medium @sm:inline" style={{ color: typeColor(type) }}>
+          {type}
+        </span>
+      )}
+      <div className="ml-auto flex shrink-0 items-center gap-2">
+        {children}
+        <button
+          type="button"
+          className="icon-btn"
+          onClick={onClose}
+          aria-label="Close issue"
+          title="Close (esc)"
+        >
+          <CloseGlyph />
+        </button>
+      </div>
     </header>
+  )
+}
+
+function CopyIdButton({ id }: { id: string }) {
+  const toast = useToast()
+  const [copied, setCopied] = useState(false)
+  useEffect(() => {
+    if (!copied) return
+    const timer = window.setTimeout(() => setCopied(false), 1400)
+    return () => window.clearTimeout(timer)
+  }, [copied])
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(id)
+      setCopied(true)
+    } catch (error) {
+      toast.error(`Could not copy ${id}`, error)
+    }
+  }
+  return (
+    <button
+      type="button"
+      className="chip shrink-0"
+      data-tone="neutral"
+      data-outline="true"
+      aria-label={`Copy id ${id}`}
+      title="Copy id"
+      onClick={() => void copy()}
+    >
+      {copied ? 'copied' : 'copy'}
+    </button>
   )
 }
 
@@ -184,7 +231,8 @@ function SheetBody({
   const [menu, setMenu] = useState<MenuRequest | null>(null)
   const [closing, setClosing] = useState(false)
   const [releasing, setReleasing] = useState(false)
-  const staleClaim = isStaleClaim(issue, BUILTIN_SCHEMA, Math.max(Date.now(), fetchedAt))
+  const now = Math.max(Date.now(), fetchedAt)
+  const staleClaim = isStaleClaim(issue, BUILTIN_SCHEMA, now)
   const [editing, setEditing] = useState<ProseField | null>(null)
   const [draft, setDraft] = useState('')
   const [criteriaDraft, setCriteriaDraft] = useState<string[]>([''])
@@ -272,6 +320,11 @@ function SheetBody({
     commitEditor('acceptance', acceptance, criteriaDraft)
   }
 
+  const isEmpty = (field: FoldableField) =>
+    field === 'acceptance' ? criteria.length === 0 : issue[field].trim() === ''
+  const shown = (field: FoldableField) => editing === field || !isEmpty(field)
+  const folded = FOLDABLE_FIELDS.filter((field) => !shown(field))
+
   // Same guard as the list views: nothing refetches under an open popover.
   useInteractionLock(Boolean(menu) || closing || releasing || editing !== null || titleDraft !== null)
 
@@ -282,10 +335,50 @@ function SheetBody({
 
   return (
     <>
-      <SheetHeader id={issue.id} type={issue.type} onClose={onClose} />
+      <SheetHeader id={issue.id} type={issue.type} onClose={onClose}>
+        {issue.status === 'closed' ? (
+          <button
+            type="button"
+            className="btn h-6 shrink-0 text-[11.5px] whitespace-nowrap"
+            onClick={() =>
+              reopen.mutate(
+                { id: issue.id },
+                {
+                  onSuccess: () => toast.push({ tone: 'ok', title: `Reopened ${issue.id}` }),
+                  onError: (err) => toast.error(`Could not reopen ${issue.id}`, err),
+                },
+              )
+            }
+          >
+            {reopen.isPending ? 'Reopening…' : 'Reopen'}
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="btn h-6 shrink-0 text-[11.5px] whitespace-nowrap"
+            onClick={() => setClosing(true)}
+            title="bd close — a reason is required"
+          >
+            Close issue…
+          </button>
+        )}
+        {staleClaim && (
+          <button
+            type="button"
+            className="btn h-6 shrink-0 text-[11.5px] whitespace-nowrap"
+            onClick={() => setReleasing(true)}
+            title="A stale claim: nothing written for over 24 hours. Set it back to open and clear the assignee."
+          >
+            release
+          </button>
+        )}
+        {mounted.issueActions.map((action) => (
+          <action.component key={action.id} project={project} issue={issue} />
+        ))}
+      </SheetHeader>
 
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="px-5 py-4">
+        <div className="px-5 pt-4 pb-3.5">
           {titleDraft === null ? (
             <div className="flex items-start gap-3">
               <h2 className="min-w-0 flex-1 text-[15px] leading-snug font-semibold break-words text-ink">
@@ -311,89 +404,81 @@ function SheetBody({
               onCancel={() => setTitleDraft(null)}
             />
           )}
-          <TicketSummary project={project} issue={issue} now={Math.max(Date.now(), fetchedAt)} />
-        </div>
+          <TicketSummary project={project} issue={issue} now={now} />
 
-        {/* — Metadata datasheet ——————————————————————————————————————— */}
-        <Section legend="Status">
-          <div className="flex flex-wrap items-center gap-2">
-            <button type="button" onClick={openMenu('status')} title="Change status (s)">
-              <StatusChip status={issue.status} />
-            </button>
-            <button type="button" onClick={openMenu('priority')} title="Change priority (p)">
-              <PriorityBadge priority={issue.priority} />
-            </button>
-            {/* Three outcomes, not two: an issue deferred to next sprint is
-                not blocked by anything, and saying "blocked by ?" about it is
-                false. (Review finding I2.) */}
-            {issue.status === 'open' &&
-              (issue.ready ? (
-                <span className="chip" data-tone="accent">
-                  ready
+          <div className="mt-3 space-y-1.5" data-sheet-fields="">
+            <div className="flex items-center gap-2 *:shrink-0" data-sheet-row="">
+              <button type="button" onClick={openMenu('status')} title="Change status (s)">
+                <StatusChip status={issue.status} />
+              </button>
+              <button type="button" onClick={openMenu('priority')} title="Change priority (p)">
+                <PriorityBadge priority={issue.priority} />
+              </button>
+              <Readiness issue={issue} now={now} />
+              {issue.pinned && (
+                <span className="chip" data-status="pinned">
+                  pinned
                 </span>
-              ) : notReadyReason(issue) === 'deferred' ? (
-                <DeferredChip issue={issue} />
-              ) : (
-                <span className="chip" data-tone="danger" data-solid="true">
-                  blocked by {issue.depCounts.blockedBy || '?'}
+              )}
+              <button
+                type="button"
+                className="flex min-w-0 shrink! items-center gap-1.5"
+                onClick={openMenu('assignee')}
+                title="Change assignee (a)"
+              >
+                <Assignee name={issue.assignee} size={16} />
+                <span className={clsx('truncate text-[12px]', issue.assignee ? 'text-ink' : 'text-faint')}>
+                  {issue.assignee || 'Unassigned'}
                 </span>
+              </button>
+            </div>
+            <div
+              className="flex items-center gap-1.5 overflow-x-auto pr-[16px] [mask-image:linear-gradient(to_right,black_calc(100%-16px),transparent)] [scrollbar-width:none] *:shrink-0"
+              data-sheet-row=""
+            >
+              {sortLabels(issue.labels, labelRules).map((label) => (
+                <button key={label} type="button" onClick={openMenu('labels')} title="Edit labels (l)">
+                  <LabelChip label={label} />
+                </button>
               ))}
-            {issue.pinned && (
-              <span className="chip" data-status="pinned">
-                pinned
-              </span>
-            )}
+              <button
+                type="button"
+                className="chip"
+                data-tone="neutral"
+                data-outline="true"
+                onClick={openMenu('labels')}
+                title="Edit labels (l)"
+              >
+                + label
+              </button>
+              {issue.due && (
+                <span className="chip" data-tone="neutral" data-fact="due">
+                  due {dateOnly(issue.due)}
+                </span>
+              )}
+              {issue.deferUntil && !deferShownAsReadiness(issue, now) && (
+                <span className="chip" data-status="deferred" data-fact="defer">
+                  deferred until {dateOnly(issue.deferUntil)}
+                </span>
+              )}
+              {estimate && (
+                <span className="chip" data-tone="neutral" data-fact="estimate" title={`${issue.estimate} minutes`}>
+                  estimate {estimate}
+                </span>
+              )}
+              {issue.owner && issue.owner !== issue.assignee && (
+                <span className="text-[11.5px] whitespace-nowrap text-faint">owner {issue.owner}</span>
+              )}
+            </div>
           </div>
           {issue.closeReason && (
             <p className="mt-2 text-[12px] text-muted">
               <span className="text-faint">closed:</span> {issue.closeReason}
             </p>
           )}
+        </div>
 
-          <div className="mt-2.5 flex items-center gap-2">
-            {issue.status === 'closed' ? (
-              <button
-                type="button"
-                className="btn h-6 text-[11.5px]"
-                onClick={() =>
-                  reopen.mutate(
-                    { id: issue.id },
-                    {
-                      onSuccess: () => toast.push({ tone: 'ok', title: `Reopened ${issue.id}` }),
-                      onError: (err) => toast.error(`Could not reopen ${issue.id}`, err),
-                    },
-                  )
-                }
-              >
-                {reopen.isPending ? 'Reopening…' : 'Reopen'}
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="btn h-6 text-[11.5px]"
-                onClick={() => setClosing(true)}
-                title="bd close — a reason is required"
-              >
-                Close issue…
-              </button>
-            )}
-            {staleClaim && (
-              <button
-                type="button"
-                className="btn h-6 text-[11.5px]"
-                onClick={() => setReleasing(true)}
-                title="A stale claim: nothing written for over 24 hours. Set it back to open and clear the assignee."
-              >
-                release
-              </button>
-            )}
-            {mounted.issueActions.map((action) => (
-              <action.component key={action.id} project={project} issue={issue} />
-            ))}
-          </div>
-        </Section>
-
-        {issue.type === 'epic' && issue.health && (
+        {issue.due && issue.health && (
           <Section legend="Health">
             <div className="flex items-start gap-2.5">
               <InitiativeHealth health={issue.health} />
@@ -401,59 +486,6 @@ function SheetBody({
             </div>
           </Section>
         )}
-
-        <Section legend="Assignee">
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              className="flex items-center gap-2"
-              onClick={openMenu('assignee')}
-              title="Change assignee (a)"
-            >
-              <Assignee name={issue.assignee} size={20} />
-              <span className={clsx('text-[12.5px]', issue.assignee ? 'text-ink' : 'text-faint')}>
-                {issue.assignee || 'Unassigned'}
-              </span>
-            </button>
-            {issue.owner && issue.owner !== issue.assignee && (
-              <span className="text-[11.5px] text-faint">· owner {issue.owner}</span>
-            )}
-          </div>
-        </Section>
-
-        <Section legend="Labels">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {sortLabels(issue.labels, labelRules).map((label) => (
-              <button key={label} type="button" onClick={openMenu('labels')} title="Edit labels (l)">
-                <LabelChip label={label} />
-              </button>
-            ))}
-            <button
-              type="button"
-              className="chip"
-              data-tone="neutral"
-              data-outline="true"
-              onClick={openMenu('labels')}
-              title="Edit labels (l)"
-            >
-              + label
-            </button>
-          </div>
-        </Section>
-
-        <Section legend="Dates">
-          <dl className="grid grid-cols-2 gap-x-6 gap-y-1.5 text-[11.5px]">
-            <Fact term="created" value={relativeTime(issue.created)} title={absoluteTime(issue.created)} />
-            <Fact term="updated" value={relativeTime(issue.updated)} title={absoluteTime(issue.updated)} />
-            {issue.due && <Fact term="due" value={dateOnly(issue.due)} />}
-            {issue.deferUntil && <Fact term="deferred until" value={dateOnly(issue.deferUntil)} />}
-            {issue.closed && (
-              <Fact term="closed" value={relativeTime(issue.closed)} title={absoluteTime(issue.closed)} />
-            )}
-            {estimate && <Fact term="estimate" value={estimate} title={`${issue.estimate} minutes`} />}
-            <TimingFacts issue={issue} fetchedAt={fetchedAt} />
-          </dl>
-        </Section>
 
         {/* — Epic-as-brief ————————————————————————————————————————————
             The parent epic's description carries the shared brief (diagnostic
@@ -501,113 +533,133 @@ function SheetBody({
           )}
         </Section>
 
-        <Section legend="Acceptance">
-          {editing === 'acceptance' ? (
-            <div
-              onKeyDown={(event) => {
-                if (event.key === 'Escape') {
-                  event.preventDefault()
-                  event.stopPropagation()
-                  cancelEditor()
-                } else if (isSubmitEnter(event) && (event.metaKey || event.ctrlKey)) {
-                  event.preventDefault()
-                  saveAcceptance()
-                }
-              }}
-            >
-              <CriteriaEditor value={criteriaDraft} onChange={setCriteriaDraft} autoFocus />
-              <div className="mt-2 flex justify-end gap-1.5">
-                <button
-                  type="button"
-                  className="btn btn-quiet h-6 text-[11.5px]"
-                  onClick={cancelEditor}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  className="btn h-6 text-[11.5px]"
-                  aria-label="Save acceptance"
-                  onClick={saveAcceptance}
-                >
-                  Save
-                </button>
-              </div>
-              {confirmClear === 'acceptance' && (
-                <ClearConfirm
-                  field="acceptance"
-                  onClear={() => commitEditor('acceptance', '')}
-                  onKeepEditing={() => setConfirmClear(null)}
-                />
-              )}
-            </div>
-          ) : (
-            <div className="flex items-start gap-3">
-              <div className="min-w-0 flex-1">
-                {criteria.length === 0 ? (
-                  <span className="text-faint">—</span>
-                ) : (
-                  <ul className="space-y-1.5">
-                    {criteria.map((line, i) => (
-                      <li key={i} className="flex items-start gap-2.5">
-                        <span
-                          className="mt-[3px] h-3 w-3 shrink-0 rounded-full border border-line-strong"
-                          aria-hidden="true"
-                        />
-                        <span className="text-[12.5px] leading-[1.45] text-muted">{line}</span>
-                      </li>
-                    ))}
-                  </ul>
+        {shown('acceptance') && (
+          <Section legend="Acceptance">
+            {editing === 'acceptance' ? (
+              <div
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape') {
+                    event.preventDefault()
+                    event.stopPropagation()
+                    cancelEditor()
+                  } else if (isSubmitEnter(event) && (event.metaKey || event.ctrlKey)) {
+                    event.preventDefault()
+                    saveAcceptance()
+                  }
+                }}
+              >
+                <CriteriaEditor value={criteriaDraft} onChange={setCriteriaDraft} autoFocus />
+                <div className="mt-2 flex justify-end gap-1.5">
+                  <button
+                    type="button"
+                    className="btn btn-quiet h-6 text-[11.5px]"
+                    onClick={cancelEditor}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    className="btn h-6 text-[11.5px]"
+                    aria-label="Save acceptance"
+                    onClick={saveAcceptance}
+                  >
+                    Save
+                  </button>
+                </div>
+                {confirmClear === 'acceptance' && (
+                  <ClearConfirm
+                    field="acceptance"
+                    onClear={() => commitEditor('acceptance', '')}
+                    onKeepEditing={() => setConfirmClear(null)}
+                  />
                 )}
               </div>
-              <ProseEditButton field="acceptance" onEdit={openEditor} />
-            </div>
-          )}
-        </Section>
-
-        <Section legend="Design">
-          {editing === 'design' ? (
-            <ProseTextEditor
-              field="design"
-              value={draft}
-              onChange={setDraft}
-              onSave={() => saveEditor('design')}
-              onCancel={cancelEditor}
-              confirmClear={confirmClear === 'design'}
-              onKeepEditing={() => setConfirmClear(null)}
-              onClear={() => commitEditor('design', '')}
-            />
-          ) : (
-            <div className="flex items-start gap-3">
-              <div className="min-w-0 flex-1">
-                <FoldedProse value={issue.design} />
+            ) : (
+              <div className="flex items-start gap-3">
+                <ul className="min-w-0 flex-1 space-y-1.5">
+                  {criteria.map((line, i) => (
+                    <li key={i} className="flex items-start gap-2.5">
+                      <span
+                        className="mt-[3px] h-3 w-3 shrink-0 rounded-full border border-line-strong"
+                        aria-hidden="true"
+                      />
+                      <span className="text-[12.5px] leading-[1.45] text-muted">{line}</span>
+                    </li>
+                  ))}
+                </ul>
+                <ProseEditButton field="acceptance" onEdit={openEditor} />
               </div>
-              <ProseEditButton field="design" onEdit={openEditor} />
-            </div>
-          )}
-        </Section>
+            )}
+          </Section>
+        )}
 
-        <Section legend="Notes">
-          {editing === 'notes' ? (
-            <ProseTextEditor
-              field="notes"
-              value={draft}
-              onChange={setDraft}
-              onSave={() => saveEditor('notes')}
-              onCancel={cancelEditor}
-              confirmClear={confirmClear === 'notes'}
-              onKeepEditing={() => setConfirmClear(null)}
-              onClear={() => commitEditor('notes', '')}
-            />
-          ) : (
-            <div className="flex items-start gap-3">
-              <div className="min-w-0 flex-1">
-                <FoldedProse value={issue.notes} />
+        {shown('design') && (
+          <Section legend="Design">
+            {editing === 'design' ? (
+              <ProseTextEditor
+                field="design"
+                value={draft}
+                onChange={setDraft}
+                onSave={() => saveEditor('design')}
+                onCancel={cancelEditor}
+                confirmClear={confirmClear === 'design'}
+                onKeepEditing={() => setConfirmClear(null)}
+                onClear={() => commitEditor('design', '')}
+              />
+            ) : (
+              <div className="flex items-start gap-3">
+                <div className="min-w-0 flex-1">
+                  <FoldedProse value={issue.design} />
+                </div>
+                <ProseEditButton field="design" onEdit={openEditor} />
               </div>
-              <ProseEditButton field="notes" onEdit={openEditor} />
+            )}
+          </Section>
+        )}
+
+        {shown('notes') && (
+          <Section legend="Notes">
+            {editing === 'notes' ? (
+              <ProseTextEditor
+                field="notes"
+                value={draft}
+                onChange={setDraft}
+                onSave={() => saveEditor('notes')}
+                onCancel={cancelEditor}
+                confirmClear={confirmClear === 'notes'}
+                onKeepEditing={() => setConfirmClear(null)}
+                onClear={() => commitEditor('notes', '')}
+              />
+            ) : (
+              <div className="flex items-start gap-3">
+                <div className="min-w-0 flex-1">
+                  <FoldedProse value={issue.notes} />
+                </div>
+                <ProseEditButton field="notes" onEdit={openEditor} />
+              </div>
+            )}
+          </Section>
+        )}
+
+        {folded.length > 0 && (
+          <div className="border-t border-line px-5 py-2.5">
+            <div className="flex items-center gap-1.5" data-empty-fields="">
+              {folded.map((field) => (
+                <button
+                  key={field}
+                  type="button"
+                  className="chip"
+                  data-tone="neutral"
+                  data-outline="true"
+                  title={`Add ${field === 'acceptance' ? 'acceptance criteria' : field}`}
+                  onClick={() => openEditor(field)}
+                >
+                  + {field}
+                </button>
+              ))}
             </div>
-          )}
-        </Section>
+          </div>
+        )}
 
         {/* — Children rollup ——————————————————————————————————————————— */}
         {deps.children.length > 0 && (
@@ -677,17 +729,7 @@ function SheetBody({
           <CommentComposer project={project} id={issue.id} />
         </Section>
 
-        {issue.events.length > 0 && (
-          <Section legend="History">
-            <ol className="space-y-1">
-              {[...issue.events]
-                .sort((a, b) => Date.parse(b.created) - Date.parse(a.created))
-                .map((e, i) => (
-                  <EventRow key={`${e.type}-${e.created}-${i}`} event={e} />
-                ))}
-            </ol>
-          </Section>
-        )}
+        {issue.events.length > 0 && <History events={issue.events} />}
 
         <div className="h-8" />
       </div>
@@ -899,37 +941,6 @@ function ProseEditButton({
 }
 
 
-/**
- * Time in status, time taken and attempts, from the server's timing summary.
- * The time in status is taken when the panel renders, which every refetch of
- * the detail does (`fetchedAt` changes); nothing ticks it in between.
- */
-function TimingFacts({ issue, fetchedAt }: { issue: Detail; fetchedAt: number }) {
-  const { statusSince, firstStartedAt, closedAt, attempts } = issue.timing
-  const held = timeInStatus(issue, Math.max(Date.now(), fetchedAt))
-  const took = timeTaken(issue)
-  return (
-    <>
-      {held && statusSince && <Fact term="in status" value={held} title={absoluteTime(statusSince)} />}
-      {took && firstStartedAt && closedAt && (
-        <Fact term="took" value={took} title={`${absoluteTime(firstStartedAt)} → ${absoluteTime(closedAt)}`} />
-      )}
-      {attempts >= 2 && <Fact term="attempts" value={String(attempts)} />}
-    </>
-  )
-}
-
-function Fact({ term, value, title }: { term: string; value: string; title?: string }) {
-  return (
-    <div className="flex items-baseline gap-2">
-      <dt className="w-[86px] shrink-0 text-faint">{term}</dt>
-      <dd className="mono text-muted" title={title}>
-        {value}
-      </dd>
-    </div>
-  )
-}
-
 function RefList({
   refs,
   onNavigate,
@@ -955,7 +966,7 @@ function RefList({
           >
             <StatusDot status={ref.status} />
             <PriorityBadge priority={ref.priority} />
-            <span className="mono w-[70px] shrink-0 truncate text-[10.5px] text-faint">
+            <span className="mono min-w-[70px] shrink-0 text-[10.5px] whitespace-nowrap text-faint">
               {ref.id}
             </span>
             <span
@@ -1009,4 +1020,61 @@ function EventRow({ event }: { event: IssueEvent }) {
       </span>
     </li>
   )
+}
+
+function History({ events }: { events: IssueEvent[] }) {
+  const [open, setOpen] = useState(false)
+  const listId = useId()
+  const sorted = [...events].sort((a, b) => Date.parse(b.created) - Date.parse(a.created))
+  return (
+    <section className="border-t border-line px-5 py-3.5">
+      <button
+        type="button"
+        className="flex items-baseline gap-1.5 text-[11.5px] text-faint hover:text-muted"
+        aria-expanded={open}
+        aria-controls={listId}
+        onClick={() => setOpen(!open)}
+      >
+        <span className="legend">History</span>
+        <span>{` · ${events.length} ${events.length === 1 ? 'event' : 'events'}`}</span>
+        <span aria-hidden="true">{open ? '▾' : '▸'}</span>
+      </button>
+      {open && (
+        <ol id={listId} className="mt-2.5 space-y-1">
+          {sorted.map((e, i) => (
+            <EventRow key={`${e.type}-${e.created}-${i}`} event={e} />
+          ))}
+        </ol>
+      )}
+    </section>
+  )
+}
+
+function Readiness({ issue, now }: { issue: Detail; now: number }) {
+  const blockers = openBlockerCount(issue)
+  if (blockers > 0) {
+    return (
+      <span className="chip" data-tone="danger" data-solid="true">
+        blocked by {blockers}
+      </span>
+    )
+  }
+  if (issue.status !== 'open') return null
+  if (issue.ready) {
+    return (
+      <span className="chip" data-tone="accent">
+        ready
+      </span>
+    )
+  }
+  if (deferShownAsReadiness(issue, now)) return <DeferredChip issue={issue} />
+  return (
+    <span className="chip" data-tone="neutral" title="bd does not list it as ready, and no open blocker of its own is listed">
+      not ready
+    </span>
+  )
+}
+
+function deferShownAsReadiness(issue: Detail, now: number): boolean {
+  return issue.status === 'open' && openBlockerCount(issue) === 0 && notReadyReason(issue, now) === 'deferred'
 }

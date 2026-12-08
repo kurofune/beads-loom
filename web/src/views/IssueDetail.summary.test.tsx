@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { IssueDetail as Detail, IssueRef, IssueTiming } from '@/api/types'
-import { absoluteTime } from '@/lib/time'
+import { exactTime } from '@/lib/time'
 import { DJINN, testProject } from '@/test/projects'
 import { renderWithProjects, until, type Rendered } from '@/test/render'
 import { IssueDetail } from './IssueDetail'
@@ -110,10 +110,6 @@ function sectionByLegend(legend: string): HTMLElement {
   return found
 }
 
-function dateFact(term: string): string | null {
-  const dt = [...sectionByLegend('Dates').querySelectorAll('dt')].find((candidate) => candidate.textContent === term)
-  return dt?.nextElementSibling?.textContent ?? null
-}
 
 const inProgress = (over: Partial<IssueTiming> = {}) =>
   bead({
@@ -127,7 +123,7 @@ const inProgress = (over: Partial<IssueTiming> = {}) =>
     },
   })
 
-it('shows every part of an in-progress ticket in order, under the title and above Status', async () => {
+it('shows every part of an in-progress ticket in order, under the title and above the field chips', async () => {
   await open(inProgress(), commits(3))
   await until(() => part('commits') !== null)
 
@@ -135,21 +131,24 @@ it('shows every part of an in-progress ticket in order, under the title and abov
 
   const line = summary()!
   const title = document.querySelector('h2')!
-  const status = sectionByLegend('Status')
+  const status = document.querySelector('[data-sheet-fields]')!
   expect(title.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   expect(line.compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   expect(line.className).toContain('text-muted')
   expect(line.querySelectorAll('button, a, input, [role="menu"]')).toHaveLength(0)
 })
 
-it('agrees with the Dates and Commits sections and makes no second commits request', async () => {
+it('carries the exact times in one tooltip, agrees with Commits and makes no second commits request', async () => {
   await open(inProgress(), commits(3))
   await until(() => part('commits') !== null && document.querySelectorAll('[aria-expanded]').length === 3)
 
-  expect(part('status')?.textContent).toBe(`in progress ${dateFact('in status')}`)
-  expect(part('attempts')?.textContent).toBe(`${dateFact('attempts')} attempts`)
-  expect(part('activity')?.textContent).toBe(`last activity ${dateFact('updated')} ago`)
-  expect(part('activity')?.getAttribute('title')).toBe(absoluteTime('2026-10-05T11:00:00Z'))
+  expect(summary()?.getAttribute('title')?.split('\n')).toEqual([
+    `created ${exactTime(bead().created)}`,
+    `updated ${exactTime('2026-10-05T11:00:00Z')}`,
+    `started ${exactTime('2026-10-02T09:00:00Z')}`,
+    `in status since ${exactTime('2026-10-05T09:48:00Z')}`,
+  ])
+  expect(summary()?.querySelectorAll('[title]')).toHaveLength(0)
   expect(sectionByLegend('Commits').querySelectorAll('li')).toHaveLength(3)
   expect(view!.requests.filter((path) => path === COMMITS_URL)).toHaveLength(1)
 })
@@ -167,8 +166,7 @@ it('shows closed and took for a closed ticket, and no blocked by', async () => {
 
   expect(summaryText()).toBe('closed 20h ago · took 25h 05m · last activity 20h ago · 1 commit')
   expect(summaryText()).not.toContain('blocked by')
-  expect(part('took')?.textContent).toBe(`took ${dateFact('took')}`)
-  expect(part('closed')?.textContent).toBe(`closed ${dateFact('closed')} ago`)
+  expect(summary()?.getAttribute('title')).toContain(`closed ${exactTime('2026-10-04T15:30:00Z')}`)
 })
 
 it('shows only status and last activity with one attempt, no blockers and no git', async () => {
