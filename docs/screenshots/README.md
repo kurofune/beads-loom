@@ -12,6 +12,36 @@ real `bd`, real Dolt. Nothing here is a mock or a mockup.
 | `detail-panel.png` | `djinn` (real) | 1400 @1.5x | AC checklist, design, notes, children rollup, discovered-from, evidence 4/4 |
 | `runs-dashboard.png` | `djinn` (real) | 1400 @1.5x | Spend, worker slots, per-bead timeline with the formula chain, log pane |
 
+## Folders
+
+One folder per bead, holding the shots its change was reviewed on. The ones
+with a section below say how they were captured.
+
+| Folder | Shows |
+|---|---|
+| `lm-0dt/` | The Work view leading with what shipped, and a project opening on it |
+| `lm-25m/` | The bead sheet leading with the blocker, the outcome or the children, for each kind of bead |
+| `lm-46m/` | Now when most working tickets are stale: In work keeps the live ones, Stale claims in view |
+| `lm-811/` | A stale-claims row on Now with Close beside Release, its dialog and its focus states |
+| `lm-85b/` | Now's Shipped section: what closed since the owner last reviewed |
+| `lm-8ur1/` | Asked of you on Now with a Reply box open under a bead that asks for the owner |
+| `lm-9qiv/` | A Board card in progress showing its lease only because the lease is held |
+| `lm-ahl/` | The review mark kept per project: Now and Work after marking, the browser fallback, failed reads |
+| `lm-b3r/` | Board, Work and the bead sheet before and after Loom read when a bead was claimed and last worked on |
+| `lm-bi3/` | A bead opening over Now, Now walked by keyboard, and No epic leading Work |
+| `lm-e7s/` | The Memories view using the window's width |
+| `lm-g1u0/` | The tab row without Initiatives, and Initiatives reached from Work's Epics table link |
+| `lm-gqp/` | Board, Work and Now marking each working bead active, quiet or stale |
+| `lm-h81/` | The selected-state treatment of tabs, toggles and chips in all six themes |
+| `lm-oma/` | Backlog's ready filter, one "not counted" on Now, and Settings without contributor notes |
+| `lm-pbt6/` | The Issues tab with its List and Board toggle, each selected |
+| `lm-pmk/` | The sidebar grouped by activity, and Initiatives dropping columns no epic uses |
+| `lm-rsg1/` | Now's Stale claims folded one line per project |
+| `lm-tmlb/` | The bead sheet's header with the previous and next shipped bead controls |
+| `lm-u94/` | The bead sheet's compact header and folded empty fields, wide and narrow |
+| `lm-wsu/` | The sweep answering on an embedded-Dolt project |
+| `lm-z64/` | The command palette: recent first on an empty query, and a pasted bead id found from Now |
+
 ## Two deliberate departures from the original note here
 
 **The board is 1940 px, not ~1400.** Columns are a fixed 268 px and the seeded

@@ -37,9 +37,26 @@ Pointers only. The source file always beats this map.
 | `internal/sweep/` | Untracked-commit reconciliation |
 | `internal/updates/` | Initiative target/nudge logic |
 | `internal/loomtest/livedolt/` | The one live-environment test gate |
-| `web/src/views/` | Work, Backlog, Board, Detail, Runs, Now, Graph, Settings |
+| `web/src/views/` | Work, Initiatives, Backlog (List), Board, IssueDetail (the bead sheet), Now, Graph, Memories, Sweep, Settings |
 | `web/src/api/` | Typed client, TanStack Query hooks, SSE wiring |
 | `web/src/keyboard/` | Shortcut registry + cheat sheet |
+| `web/src/integrations/` | The integration seam; `djinn/` is the one integration (Runs, staging, Summon) |
+
+## Where the product's parts live
+
+| Part | Files |
+|---|---|
+| Tab row, Sweep link | `web/src/components/TopBar.tsx`, `web/src/lib/views.ts` (core views, home view, Issues List \| Board) |
+| Work view | `web/src/views/WorkView.tsx`, `web/src/lib/work.ts` (epic blocks), `web/src/lib/shipped.ts`, `web/src/components/ShippedRow.tsx` |
+| Now | `web/src/views/NowView.tsx` (the four sections), `web/src/views/nowSections.ts`, `web/src/lib/now-walk.ts` (keyboard), `internal/queries/now.go` |
+| Now: Asked of you | `web/src/components/AnswerAsk.tsx`, `web/src/api/human.ts`; `internal/httpapi/writes.go` → `bd human respond` / `dismiss` (`internal/bdexec/client.go`) |
+| Now: Shipped | `web/src/views/NowShipped.tsx`, `internal/httpapi/shipped.go`, `internal/queries/shipped.go` |
+| Now: In work, Stale claims | `web/src/views/NowView.tsx`, `web/src/lib/stale-groups.ts` (folded by project), `web/src/components/StaleClaimActions.tsx` |
+| Review mark | `internal/queries/reviewed.go` (`loom.reviewed-at` in bd kv), `internal/httpapi/reviewed.go`, `web/src/components/MarkReviewedButton.tsx` |
+| Liveness mark | `internal/queries/activity.go` (`JudgeActivity`, leases), `web/src/lib/activity.ts`, `web/src/components/ActivityMark.tsx` |
+| Bead sheet | `web/src/views/IssueDetail.tsx`, `web/src/lib/sheetOrder.ts` (section order), `web/src/components/TicketSummary.tsx` (header line), `web/src/lib/shipped-walk.ts` (next/previous shipped) |
+| Command palette | `web/src/components/CommandPalette.tsx`, `web/src/lib/palette.ts` |
+| Text size | `web/src/lib/text-size.ts`, `web/src/lib/ui-scale-css.ts`, `web/src/views/SettingsView.tsx` |
 
 ## Other docs
 

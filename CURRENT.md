@@ -2,7 +2,33 @@
 
 **Mode:** post-launch.
 **Goal:** keep Loom working for any beads user: public CI green, review follow-ups worked down.
-**Last change:** lm-oma: Backlog's ready count toggles a ready-only filter shown pressed; the sidebar's project number is `health.notClosed` (every bead not closed — `open` counts status open only) and its coloured numbers share one tooltip; the sidebar's auto badge and Settings' theme contributor notes are gone; Now states projects not counted once, in its header, merging /now's and /shipped's skipped lists, and opens them with reasons.
+**Last change:** the council plan landed (lm-0dt through lm-rsg1, last lm-rsg1: Now folds stale claims by project). The product it left is below.
+
+## Product
+
+- A project opens on **Work**: what shipped since the review mark leads, then
+  each epic's work in progress, ready next and waits-on. Its Epics table link
+  opens Initiatives, which has no tab.
+- Core tab row: Work, Issues (a List | Board toggle, last one used per
+  project), Graph, Memories; Sweep is a link at the end. A project where the
+  djinn integration mounts gets its Runs tab between Issues and Graph.
+- **Now**: Asked of you (a bead that asks for the owner gets Reply and Dismiss,
+  through `bd human respond` / `bd human dismiss`), Shipped, In work (live work
+  only), and Stale claims folded one line per project that opens to its rows,
+  each with Release and Close.
+- Liveness: Board, Work and Now mark each working bead active, quiet or stale
+  from its last write (active inside 2h, stale past 24h). A held lease also
+  reads active, and a lease shows only while held, never as expired.
+- Review mark: Mark reviewed moves a per-project mark kept in that project's
+  `bd kv` (`loom.reviewed-at`), forward only. The old browser marker is read
+  until a project is marked.
+- Bead sheet: compact header; leads with the open blocker, the outcome, or the
+  children by state; empty fields fold into one row; opened from a Shipped
+  list, it steps to the next and previous shipped bead (`j`/`k`).
+- Command palette: New issue on every view of a reachable project; projects
+  in sidebar order, reachable first; a bead id is found in any reachable
+  project by its prefix.
+- Text size is a setting (Compact, Comfortable, Large).
 
 ## State
 
