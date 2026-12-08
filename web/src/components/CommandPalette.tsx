@@ -87,10 +87,8 @@ export function CommandPalette({
   const scope = issueScope(debounced, project, prefixes)
   const search = useIssueSearch(textSearchProject(scope), debounced)
   const lookup = useIdLookup(idLookupProjects(scope), debounced)
-  const found = lookup.hits.filter(
-    (h) => namesBead(scope, debounced, h.issue.id) && namesBead(shownScope, query, h.issue.id),
-  )
   const stale = debounced !== query || search.stale
+  const found = debounced === query ? lookup.hits.filter((h) => namesBead(scope, query, h.issue.id)) : []
   const idTyped = shownScope.kind === 'prefix' || shownScope.kind === 'exact'
   const recent = useRecentIssues(project)
 
@@ -99,7 +97,7 @@ export function CommandPalette({
     ...issueActions({
       issues: stale && idTyped ? [] : search.issues,
       stale,
-      recent,
+      recent: idTyped ? [] : recent,
       found,
       currentProject: project,
       goIssue,

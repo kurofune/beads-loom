@@ -45,6 +45,10 @@ describe('fuzzyMatch', () => {
     expect(prefix).toBeGreaterThan(scattered)
   })
 
+  it('ranks a parent id typed exactly above its child, whatever the word starts add (lm-2zwi)', () => {
+    expect(fuzzyMatch('bp-dbw.2', 'bp-dbw.2')!.score).toBeGreaterThan(fuzzyMatch('bp-dbw.2', 'bp-dbw.2.29')!.score)
+  })
+
   it('rewards word starts, so "bw" finds "Board writes"', () => {
     const boundary = fuzzyMatch('bw', 'board writes')!.score
     const mid = fuzzyMatch('bw', 'abcdbwxyz')!.score

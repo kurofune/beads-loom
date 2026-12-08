@@ -378,6 +378,64 @@ describe('CommandPalette bead ids across projects (lm-z64)', () => {
     expect(goIssue).not.toHaveBeenCalled()
   })
 
+  it('never opens the child when its id is replaced by the parent id before the lookup settles (lm-2zwi)', async () => {
+    const PARENT = 'bp-dbw.2'
+    issues.mockImplementation(async (p, filter) => {
+      const q = (filter?.q ?? '').toLowerCase()
+      const family = [issue(PASTED, 'The child'), issue(PARENT, 'The parent')]
+      const hits = p === 'bp' ? family.filter((i) => i.id.startsWith(q)) : []
+      return { issues: hits, total: hits.length }
+    })
+    const goIssue = vi.fn()
+    render('', { projects, goIssue })
+    await prefixesKnown()
+    type(PASTED)
+    await settle(() => rows().some((r) => r.includes(PASTED)), PASTED)
+
+    type(PARENT)
+    const input = container.querySelector('input')!
+    const enter = () =>
+      act(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+    expect(rows().some((r) => r.includes(PASTED))).toBe(false)
+    enter()
+    expect(goIssue).not.toHaveBeenCalled()
+
+    await settle(() => rows().some((r) => r.includes('The parent')), PARENT)
+    enter()
+    expect(goIssue).toHaveBeenCalledTimes(1)
+    expect(goIssue).toHaveBeenCalledWith(PARENT, 'bp')
+  })
+
+  it('never opens a recently opened child when its id is replaced by the parent id (lm-2zwi)', async () => {
+    const PARENT = 'bp-dbw.2'
+    sessionStorage.setItem('loom.recent.bp', JSON.stringify([{ id: PASTED, title: 'The child' }]))
+    issues.mockImplementation(async (p, filter) => {
+      const q = (filter?.q ?? '').toLowerCase()
+      const family = [issue(PASTED, 'The child'), issue(PARENT, 'The parent')]
+      const hits = p === 'bp' ? family.filter((i) => i.id.startsWith(q)) : []
+      return { issues: hits, total: hits.length }
+    })
+    const goIssue = vi.fn()
+    render('bp', { projects, goIssue })
+    await prefixesKnown()
+    type(PASTED)
+    await settle(() => rows().some((r) => r.includes(PASTED)), PASTED)
+
+    type(PARENT)
+    const input = container.querySelector('input')!
+    const enter = () =>
+      act(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+    expect(rows().some((r) => r.includes(PASTED))).toBe(false)
+    enter()
+    expect(goIssue).not.toHaveBeenCalled()
+
+    await settle(() => rows().some((r) => r.includes('The parent')), PARENT)
+    expect(rows()[0]).toContain('The parent')
+    enter()
+    expect(goIssue).toHaveBeenCalledTimes(1)
+    expect(goIssue).toHaveBeenCalledWith(PARENT)
+  })
+
   it('never runs a text search row for a pasted id it does not name', async () => {
     issues.mockImplementation(async (p, filter) =>
       p === 'scale' && filter?.q === 'kanban'
