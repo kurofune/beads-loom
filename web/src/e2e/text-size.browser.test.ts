@@ -13,6 +13,8 @@
  *
  * Without the browser the suite skips, naming the command that installs it.
  */
+import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createServer, type InlineConfig, type ViteDevServer } from 'vite'
@@ -202,6 +204,130 @@ async function withPage<T>(path: string, opts: OpenOptions, fn: (page: Page) => 
     return await fn(page)
   } finally {
     await context.close()
+  }
+}
+
+/**
+ * Archivo at its own wider widths, from the width-axis file the app's font
+ * package ships (the app loads only the weight-axis file). The same file on
+ * every platform, so no installed font decides what the test draws in.
+ *
+ * Expanded, 125%, draws every name wider than the app's font. 102.75% puts
+ * djinn-worker-2000 just past the Compact cell's edge, by under half a pixel,
+ * where a whole-pixel check reads a cut name as fitting. Where Chromium places
+ * glyphs on whole pixels (Linux CI), Archivo at 100% lands there already, and
+ * 102.75% rounds to the same widths. (Chromium keeps font-stretch in quarter
+ * percents.)
+ */
+const WIDER_FONTS = [
+  { name: 'Archivo Expanded', stretch: '125%' },
+  { name: 'Archivo at 102.75% width', stretch: '102.75%' },
+] as const
+
+type TestFont = (typeof WIDER_FONTS)[number]
+
+const ARCHIVO_WIDTHS = readFileSync(
+  createRequire(import.meta.url).resolve('@fontsource-variable/archivo/files/archivo-latin-wdth-normal.woff2'),
+).toString('base64')
+
+/** The page draws in `font`; null keeps the app's own. */
+async function useSansFont(page: Page, font: TestFont | null) {
+  await page.evaluate(
+    async ([file, stretch]) => {
+      const root = document.documentElement.style
+      if (!stretch) {
+        root.removeProperty('--font-sans')
+        root.removeProperty('font-stretch')
+        return
+      }
+      if (![...document.fonts].some((face) => face.family === 'Archivo Widths')) {
+        const bytes = Uint8Array.from(atob(file), (c) => c.charCodeAt(0))
+        document.fonts.add(await new FontFace('Archivo Widths', bytes, { weight: '100 900', stretch: '62% 125%' }).load())
+      }
+      root.setProperty('--font-sans', '"Archivo Widths"')
+      root.setProperty('font-stretch', stretch)
+    },
+    [ARCHIVO_WIDTHS, font?.stretch ?? null] as const,
+  )
+}
+
+/**
+ * Each Initiatives row's Assignee cell holding `name`: the width of the name,
+ * and whether all of it lies inside the cell's content box, where the browser
+ * draws it without an ellipsis.
+ *
+ * Measured in layout's own fractional units, never with scrollWidth and
+ * clientWidth: those round to whole pixels. The Compact cell is 112px, so they
+ * read a name cut by up to half a pixel as fitting; the Comfortable cell is
+ * 129.22px, which rounds down, so there they read one cut by 0.28px as cut. The
+ * box is read from a probe as wide as it, not from the computed padding, whose
+ * serialization is rounded too.
+ */
+const assigneeCells = (page: Page, name: string) =>
+  page.evaluate((text) => {
+    const header = document.querySelector('[role="row"]')!
+    const column = [...header.children].findIndex((el) => el.textContent?.trim().startsWith('Assignee'))
+    const rows = [...document.querySelectorAll('[role="row"]')].slice(1)
+    return rows.map((row) => {
+      const cell = row.children[column] as HTMLElement
+      const probe = document.createElement('span')
+      probe.style.cssText = 'display: inline-block; width: 100%'
+      cell.replaceChildren(probe)
+      const box = probe.getBoundingClientRect()
+      cell.textContent = text
+      const range = document.createRange()
+      range.selectNodeContents(cell)
+      const run = range.getBoundingClientRect()
+      return { width: run.width, fits: run.left >= box.left && run.right <= box.right }
+    })
+  }, name)
+
+const assigneeFits = async (page: Page, name: string) => (await assigneeCells(page, name)).map((cell) => cell.fits)
+
+/** `djinn-worker-2`, `djinn-worker-20`, … through `last`. */
+const workerNamesUpTo = (last: string) =>
+  Array.from({ length: last.length - 'djinn-worker-2'.length + 1 }, (_, i) => 'djinn-worker-2' + '0'.repeat(i))
+
+/**
+ * In each font, the longest worker name the Compact cell shows whole, today's
+ * stylesheet: `first`, which must fit, with zeros added while it still does;
+ * and how wide the font draws `first`.
+ */
+async function longestAssignees(fonts: readonly (TestFont | null)[], first: string) {
+  return withPage(VIEWS.initiatives, { size: 'compact', server: baseline }, async (page) => {
+    const found: { longest: string; width: number }[] = []
+    for (const font of fonts) {
+      await useSansFont(page, font)
+      const cells = await assigneeCells(page, first)
+      expect(cells.length, `${font?.name}`).toBeGreaterThan(0)
+      expect(cells.map((cell) => cell.fits), `compact ${font?.name ?? ''} ${first}`).not.toContain(false)
+      let longest = first
+      while ((await assigneeFits(page, `${longest}0`)).every(Boolean)) longest += '0'
+      found.push({ longest, width: cells[0]!.width })
+    }
+    return found
+  })
+}
+
+/** In each font, every one of its names shows whole at Compact, both stylesheets, and at Comfortable, in a light and a dark theme. */
+async function expectAssigneesInFull(fonts: readonly (TestFont | null)[], names: readonly (readonly string[])[]) {
+  for (const [size, server] of [
+    ['compact', baseline],
+    ['compact', scaled],
+    ['comfortable', scaled],
+  ] as const) {
+    for (const theme of [LIGHT, DARK]) {
+      await withPage(VIEWS.initiatives, { size, server, theme }, async (page) => {
+        for (const [i, font] of fonts.entries()) {
+          await useSansFont(page, font)
+          for (const name of names[i]!) {
+            const cells = await assigneeFits(page, name)
+            expect(cells.length, size).toBeGreaterThan(0)
+            expect(cells, `${size} ${theme}${font ? ` ${font.name}` : ''} ${name}`).not.toContain(false)
+          }
+        }
+      })
+    }
   }
 }
 
@@ -617,43 +743,18 @@ describe('Initiatives on a 1440px window', () => {
   }, TIMEOUT)
 
   test('the Assignee column shows in full, at Comfortable, every name that fits it at Compact: djinn-worker-2, djinn-worker-20 and the longest', async () => {
-    /** Each row's Assignee cell holding `name`: does it fit? */
-    const fits = (page: Page, name: string) =>
-      page.evaluate((text) => {
-        const header = document.querySelector('[role="row"]')!
-        const column = [...header.children].findIndex((el) => el.textContent?.trim().startsWith('Assignee'))
-        const rows = [...document.querySelectorAll('[role="row"]')].slice(1)
-        return rows.map((row) => {
-          const cell = row.children[column] as HTMLElement
-          cell.textContent = text
-          return cell.scrollWidth <= cell.clientWidth
-        })
-      }, name)
-
-    // The longest worker name the Compact cell shows whole, today's stylesheet.
-    const longest = await withPage(VIEWS.initiatives, { size: 'compact', server: baseline }, async (page) => {
-      let name = 'djinn-worker-20'
-      expect(await fits(page, name)).not.toContain(false)
-      while ((await fits(page, `${name}0`)).every(Boolean)) name += '0'
-      return name
-    })
+    const longest = (await longestAssignees([null], 'djinn-worker-20'))[0]!.longest
     expect(longest.length).toBeGreaterThan('djinn-worker-20'.length)
+    await expectAssigneesInFull([null], [['djinn-worker-2', 'djinn-worker-20', longest]])
+  }, 300_000)
 
-    for (const [size, server] of [
-      ['compact', baseline],
-      ['compact', scaled],
-      ['comfortable', scaled],
-    ] as const) {
-      for (const theme of [LIGHT, DARK]) {
-        await withPage(VIEWS.initiatives, { size, server, theme }, async (page) => {
-          for (const name of ['djinn-worker-2', 'djinn-worker-20', longest]) {
-            const cells = await fits(page, name)
-            expect(cells.length, size).toBeGreaterThan(0)
-            expect(cells, `${size} ${theme} ${name}`).not.toContain(false)
-          }
-        })
-      }
+  test(`the Assignee column shows in full, at Comfortable, every name that fits it at Compact, in fonts wider than the app's: ${WIDER_FONTS.map((font) => font.name).join(' and ')}`, async () => {
+    const [app, ...wider] = await longestAssignees([null, ...WIDER_FONTS], 'djinn-worker-2')
+    for (const [i, font] of WIDER_FONTS.entries()) {
+      expect(wider[i]!.width, `${font.name} draws djinn-worker-2`).toBeGreaterThanOrEqual(app!.width)
     }
+    expect(wider[0]!.width, `${WIDER_FONTS[0].name} draws djinn-worker-2 wider than the app's font`).toBeGreaterThan(app!.width)
+    await expectAssigneesInFull(WIDER_FONTS, wider.map(({ longest }) => workerNamesUpTo(longest)))
   }, 300_000)
 })
 
