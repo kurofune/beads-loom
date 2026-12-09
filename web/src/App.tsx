@@ -14,6 +14,7 @@ import { useProjects } from '@/api/hooks'
 import { Sidebar } from '@/components/Sidebar'
 import { CheatSheet } from '@/components/CheatSheet'
 import { CommandPalette } from '@/components/CommandPalette'
+import { ProjectQuickCreate } from '@/components/QuickCreate'
 import { ToastProvider } from '@/components/Toast'
 import { LiveProvider } from '@/components/Live'
 import { LabelRulesProvider } from '@/components/labels'
@@ -25,16 +26,26 @@ import { BoardView } from '@/views/BoardView'
 import { NowView } from '@/views/NowView'
 import { GraphView } from '@/views/GraphView'
 import { SettingsView } from '@/views/SettingsView'
+import { MemoriesView } from '@/views/MemoriesView'
 import { SweepView } from '@/views/SweepView'
+import { WorkView } from '@/views/WorkView'
+import { OverlayOpen } from '@/keyboard/overlay'
 import { useShortcuts } from '@/keyboard/useShortcuts'
 import { buildActions } from '@/lib/palette'
 import { useSavedViews } from '@/components/SavedViews'
 import { describeView } from '@/lib/saved-views'
-import { applyTheme, currentTheme, nextTheme, type ThemeId } from '@/lib/theme'
-import { resolveStartProject } from '@/lib/settings'
+import { applyTheme, currentTheme, nextTheme, paintTheme, type ThemeId } from '@/lib/theme'
+import { routerBasename } from '@/lib/basename'
 import { applyProjectOrder, moveProject, projectOrder, setProjectOrder } from '@/lib/project-order'
-import { portableView, type ViewKind } from '@/lib/views'
-import { commandActions, IntegrationRoots, IntegrationRoutes, useIntegrations, useViewPaths } from '@/integrations'
+import { HOME_VIEW, nowIssuePath, portableView, projectHome, type ViewKind } from '@/lib/views'
+import {
+  commandActions,
+  IntegrationRoots,
+  IntegrationRoutes,
+  routeProject,
+  useIntegrations,
+  useViewPaths,
+} from '@/integrations'
 import type { ShortcutHandlers } from '@/keyboard/registry'
 
 const queryClient = new QueryClient({
@@ -49,6 +60,9 @@ const queryClient = new QueryClient({
 
 export type { ViewKind }
 
+/** Views that open a ticket's sheet over themselves; any other opens it over the backlog. */
+const SHEET_VIEWS = new Set<ViewKind>(['work', 'initiatives', 'board'])
+
 /**
  * Which project and view the URL is on. One parser, so the sidebar, the palette
  * and the shortcuts all agree on "where am I" — and so switching projects can
@@ -56,13 +70,12 @@ export type { ViewKind }
  */
 function useRoute(): { project: string; view: ViewKind } {
   const { pathname } = useLocation()
-  const [, project = '', segment = ''] = pathname.split('/')
+  const [, first = '', segment = ''] = pathname.split('/')
+  const project = routeProject(pathname)
+  if (!project) return { project, view: first === 'now' ? 'now' : HOME_VIEW }
   // `issue` is the backlog's detail route; any other segment is a view, core or
   // contributed. An unknown one renders the not-found view, not the backlog.
-  return {
-    project: decodeURIComponent(project),
-    view: segment === '' || segment === 'issue' ? 'backlog' : decodeURIComponent(segment),
-  }
+  return { project, view: segment === 'issue' ? 'backlog' : decodeURIComponent(segment) }
 }
 
 function Shell() {
@@ -70,10 +83,19 @@ function Shell() {
   const navigate = useNavigate()
   const { project: currentProject, view } = useRoute()
 
-  const [theme, setTheme] = useState<ThemeId>(() => currentTheme())
+  const [theme, setTheme] = useState<ThemeId>(() => {
+    const start = currentTheme()
+    paintTheme(start)
+    return start
+  })
   const [help, setHelp] = useState(false)
   const [palette, setPalette] = useState(false)
+  const [creating, setCreating] = useState(false)
 
+  const setThemeTo = useCallback((next: ThemeId) => {
+    applyTheme(next)
+    setTheme(next)
+  }, [])
   const toggleTheme = useCallback(() => {
     setTheme((current) => {
       const next = nextTheme(current)
@@ -82,7 +104,7 @@ function Shell() {
     })
   }, [])
 
-  // Every consumer (sidebar, start project, palette) reads this one ordered list.
+  // Every consumer (sidebar, palette) reads this one ordered list.
   const [order, setOrder] = useState<string[]>(() => projectOrder())
   const list = useMemo(() => applyProjectOrder(projects.data ?? [], order), [projects.data, order])
   const reorderProjects = useCallback(
@@ -116,16 +138,19 @@ function Shell() {
   )
 
   // Opening a bead keeps the view you were on, so the palette and the recents
-  // list land you back in the same place the row would have.
+  // list land you back in the same place the row would have. A bead found in
+  // another project opens there, in the same kind of view; from Now (or any
+  // screen outside a project) it opens over Now.
   const goIssue = useCallback(
-    (id: string) =>
-      navigate(
-        view === 'initiatives'
-          ? `/${encodeURIComponent(currentProject)}/initiatives/issue/${encodeURIComponent(id)}`
-          : view === 'board'
-            ? `/${encodeURIComponent(currentProject)}/board/issue/${encodeURIComponent(id)}`
-            : `/${encodeURIComponent(currentProject)}/issue/${encodeURIComponent(id)}`,
-      ),
+    (id: string, project: string = currentProject) => {
+      if (!project) return
+      if (!currentProject) {
+        navigate(nowIssuePath(project, id))
+        return
+      }
+      const sheet = SHEET_VIEWS.has(view) ? `${view}/issue` : 'issue'
+      navigate(`/${encodeURIComponent(project)}/${sheet}/${encodeURIComponent(id)}`)
+    },
     [currentProject, navigate, view],
   )
 
@@ -148,9 +173,9 @@ function Shell() {
         applySavedView: (id) =>
           navigate(`/${encodeURIComponent(currentProject)}/backlog?view=${encodeURIComponent(id)}`),
         commands: commandActions(mounted.paletteCommands, { currentProject, currentView: view, goView }),
-        // The views own quick-create. The palette asks for it through the same
-        // key the user would press, so there is exactly one code path.
-        openCreate: () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'c' })),
+        // Opened here, not by a synthetic `c`: that key means something
+        // different on each view (New memory on Memories, nothing on Work).
+        openCreate: () => setCreating(true),
         toggleTheme,
         openHelp: () => setHelp(true),
         openSettings: () => navigate('/settings'),
@@ -176,8 +201,10 @@ function Shell() {
     'palette.open': () => setPalette((v) => !v),
     ...integrationShortcuts,
     'view.now': () => navigate('/now'),
+    'view.work': () => currentProject && go(currentProject, 'work'),
     'view.initiatives': () => currentProject && go(currentProject, 'initiatives'),
     'view.graph': () => currentProject && go(currentProject, 'graph'),
+    'view.memories': () => currentProject && go(currentProject, 'memories'),
   })
 
   return (
@@ -187,22 +214,25 @@ function Shell() {
         loading={projects.isLoading}
         failed={projects.isError}
         onReorder={reorderProjects}
-        view={view}
         currentProject={currentProject}
         theme={theme}
-        onToggleTheme={toggleTheme}
+        onSetTheme={setThemeTo}
         onShowHelp={() => setHelp(true)}
         onOpenPalette={() => setPalette(true)}
         onOpenSettings={() => navigate('/settings')}
       />
 
       <main className="flex min-w-0 flex-1 flex-col">
+        <OverlayOpen.Provider value={help || palette || creating}>
         <LabelRulesProvider rules={mounted.labels}>
         {projects.isError ? (
           <ErrorState error={projects.error as ApiError} onRetry={() => void projects.refetch()} />
         ) : (
           <Routes>
-            <Route path="/" element={<FirstProject projects={list} loading={projects.isLoading} />} />
+            <Route path="/" element={<Landing hasProjects={list.length > 0} loading={projects.isLoading} />} />
+            <Route path="/:project" element={<ProjectHome />} />
+            <Route path="/:project/work" element={<WorkView projects={list} />} />
+            <Route path="/:project/work/issue/:id" element={<WorkView projects={list} />} />
             <Route path="/:project/backlog" element={<BacklogView projects={list} />} />
             <Route path="/:project/issue/:id" element={<BacklogView projects={list} />} />
             <Route path="/:project/initiatives" element={<InitiativesView projects={list} />} />
@@ -222,17 +252,16 @@ function Shell() {
             <Route path="/:project/graph" element={<GraphView projects={list} />} />
             <Route path="/:project/graph/issue/:id" element={<GraphView projects={list} />} />
             <Route path="/:project/sweep" element={<SweepView projects={list} />} />
+            <Route path="/:project/memories" element={<MemoriesView projects={list} />} />
             <Route path="/now" element={<NowView projects={list} />} />
+            <Route path="/now/issue/:project/:id" element={<NowView projects={list} />} />
             <Route
               path="/settings"
               element={
                 <SettingsView
                   projects={list}
                   theme={theme}
-                  onSetTheme={(t) => {
-                    applyTheme(t)
-                    setTheme(t)
-                  }}
+                  onSetTheme={setThemeTo}
                 />
               }
             />
@@ -240,14 +269,27 @@ function Shell() {
           </Routes>
         )}
         </LabelRulesProvider>
+        </OverlayOpen.Provider>
       </main>
 
       {palette && (
         <CommandPalette
           actions={actions}
           project={currentProject}
+          projects={list}
           goIssue={goIssue}
           onClose={() => setPalette(false)}
+        />
+      )}
+      {creating && currentProject && (
+        <ProjectQuickCreate
+          key={currentProject}
+          project={currentProject}
+          onClose={() => setCreating(false)}
+          onCreated={(id) => {
+            setCreating(false)
+            goIssue(id)
+          }}
         />
       )}
       {help && (
@@ -258,24 +300,20 @@ function Shell() {
 }
 
 /**
- * Where `/` lands.
- *
- * A Settings preference wins; otherwise the first project in config.yaml, which
- * is the one the operator listed first on purpose. With no project at all it
- * says where Loom looked and how to add one.
+ * Where `/` lands: Now, because the first question on opening Loom is what the
+ * agents are doing across every project. With no project at all it says where
+ * Loom looked and how to add one.
  */
-function FirstProject({
-  projects,
-  loading,
-}: {
-  projects: { name: string }[]
-  loading: boolean
-}) {
+function Landing({ hasProjects, loading }: { hasProjects: boolean; loading: boolean }) {
   if (loading) return null
-  // The saved preference wins, but only while that project still exists.
-  const first = resolveStartProject(projects)
-  if (!first) return <NoProjectsFound />
-  return <Navigate to={`/${encodeURIComponent(first)}/backlog`} replace />
+  if (!hasProjects) return <NoProjectsFound />
+  return <Navigate to="/now" replace />
+}
+
+/** A bare project address opens the project where the sidebar does: on Work. */
+function ProjectHome() {
+  const { project = '' } = useParams<{ project: string }>()
+  return <Navigate to={projectHome(project)} replace />
 }
 
 function UnknownRoute({ loading }: { loading: boolean }) {
@@ -308,7 +346,7 @@ export default function App() {
           {/* Integration roots sit above the router so their state outlives
               navigation — a route swap unmounts the view, not djinn's queue. */}
           <IntegrationRoots>
-            <Router>
+            <Router basename={routerBasename(import.meta.env.BASE_URL)}>
               {/* Each root's route part, outside the routes, so it sees every
                   project switch whatever view is open. */}
               <IntegrationRoutes />

@@ -17,6 +17,7 @@ vi.mock('@/api/hooks', () => ({
   useIssue: () => ({ data: mocked.detail, isLoading: false, error: null, refetch: vi.fn() }),
   // No project carries an integration, so no contributed section mounts.
   useProjects: () => ({ data: [] }),
+  useIssueCommits: () => ({ data: undefined }),
 }))
 vi.mock('@/api/mutations', () => ({
   useReopenIssue: () => ({ mutate: vi.fn(), isPending: false }),
@@ -29,6 +30,7 @@ vi.mock('@/lib/recent', () => ({ rememberIssue: () => undefined }))
 vi.mock('@/components/CommentComposer', () => ({ CommentComposer: () => null }))
 vi.mock('@/components/CloseDialog', () => ({ CloseDialog: () => null }))
 vi.mock('@/components/EditMenu', () => ({ EditMenu: () => null }))
+vi.mock('@/components/IssueCommits', () => ({ IssueCommits: () => null }))
 
 const explanation = 'closed 2 in 14d, 9 remain, due in 10d — required rate 0.90/day; achieving 16% of it (at-risk)'
 
@@ -54,6 +56,10 @@ const epic: Detail = {
   depCounts: { blockedBy: 0, blocks: 0 },
   parent: null,
   childStats: { total: 2, closed: 1, started: 0 },
+  lastActivity: null,
+  lease: { state: 'none', heartbeatAt: null, expiresAt: null },
+  activity: null,
+  isContainer: false,
   health: { state: 'at-risk', explanation },
   description: '',
   acceptanceCriteria: '',
@@ -61,9 +67,10 @@ const epic: Detail = {
   notes: '',
   closeReason: '',
   owner: '',
-  deps: { blocks: [], blockedBy: [], children: [], discoveredFrom: [], parent: null },
+  deps: { blocks: [], blockedBy: [], children: [], discoveredFrom: [], followUps: [], parent: null },
   comments: [],
   events: [],
+  timing: { statusSince: null, firstStartedAt: null, closedAt: null, attempts: 0 },
 }
 
 let root: Root | undefined
@@ -107,7 +114,7 @@ it('shows epic health with the server explanation as visible detail text', () =>
   expect(section.textContent).toContain(explanation)
 })
 
-it('shows an always-visible edit affordance for the title and every prose section', () => {
+it('shows an always-visible edit or add affordance for the title and every prose field', () => {
   mocked.detail = epic
   const container = document.createElement('div')
   document.body.append(container)
@@ -125,7 +132,10 @@ it('shows an always-visible edit affordance for the title and every prose sectio
     [...container.querySelectorAll<HTMLButtonElement>('button[aria-label^="Edit "]')].map(
       (button) => button.getAttribute('aria-label'),
     ),
-  ).toEqual(['Edit title', 'Edit description', 'Edit acceptance', 'Edit design', 'Edit notes'])
+  ).toEqual(['Edit title', 'Edit description'])
+  expect(
+    [...container.querySelectorAll<HTMLButtonElement>('[data-empty-fields] button')].map((button) => button.textContent),
+  ).toEqual(['+ acceptance', '+ design', '+ notes'])
 })
 
 it('opens the description editor with the literal raw markdown source', () => {

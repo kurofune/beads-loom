@@ -1,5 +1,5 @@
 import clsx from 'clsx'
-import type { Issue, IssueStatus, Priority } from '@/api/types'
+import type { Issue, IssueFields, IssueStatus, Priority } from '@/api/types'
 import {
   initials,
   isActive,
@@ -11,6 +11,7 @@ import {
 } from '@/lib/beads'
 import { dateOnly } from '@/lib/time'
 import { useLabelRules } from './labels'
+import { useTextScale } from '@/lib/text-size'
 
 /* ---------------------------------------------------------------------------
  * Every component here declares meaning via data-* and lets index.css route it
@@ -107,7 +108,8 @@ function WarnMark() {
   )
 }
 
-export function Assignee({ name, size = 18 }: { name: string; size?: number }) {
+export function Assignee({ name, size: compactSize = 18 }: { name: string; size?: number }) {
+  const size = compactSize * useTextScale()
   if (!name) {
     return (
       <span
@@ -189,7 +191,7 @@ export function ReadinessMark({ issue }: { issue: Issue }) {
  * The defer token. Shared by rows, cards and the detail sheet so all three
  * describe a defer-scheduled issue the same way.
  */
-export function DeferredChip({ issue }: { issue: Issue }) {
+export function DeferredChip({ issue }: { issue: IssueFields }) {
   const until = issue.deferUntil ? dateOnly(issue.deferUntil) : null
   return (
     <span

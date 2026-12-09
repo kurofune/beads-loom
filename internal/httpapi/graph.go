@@ -97,8 +97,8 @@ func (s *Server) handleStale(w http.ResponseWriter, r *http.Request) {
 
 // queryResponse is the bd-query passthrough result.
 type queryResponse struct {
-	Issues []queries.Issue `json:"issues"`
-	Total  int             `json:"total"`
+	Issues []queries.ListedIssue `json:"issues"`
+	Total  int                   `json:"total"`
 	// Query echoes the expression that produced this.
 	Query string `json:"query"`
 }
@@ -161,8 +161,8 @@ func (s *Server) handleQuery(w http.ResponseWriter, r *http.Request) {
 // returning bd's own fields is far better than failing a query that succeeded.
 // The same fallback covers a row SQL does not return — an infra bead bd
 // matched, say — which would otherwise vanish from the result.
-func (s *Server) hydrateQueryResults(ctx context.Context, project string, results []bdexec.QueryResult) []queries.Issue {
-	out := make([]queries.Issue, 0, len(results))
+func (s *Server) hydrateQueryResults(ctx context.Context, project string, results []bdexec.QueryResult) []queries.ListedIssue {
+	out := make([]queries.ListedIssue, 0, len(results))
 	if len(results) == 0 {
 		return out
 	}
@@ -172,7 +172,7 @@ func (s *Server) hydrateQueryResults(ctx context.Context, project string, result
 		ids = append(ids, r.ID)
 	}
 
-	enriched := map[string]queries.Issue{}
+	enriched := map[string]queries.ListedIssue{}
 	if err := s.reg.Do(ctx, project, func(ctx context.Context, db *sql.DB) error {
 		list, err := queries.ListIssuesByID(ctx, db, ids)
 		if err != nil {
@@ -192,13 +192,14 @@ func (s *Server) hydrateQueryResults(ctx context.Context, project string, result
 			out = append(out, iss)
 			continue
 		}
-		out = append(out, queries.Issue{
+		out = append(out, queries.ListedIssue{Issue: queries.Issue{
 			ID: r.ID, Title: r.Title, Type: r.IssueType, Status: r.Status,
 			Priority: r.Priority, Assignee: r.Assignee, Labels: nonNil(r.Labels),
 			Estimate: r.Estimated,
 			Created:  derefTime(r.CreatedAt), Updated: derefTime(r.UpdatedAt),
 			Closed: r.ClosedAt, Due: r.DueAt, DeferUntil: r.DeferUntil,
-		})
+			Liveness: queries.Liveness{Lease: queries.Lease{State: queries.LeaseNone}},
+		}, BlockedBy: []queries.BlockerRef{}})
 	}
 	return out
 }

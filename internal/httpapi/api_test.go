@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -85,6 +86,16 @@ func TestFilterFromQuery(t *testing.T) {
 			name:  "no receipt scoped to an epic",
 			query: "epic=loom-g1v&noReceipt=true",
 			want:  queries.Filter{Epic: "loom-g1v", NoReceipt: true},
+		},
+		{
+			name:  "ready only",
+			query: "ready=true",
+			want:  queries.Filter{Ready: true},
+		},
+		{
+			name:    "bad ready",
+			query:   "ready=maybe",
+			wantErr: "invalid ready",
 		},
 		{
 			name:    "bad includeClosed",
@@ -206,10 +217,11 @@ func TestHealthEndpoint(t *testing.T) {
 	}
 }
 
-// TestProjectsDegradesGracefully: an unreachable project must still appear in
-// the list with a reason, not blow up the request.
+// TestProjectsDegradesGracefully: a project the registry checked and found
+// down must still appear in the list with a reason, not blow up the request.
 func TestProjectsDegradesGracefully(t *testing.T) {
 	s := newTestServer(t)
+	s.reg.Refresh(context.Background())
 	rec := httptest.NewRecorder()
 	s.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/projects", nil))
 
@@ -234,6 +246,9 @@ func TestProjectsDegradesGracefully(t *testing.T) {
 	}
 	if body[0].Health != nil {
 		t.Error("health should be null for an unreachable project")
+	}
+	if body[0].Pending {
+		t.Error("a project found down is not pending")
 	}
 }
 

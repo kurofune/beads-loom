@@ -328,9 +328,9 @@ func sortedKeys(m map[string]bool) []string {
 // returns its own row shape, but the UI renders the standard Issue card, so the
 // ids bd matched are looked up here to pick up readiness, dependency counts,
 // parent and child rollups.
-func ListIssuesByID(ctx context.Context, db *sql.DB, ids []string) ([]Issue, error) {
+func ListIssuesByID(ctx context.Context, db *sql.DB, ids []string) ([]ListedIssue, error) {
 	if len(ids) == 0 {
-		return []Issue{}, nil
+		return []ListedIssue{}, nil
 	}
 	if len(ids) > MaxLimit {
 		ids = ids[:MaxLimit]
@@ -347,7 +347,7 @@ func ListIssuesByID(ctx context.Context, db *sql.DB, ids []string) ([]Issue, err
 	for i, id := range ids {
 		pos[id] = i
 	}
-	out := append([]Issue(nil), list.Issues...)
+	out := append([]ListedIssue(nil), list.Issues...)
 	sort.SliceStable(out, func(i, j int) bool { return pos[out[i].ID] < pos[out[j].ID] })
 	return out, nil
 }

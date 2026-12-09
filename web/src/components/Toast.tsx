@@ -73,7 +73,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     <ToastContext.Provider value={value}>
       {children}
       <div
-        className="pointer-events-none fixed right-4 bottom-4 flex w-[380px] flex-col gap-2"
+        className="pointer-events-none fixed right-4 bottom-4 flex w-[380px] max-w-[calc(100vw-32px)] flex-col gap-2"
         style={{ zIndex: 'var(--z-modal)' }}
         role="status"
         aria-live="polite"

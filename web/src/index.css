@@ -5,8 +5,6 @@
 @import '@fontsource/ibm-plex-mono/500.css';
 
 @import './themes/tokens.css';
-@import './themes/loom-dark.css';
-@import './themes/loom-light.css';
 
 /* ---------------------------------------------------------------------------
  * Tailwind theme bridge
@@ -52,6 +50,8 @@
   }
 
   html {
+    /* Tailwind's rem utilities follow the text size through this. */
+    font-size: calc(var(--ui-scale) * 100%);
     font-family: var(--font-sans);
     font-synthesis-weight: none;
     text-rendering: optimizeLegibility;
@@ -295,11 +295,6 @@
     box-shadow: none;
     color: var(--text);
   }
-  .btn-quiet[aria-pressed='true'],
-  .btn-quiet[data-active='true'] {
-    background: var(--surface-active);
-    color: var(--text);
-  }
 
   .icon-btn {
     display: inline-flex;
@@ -342,15 +337,52 @@
   }
   .seg > button:hover:not([aria-current='true']):not(:disabled) {
     color: var(--text-muted);
-  }
-  .seg > button[aria-current='true'] {
-    color: var(--text);
-    background: var(--surface-raised);
-    box-shadow: var(--shadow-control);
+    background: var(--surface-hover);
   }
   .seg > button:disabled {
     opacity: 0.45;
     cursor: not-allowed;
+  }
+
+  .option-chip {
+    border-radius: var(--radius-xs);
+    color: var(--text-faint);
+    cursor: pointer;
+    transition:
+      color var(--dur-fast) var(--ease-out),
+      background var(--dur-fast) var(--ease-out),
+      box-shadow var(--dur-fast) var(--ease-out);
+  }
+  .option-chip:hover:not([aria-pressed='true']) {
+    color: var(--text);
+    background: var(--surface-hover);
+    box-shadow:
+      0 -1px 0 2px var(--surface-hover),
+      0 1px 0 2px var(--surface-hover);
+  }
+
+  .seg > button[aria-current='true'],
+  .btn-quiet[aria-pressed='true'],
+  .btn-quiet[data-active='true'],
+  .option-chip[aria-pressed='true'] {
+    color: var(--accent-text);
+    background: var(--accent);
+    box-shadow: none;
+  }
+  .option-chip[aria-pressed='true'] {
+    box-shadow:
+      0 -1px 0 2px var(--accent),
+      0 1px 0 2px var(--accent);
+  }
+  .seg > button[aria-current='true']:focus-visible,
+  .btn-quiet[aria-pressed='true']:focus-visible,
+  .btn-quiet[data-active='true']:focus-visible {
+    outline: 2px solid var(--accent-text);
+    outline-offset: -3px;
+  }
+  .option-chip[aria-pressed='true']:focus-visible {
+    outline: 1px solid var(--accent-text);
+    outline-offset: 1px;
   }
 
   .field {
@@ -369,6 +401,12 @@
   .field:focus {
     outline: none;
     box-shadow: inset 0 0 0 1px var(--accent);
+  }
+
+  /* A folded prose field: cut at its max-height, the last lines fading out. */
+  .prose-fold {
+    overflow: hidden;
+    mask-image: linear-gradient(to bottom, black calc(100% - 3.5em), transparent);
   }
 
   /* Markdown for the four bead prose fields. Tight leading — these sit in a

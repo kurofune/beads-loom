@@ -116,6 +116,139 @@ describe('issues', () => {
   })
 })
 
+describe('issueCommits', () => {
+  it('reads the commits that name an issue from its commits route', async () => {
+    const body = {
+      available: true,
+      commits: [
+        {
+          sha: 'a'.repeat(40),
+          authoredAt: '2026-08-04T11:30:00Z',
+          author: 'Ada',
+          subject: 'feat(web): saved views (loom-3ft.5)',
+        },
+      ],
+    }
+    respond(body)
+    const fetchMock = vi.mocked(fetch)
+
+    await expect(httpClient.issueCommits('loom', 'loom-3ft.5')).resolves.toEqual(body)
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/projects/loom/issues/loom-3ft.5/commits')
+  })
+
+  it('answers in mock mode with commits for started work and none for open work', async () => {
+    const { mockClient } = await import('./fixtures')
+    const started = await mockClient.issueCommits('loom', 'loom-323')
+    expect(started.available).toBe(true)
+    expect(started.commits.length).toBeGreaterThan(0)
+    for (const commit of started.commits) {
+      expect(commit.sha).toMatch(/^[0-9a-f]{40}$/)
+      expect(commit.subject).toContain('(loom-323)')
+    }
+    await expect(mockClient.issueCommits('loom', 'no-such-issue')).resolves.toEqual({
+      available: true,
+      commits: [],
+    })
+    await expect(mockClient.issueCommits('ghost', 'loom-323')).rejects.toThrow()
+  })
+})
+
+describe('shipped', () => {
+  it('asks across every project, or for one project with ?project=', async () => {
+    respond({ tickets: [], since: null, more: false, skipped: [], commitsFailed: [] })
+    const fetchMock = vi.mocked(fetch)
+
+    await httpClient.shipped()
+    await httpClient.shipped('2026-08-01T00:00:00.000Z')
+    await httpClient.shipped('2026-08-01T00:00:00.000Z', 'loom scale')
+    await httpClient.shipped(undefined, 'loom')
+
+    expect(fetchMock.mock.calls.map((c) => c[0])).toEqual([
+      '/api/shipped',
+      '/api/shipped?since=2026-08-01T00%3A00%3A00.000Z',
+      '/api/shipped?since=2026-08-01T00%3A00%3A00.000Z&project=loom+scale',
+      '/api/shipped?project=loom',
+    ])
+  })
+
+  it('limits the mock to one project and answers 404 for an unknown one', async () => {
+    const { mockClient } = await import('./fixtures')
+    const all = await mockClient.shipped()
+    const projects = new Set(all.tickets.map((t) => t.project))
+    expect(projects.size).toBeGreaterThan(1)
+    const one = [...projects][0] as string
+    const only = await mockClient.shipped(undefined, one)
+    expect(only.tickets.length).toBeGreaterThan(0)
+    expect(only.tickets.every((t) => t.project === one)).toBe(true)
+    expect(only.tickets).toEqual(all.tickets.filter((t) => t.project === one))
+    expect(only.skipped).toEqual([])
+    const missing = await failure(mockClient.shipped(undefined, 'ghost'))
+    expect(missing.status).toBe(404)
+  })
+
+  it('answers in mock mode with what the ticket and its commits fixtures say', async () => {
+    const { mockClient } = await import('./fixtures')
+    const { tickets } = await mockClient.shipped()
+    expect(tickets.length).toBeGreaterThan(0)
+    const counts = new Set(tickets.map((t) => t.commits))
+    expect(counts).toContain(0)
+    expect(counts).toContain(null)
+    expect(tickets.some((t) => t.followUps.length > 0)).toBe(true)
+    for (const t of tickets) {
+      const listed = await mockClient.issueCommits(t.project, t.id)
+      expect([t.id, t.commits]).toEqual([t.id, listed.available ? listed.commits.length : null])
+      const detail = await mockClient.issue(t.project, t.id)
+      expect([t.id, t.closeReason]).toEqual([t.id, detail.closeReason])
+      const closing = detail.events.find((e) => e.type === 'closed')
+      expect([t.id, closing?.comment]).toEqual([t.id, t.closeReason])
+      for (const f of t.followUps) {
+        const follow = await mockClient.issue(t.project, f.id)
+        expect(follow.deps.discoveredFrom.map((d) => d.id)).toContain(t.id)
+      }
+    }
+  })
+})
+
+describe('commitChanges', () => {
+  it("reads a commit's changes from the project's commits route", async () => {
+    const sha = 'b'.repeat(40)
+    const body = {
+      sha,
+      files: [{ path: 'a.txt', added: 1, removed: 0, binary: false }],
+      moreFiles: 0,
+      patch: 'diff --git a/a.txt b/a.txt\n',
+      patchTooLarge: false,
+    }
+    respond(body)
+    const fetchMock = vi.mocked(fetch)
+
+    await expect(httpClient.commitChanges('loom', sha)).resolves.toEqual(body)
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(`/api/projects/loom/commits/${sha}`)
+  })
+
+  it('answers in mock mode for every mock commit an issue lists', async () => {
+    const { mockClient } = await import('./fixtures')
+    const { commits } = await mockClient.issueCommits('loom', 'loom-323')
+    expect(commits.length).toBeGreaterThan(0)
+    for (const commit of commits) {
+      const changes = await mockClient.commitChanges('loom', commit.sha)
+      expect(changes.sha).toBe(commit.sha)
+      expect(changes.files.length).toBeGreaterThan(0)
+      expect(changes.moreFiles).toBe(0)
+      expect(changes.patchTooLarge).toBe(false)
+      for (const file of changes.files) {
+        expect(changes.patch).toContain(`diff --git a/${file.path} b/${file.path}\n`)
+        const section = changes.patch.split('diff --git ').find((part) => part.startsWith(`a/${file.path} `)) ?? ''
+        const lines = section.split('\n')
+        expect(lines.filter((line) => line.startsWith('+') && !line.startsWith('+++')).length).toBe(file.added)
+        expect(lines.filter((line) => line.startsWith('-') && !line.startsWith('---')).length).toBe(file.removed)
+      }
+    }
+    await expect(mockClient.commitChanges('loom', 'c'.repeat(40))).rejects.toThrow()
+    await expect(mockClient.commitChanges('ghost', commits[0]!.sha)).rejects.toThrow()
+  })
+})
+
 describe('sweep transport', () => {
   it('uses the backend finding routes with exact strict-decoder bodies', async () => {
     const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>
@@ -296,5 +429,72 @@ describe('structured error bodies', () => {
     const err = await failure(request('/api/x'))
     expect(err.body).toBeUndefined()
     expect(err.detailNumber('anything')).toBeUndefined()
+  })
+})
+
+describe('now in mock mode', () => {
+  it('answers with working steps and a needs-you list carrying every reason', async () => {
+    const { mockClient } = await import('./fixtures')
+    const now = await mockClient.now()
+
+    const statuses = new Set(now.entries.map((e) => e.issue.status))
+    expect(statuses.has('in_progress')).toBe(true)
+    expect([...statuses].some((s) => s !== 'in_progress' && s !== 'hooked')).toBe(true)
+    expect(statuses.has('blocked')).toBe(false)
+
+    expect(Array.isArray(now.needsYou)).toBe(true)
+    const reasons = now.needsYou.flatMap((n) => n.reasons)
+    for (const reason of ['human', 'blocked', 'stale'] as const) expect(reasons).toContain(reason)
+    expect(now.needsYou.some((n) => n.reasons.length > 1)).toBe(true)
+    const since = now.needsYou.map((n) => Date.parse(n.since))
+    expect(since).toEqual([...since].sort((a, b) => a - b))
+    expect(now.skipped).toEqual(['game'])
+  })
+})
+
+describe('now in mock mode over time', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  it('dates a working bead from its latest step move', async () => {
+    vi.resetModules()
+    const { mockClient } = await import('./fixtures')
+    const before = await mockClient.now()
+    const startedAt = before.entries.find((e) => e.issue.id === 'forge-q4w')!.issue.startedAt
+
+    const movedAt = Date.now()
+    await mockClient.patchIssue('forge', 'forge-q4w', { status: 'reviewing' })
+    const after = await mockClient.now()
+
+    const entry = after.entries.find((e) => e.issue.id === 'forge-q4w')!
+    expect(entry.issue.status).toBe('reviewing')
+    expect(Date.parse(entry.inStatusSince!)).toBeGreaterThanOrEqual(movedAt)
+    expect(entry.issue.startedAt).toBe(startedAt)
+  })
+
+  it('keeps a working bead in its step when a write leaves the status alone', async () => {
+    vi.resetModules()
+    const { mockClient } = await import('./fixtures')
+    const before = (await mockClient.now()).entries.find((e) => e.issue.id === 'forge-t7n')!
+
+    await mockClient.patchIssue('forge', 'forge-t7n', { title: 'Move secrets loading behind a single interface' })
+    const after = (await mockClient.now()).entries.find((e) => e.issue.id === 'forge-t7n')!
+
+    expect(after.issue.status).toBe('reviewing')
+    expect(after.inStatusSince).toBe(before.inStatusSince)
+    expect(after.issue.startedAt).toBe(before.issue.startedAt)
+  })
+
+  it('judges staleness when asked, not when the mock loaded', async () => {
+    vi.resetModules()
+    const { mockClient } = await import('./fixtures')
+    const fresh = await mockClient.now()
+    expect(fresh.entries.find((e) => e.issue.id === 'forge-m8d')!.stale).toBe(false)
+
+    const realNow = Date.now()
+    vi.spyOn(Date, 'now').mockReturnValue(realNow + 25 * 60 * 60_000)
+    const later = await mockClient.now()
+
+    expect(later.entries.find((e) => e.issue.id === 'forge-m8d')!.stale).toBe(true)
+    expect(later.needsYou.find((n) => n.issue.id === 'forge-m8d')?.reasons).toEqual(['stale'])
   })
 })

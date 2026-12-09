@@ -24,12 +24,15 @@ export const CLOSED_WINDOWS: { id: ClosedWindow; label: string }[] = [
 ]
 
 /**
- * Opening the Closed column is opting into the column, not into unbounded
- * history — so the board starts narrowed. This is safe to default *because*
- * the chips are on the header showing their own state: the narrowing is a
- * visible affordance one click from All, not a silent rule.
+ * The board opens on Today. The board is for work in flight, and the Closed
+ * column sits at the minimum column width, so it is the day's finished work and
+ * nothing older: on a busy project the old 7d default filled a quarter of the
+ * board's width with 73 finished cards. Last week is one click away on 7d, and
+ * the rest on All. This is safe to default *because* the chips are on the header
+ * showing their own state: the narrowing is a visible affordance, not a silent
+ * rule.
  */
-export const DEFAULT_CLOSED_WINDOW: ClosedWindow = '7d'
+export const DEFAULT_CLOSED_WINDOW: ClosedWindow = 'today'
 
 /** Calendar days each bounded window spans, counting the current day as one. */
 const SPAN: Record<Exclude<ClosedWindow, 'all'>, number> = { today: 1, '7d': 7 }

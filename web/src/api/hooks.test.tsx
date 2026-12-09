@@ -36,13 +36,19 @@ const row = (id: string): Issue =>
     closed: null,
     due: null,
     deferUntil: null,
+    statusSince: null,
     ready: true,
     missingAcceptance: false,
     missingCloseReason: false,
     pinned: false,
     depCounts: { blockedBy: 0, blocks: 0 },
+    blockedBy: [],
     parent: null,
     childStats: null,
+    lastActivity: null,
+    lease: { state: 'none', heartbeatAt: null, expiresAt: null },
+    activity: null,
+    isContainer: false,
   }) as Issue
 
 const listOf = (ids: string[], total: number): IssueList => ({ issues: ids.map(row), total })

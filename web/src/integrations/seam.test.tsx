@@ -5,6 +5,7 @@ import { CheatSheet } from '@/components/CheatSheet'
 import { EditMenu } from '@/components/EditMenu'
 import { QuickCreate } from '@/components/QuickCreate'
 import { Sidebar } from '@/components/Sidebar'
+import { DEFAULT_THEME } from '@/lib/theme'
 import { TopBar } from '@/components/TopBar'
 import { NowView } from '@/views/NowView'
 import { DJINN, testProject } from '@/test/projects'
@@ -81,10 +82,9 @@ describe('Sidebar', () => {
         projects={projects}
         loading={false}
         onReorder={() => undefined}
-        view="runs"
         currentProject=""
-        theme="loom-dark"
-        onToggleTheme={() => undefined}
+        theme={DEFAULT_THEME}
+        onSetTheme={() => undefined}
         onShowHelp={() => undefined}
         onOpenPalette={() => undefined}
         onOpenSettings={() => undefined}
@@ -105,12 +105,12 @@ describe('Sidebar', () => {
     expect(chips(row('plain')!)).not.toContain('djinn')
   })
 
-  it('keeps a contributed view only for the project that mounts it', async () => {
+  it('opens every project on Work, whether or not it mounts a contributed view', async () => {
     view = await render([plain, loom])
     const hrefs = [...view.container.querySelectorAll('a')].map((a) => a.getAttribute('href'))
-    expect(hrefs).toContain('/loom/runs')
-    expect(hrefs).toContain('/plain/backlog')
-    expect(hrefs).not.toContain('/plain/runs')
+    expect(hrefs).toContain('/loom/work')
+    expect(hrefs).toContain('/plain/work')
+    expect(hrefs).not.toContain('/loom/runs')
   })
 })
 
@@ -198,16 +198,16 @@ describe('EditMenu', () => {
 })
 
 describe('NowView', () => {
-  const empty: NowResponse = { entries: [], skipped: [] }
+  const empty: NowResponse = { entries: [], needsYou: [], skipped: [] }
 
   it('says neither "summon" nor "djinn" in its empty state', async () => {
     view = await renderWithProjects(<NowView projects={[plain]} />, {
       projects: [plain],
       routes: { '/api/now': () => ({ status: 200, body: empty }) },
     })
-    await until(() => view!.container.textContent!.includes('No agents working'))
+    await until(() => view!.container.textContent!.includes('Nothing is in work'))
     const text = view.container.textContent ?? ''
-    expect(text).toContain('No agents working right now')
+    expect(text).toContain('Nothing is in work')
     expect(text).not.toMatch(/summon/i)
     expect(text).not.toMatch(/djinn/i)
   })
@@ -229,11 +229,11 @@ describe('NowView', () => {
     })
     view = await renderWithProjects(<NowView projects={[plain, loom]} />, {
       projects: [plain, loom],
-      routes: { '/api/now': () => ({ status: 200, body: { entries: [entry('plain'), entry('loom')], skipped: [] } }) },
+      routes: { '/api/now': () => ({ status: 200, body: { entries: [entry('plain'), entry('loom')], needsYou: [], skipped: [] } }) },
     })
-    await until(() => view!.container.querySelectorAll('section').length === 2)
-    const [first, second] = [...view.container.querySelectorAll('section')]
-    const group = (name: string) => [first, second].find((s) => s?.querySelector('h2')?.textContent === name)!
+    const group = (name: string) =>
+      [...view!.container.querySelectorAll('section')].find((s) => s.querySelector('h2')?.textContent === name)!
+    await until(() => Boolean(group('plain') && group('loom')))
     expect(group('plain').textContent).not.toMatch(/runs/)
     expect(group('loom').textContent).toMatch(/runs →/)
   })

@@ -28,6 +28,7 @@ export function StatsStrip({
   error,
   onRetry,
   onFilterReady,
+  readyOnly = false,
   onFilterStale,
   staleCount,
 }: {
@@ -36,6 +37,8 @@ export function StatsStrip({
   error?: ApiError | null
   onRetry?: () => void
   onFilterReady?: () => void
+  /** The list is filtered to ready beads; the ready count shows it as on. */
+  readyOnly?: boolean
   onFilterStale?: () => void
   staleCount?: number
 }) {
@@ -57,6 +60,7 @@ export function StatsStrip({
       error={error}
       onRetry={onRetry}
       onFilterReady={onFilterReady}
+      readyOnly={readyOnly}
       onFilterStale={onFilterStale}
       staleCount={staleCount}
     />
@@ -69,6 +73,7 @@ function StatsRow({
   error,
   onRetry,
   onFilterReady,
+  readyOnly = false,
   onFilterStale,
   staleCount,
 }: {
@@ -77,6 +82,8 @@ function StatsRow({
   error?: ApiError | null
   onRetry?: () => void
   onFilterReady?: () => void
+  /** The list is filtered to ready beads; the ready count shows it as on. */
+  readyOnly?: boolean
   onFilterStale?: () => void
   staleCount?: number
 }) {
@@ -94,9 +101,14 @@ function StatsRow({
       <button
         type="button"
         onClick={onFilterReady}
-        className="mono flex items-baseline gap-1 text-[10.5px] hover:underline"
-        style={{ color: 'var(--accent)' }}
-        title="The ready frontier — issues with no unmet dependencies, straight from the ready_issues view"
+        aria-pressed={readyOnly}
+        className="option-chip mono flex items-baseline gap-1 text-[10.5px] hover:underline"
+        style={readyOnly ? undefined : { color: 'var(--accent)' }}
+        title={
+          readyOnly
+            ? 'Showing only ready issues — click to show every issue'
+            : 'The ready frontier — issues with no unmet dependencies, straight from the ready_issues view. Click to show only these.'
+        }
       >
         <span className="text-[12px]">{ready}</span> ready
       </button>

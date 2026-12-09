@@ -18,20 +18,35 @@ import type {
   InitiativeUpdate,
   InitiativeUpdateSummary,
   Issue,
+  Lease,
+  IssueCommits,
+  CommitChanges,
   IssueDetail,
+  IssueEvent,
   IssueFilter,
   IssueList,
   IssuePatch,
+  Memory,
+  NeedsYouEntry,
+  NeedsYouReason,
+  NowEntry,
+  NowIssue,
+  NowResponse,
+  ShippedResponse,
+  ShippedTicket,
   Priority,
   Project,
   ProjectSchema,
   Run,
   Stats,
+  IssueTiming,
 } from './types'
 import { BUILTIN_SCHEMA } from './types'
 // The started bucket uses the same status set as the rest of the UI.
 import { isActive } from '@/lib/beads'
 import { NO_TARGET_LABEL } from '@/lib/target-nudge'
+import { STALE_AFTER_MS } from '@/lib/stale'
+import { ApiError } from './client'
 import type { LoomClient } from './client'
 
 const LATENCY_MS = 300
@@ -67,16 +82,24 @@ function issue(seed: Seed): Issue {
     closed: null,
     due: null,
     deferUntil: null,
+    statusSince: null,
     ready: seed.status === 'open',
     missingAcceptance: false,
     missingCloseReason: false,
     pinned: false,
     depCounts: { blockedBy: 0, blocks: 0 },
+    blockedBy: [],
     parent: null,
     childStats: null,
+    lastActivity: null,
+    lease: NO_LEASE,
+    activity: null,
+    isContainer: false,
     ...seed,
   }
 }
+
+const NO_LEASE: Lease = { state: 'none', heartbeatAt: null, expiresAt: null }
 
 const FOUNDATIONS = { id: 'loom-3ft', title: '[Foundations] Config, server registry, read-only backlog' }
 const BOARD = { id: 'loom-yqh', title: '[Board] Kanban with bd-backed writes' }
@@ -184,6 +207,7 @@ const LOOM_ISSUES: Issue[] = [
     status: 'open',
     priority: 1,
     labels: ['phase-2'],
+    due: new Date(now + 12 * 86_400_000).toISOString(),
     updated: ago(60 * 44),
     ready: false,
     depCounts: { blockedBy: 1, blocks: 1 },
@@ -246,7 +270,8 @@ const LOOM_ISSUES: Issue[] = [
     // Manually parked by a human — distinct from dependency-blocked above.
     status: 'blocked',
     priority: 2,
-    labels: ['phase-2', 'layer-ui'],
+    // Also asks for a person, so the Now view shows a bead with two reasons.
+    labels: ['phase-2', 'layer-ui', 'human'],
     updated: ago(60 * 8),
     ready: false,
     parent: BOARD,
@@ -380,7 +405,21 @@ const LOOM_ISSUES: Issue[] = [
   }),
 ]
 
+const EVIDENCE = { id: 'djinn-e4p', title: '[Evidence] Receipts a reviewer can check without rerunning' }
+
 const DJINN_ISSUES: Issue[] = [
+  // Claimed as a whole and worked through its children; nothing has written to
+  // the epic itself for hours, so it reads quiet.
+  issue({
+    ...EVIDENCE,
+    type: 'epic',
+    status: 'in_progress',
+    priority: 1,
+    assignee: 'djinn-worker-2',
+    updated: ago(60 * 5),
+    ready: false,
+    childStats: { total: 2, closed: 0, started: 0 },
+  }),
   issue({
     id: 'djinn-a1x',
     title: 'Summoner: honour --max-cost across a session, not per bead',
@@ -401,6 +440,7 @@ const DJINN_ISSUES: Issue[] = [
     priority: 2,
     updated: ago(60 * 5),
     ready: true,
+    parent: EVIDENCE,
   }),
   issue({
     id: 'djinn-c3m',
@@ -408,9 +448,100 @@ const DJINN_ISSUES: Issue[] = [
     type: 'bug',
     status: 'open',
     priority: 0,
-    labels: ['review-follow-up'],
+    // `bd human` flagged it: an agent wants a decision before touching it.
+    labels: ['review-follow-up', 'human'],
     updated: ago(60 * 2),
     ready: true,
+    parent: EVIDENCE,
+  }),
+]
+
+/**
+ * A project whose harness steps each bead through its own statuses
+ * (`bd config set status.custom "implementing:wip,checking:wip,..."`), so the
+ * mock board shows those steps as columns between In progress and Blocked.
+ * `checking` is deliberately empty: a step keeps its column with no card in it.
+ */
+const FORGE_SCHEMA: ProjectSchema = {
+  statuses: [
+    ...BUILTIN_SCHEMA.statuses,
+    { name: 'implementing', category: 'wip' },
+    { name: 'checking', category: 'wip' },
+    { name: 'reviewing', category: 'wip' },
+    { name: 'landing', category: 'wip' },
+  ],
+  types: BUILTIN_SCHEMA.types,
+}
+
+const FORGE_ISSUES: Issue[] = [
+  issue({
+    id: 'forge-k2p',
+    title: 'Rate-limit the webhook relay per tenant',
+    type: 'feature',
+    status: 'open',
+    priority: 1,
+    ready: true,
+  }),
+  issue({
+    id: 'forge-m8d',
+    title: 'Retry queue drops jobs scheduled across a DST change',
+    type: 'bug',
+    status: 'implementing',
+    priority: 0,
+    assignee: 'builder-1',
+    updated: ago(12),
+    ready: false,
+  }),
+  issue({
+    id: 'forge-q4w',
+    title: 'Structured logs for the ingest worker',
+    type: 'task',
+    status: 'implementing',
+    priority: 2,
+    assignee: 'builder-2',
+    // Nothing has written to it for over a day: the Now view calls it stale.
+    updated: ago(60 * 30),
+    ready: false,
+  }),
+  issue({
+    id: 'forge-r3s',
+    title: 'Retry budget for the ingest worker',
+    type: 'task',
+    status: 'implementing',
+    priority: 2,
+    assignee: 'builder-3',
+    // Last written thirteen hours ago: quiet, not yet stale.
+    updated: ago(60 * 13),
+    ready: false,
+  }),
+  issue({
+    id: 'forge-t7n',
+    title: 'Move secrets loading behind one interface',
+    type: 'chore',
+    status: 'reviewing',
+    priority: 2,
+    assignee: 'reviewer',
+    updated: ago(40),
+    ready: false,
+  }),
+  issue({
+    id: 'forge-v1c',
+    title: 'Paginate the audit log export',
+    type: 'feature',
+    status: 'landing',
+    priority: 2,
+    updated: ago(5),
+    ready: false,
+  }),
+  issue({
+    id: 'forge-z9a',
+    title: 'Health endpoint reports the build sha',
+    type: 'task',
+    status: 'closed',
+    priority: 3,
+    updated: ago(60 * 3),
+    closed: ago(60 * 3),
+    ready: false,
   }),
 ]
 
@@ -422,7 +553,8 @@ function healthOf(issues: Issue[]): Project['health'] {
     ready: issues.filter((i) => i.ready).length,
     inProgress: issues.filter((i) => i.status === 'in_progress').length,
     blocked: issues.filter((i) => i.status === 'blocked').length,
-    open: issues.filter((i) => i.status !== 'closed').length,
+    open: issues.filter((i) => i.status === 'open').length,
+    notClosed: issues.filter((i) => i.status !== 'closed').length,
     total: issues.length,
   }
 }
@@ -453,6 +585,18 @@ const PROJECTS: Project[] = [
     health: healthOf(DJINN_ISSUES),
   },
   {
+    name: 'forge',
+    db: 'forge',
+    workdir: '~/code/forge',
+    source: 'config',
+    reachable: true,
+    reason: '',
+    writable: true,
+    writeReason: '',
+    integrations: {},
+    health: healthOf(FORGE_ISSUES),
+  },
+  {
     name: 'game',
     db: 'game',
     workdir: '~/code/game',
@@ -467,7 +611,7 @@ const PROJECTS: Project[] = [
         reasons: { dispatch: 'the summoner binary was not found on PATH; install it to dispatch from Loom' },
       },
     },
-    health: { ready: 0, inProgress: 0, blocked: 0, open: 0, total: 0 },
+    health: { ready: 0, inProgress: 0, blocked: 0, open: 0, notClosed: 0, total: 0 },
   },
 ]
 
@@ -505,8 +649,17 @@ const MOCK_ROWS = Number(import.meta.env.VITE_MOCK_ROWS ?? 0) || 0
 const BY_PROJECT: Record<string, Issue[]> = {
   loom: padded(LOOM_ISSUES, MOCK_ROWS),
   djinn: DJINN_ISSUES,
+  forge: FORGE_ISSUES,
   'game': [],
 }
+
+/** Every other project offers bd's built-ins plus one status and one type of its own. */
+const DEFAULT_SCHEMA: ProjectSchema = {
+  statuses: [...BUILTIN_SCHEMA.statuses, { name: 'in_review', category: 'active' }],
+  types: [...BUILTIN_SCHEMA.types, 'rfc'],
+}
+
+const SCHEMA_BY_PROJECT: Record<string, ProjectSchema> = { forge: FORGE_SCHEMA }
 
 const MARKDOWN_BLURB: Record<string, Partial<IssueDetail>> = {
   'loom-3ft': {
@@ -534,7 +687,19 @@ const MARKDOWN_BLURB: Record<string, Partial<IssueDetail>> = {
       'Empty project shows a designed empty state, not a blank table',
     ].join('\n'),
     design: 'web/src/views/Backlog.tsx; TanStack Query for fetch; virtualized list.',
-    notes: 'Context: parent epic loom-3ft carries the shared brief.',
+    notes: [
+      'Context: parent epic loom-3ft carries the shared brief.',
+      'Iteration 1: the first pass rendered every row as a full card; at 500 seeded issues the list took 1.8s to paint and scrolling dropped frames on every group boundary, so the cards were replaced with a single-line row and the group headers became sticky.',
+      'Iteration 1 review: the reviewer flagged that j/k moved the selection but did not scroll it into view once it passed the fold, which made keyboard navigation useless past the first screen; fixed by revealing the selected row with block: nearest.',
+      'Iteration 2: virtualization went in through TanStack Virtual with a fixed 32px row estimate; group headers are rows in the same list so collapse and expand do not need a second scroll container.',
+      'Iteration 2 verify: make dev against the seeded test db, 512 issues across 6 statuses, first paint at 410ms, scroll stays at 60fps on the M1 with the profiler open.',
+      'Open question for the owner: should closed issues be a collapsed group at the bottom or hidden behind a filter chip? Defaulting to a collapsed group so nothing silently disappears.',
+      'The priority badge reads its colour from the per-priority token; the contrast check passes in both themes, including P4 on the sunken surface which was the closest at 4.6:1.',
+      'Empty project state: a designed empty state with the quick-create affordance, not a blank table; checked against the game project which has no issues.',
+      'Iteration 3: Enter opens the detail panel and Esc closes it; focus returns to the row that opened it so the next j/k continues from there instead of the top of the list.',
+      'Known gap: very long titles truncate with an ellipsis and the full title is only in the tooltip; filed as a follow-up rather than wrapping rows, which would break the fixed row height the virtualizer depends on.',
+      'Final verify: all five acceptance criteria exercised by hand and by the BacklogView tests; make test green, npm run check green.',
+    ].join('\n'),
   },
   'loom-3ft.4': {
     description:
@@ -567,6 +732,8 @@ function detail(project: string, id: string): IssueDetail | undefined {
     status: i.status,
     priority: i.priority,
     ready: i.ready,
+    assignee: i.assignee,
+    closeReason: mockCloseReason(i),
   })
   const children = all.filter((i) => i.parent?.id === id)
   const parent = base.parent ? all.find((i) => i.id === base.parent!.id) : undefined
@@ -574,11 +741,15 @@ function detail(project: string, id: string): IssueDetail | undefined {
   // Synthesize plausible blocked-by / blocks lists from depCounts so the typed
   // dependency sections in the slide-over have something to render.
   const others = all.filter((i) => i.id !== id)
-  const blockedBy = others.slice(0, base.depCounts.blockedBy).map(ref)
+  const blockedBy = mockBlockers(project, base).map(ref)
   const blocks = others.slice(-base.depCounts.blocks || others.length).map(ref).slice(0, base.depCounts.blocks)
 
+  const { statusSince: _listedOnly, blockedBy: _listedBlockers, ...row } = base
+  const events = mockEvents(base)
+  const live = mockLiveness(project, base, Date.now())
   return {
-    ...base,
+    ...row,
+    ...live,
     health: base.type === 'epic'
       ? fixtureInitiativeHealth(children.length, children.filter((child) => child.status === 'closed').length, base.due)
       : null,
@@ -586,14 +757,15 @@ function detail(project: string, id: string): IssueDetail | undefined {
     acceptanceCriteria: '',
     design: '',
     notes: '',
-    closeReason: base.status === 'closed' ? 'fixed' : '',
+    closeReason: mockCloseReason(base),
     owner: 'Nate Gross',
     ...MARKDOWN_BLURB[id],
     deps: {
       blocks,
       blockedBy,
       children: children.map(ref),
-      discoveredFrom: id === 'loom-y1y' ? [ref(all.find((i) => i.id === 'loom-3ft.2')!)] : [],
+      discoveredFrom: all.filter((i) => MOCK_DISCOVERED_FROM[id] === i.id).map(ref),
+      followUps: all.filter((i) => MOCK_DISCOVERED_FROM[i.id] === id).map(ref),
       parent: parent ? ref(parent) : null,
     },
     comments:
@@ -613,46 +785,464 @@ function detail(project: string, id: string): IssueDetail | undefined {
             },
           ]
         : [],
-    events: [
-      { type: 'created', actor: 'nate', oldValue: '', newValue: '', comment: '', created: base.created },
-      ...(base.status === 'in_progress'
-        ? [
-            {
-              type: 'status_changed',
-              actor: 'djinn-worker-1',
-              oldValue: 'open',
-              newValue: 'in_progress',
-              comment: '',
-              created: ago(60 * 12),
-            },
-            {
-              type: 'assignee_changed',
-              actor: 'summoner',
-              oldValue: '',
-              newValue: base.assignee,
-              comment: '',
-              created: ago(60 * 12),
-            },
-          ]
-        : []),
-      ...(base.closed
-        ? [
-            {
-              type: 'closed',
-              actor: 'djinn-worker-2',
-              oldValue: 'in_progress',
-              newValue: 'closed',
-              comment: 'fixed',
-              created: base.closed,
-            },
-          ]
-        : []),
-    ],
+    events,
+    timing: mockTiming(project, base, events),
+    working: workingStatuses(project).has(base.status),
+    stale: live.activity === 'stale',
   }
 }
 
+/**
+ * Each fixture row's blockers, decided once from the seed: its first
+ * depCounts.blockedBy siblings, resolved or not, as its detail has always
+ * listed them. Rows created later have none.
+ */
+const MOCK_BLOCKER_IDS: Record<string, Map<string, string[]>> = Object.fromEntries(
+  Object.entries(BY_PROJECT).map(([project, rows]) => [
+    project,
+    new Map(
+      rows.map((row) => [
+        row.id,
+        rows.filter((i) => i.id !== row.id).slice(0, row.depCounts.blockedBy).map((i) => i.id),
+      ]),
+    ),
+  ]),
+)
+
+/** The tickets that block a row, closed ones included, as its detail lists them. */
+function mockBlockers(project: string, row: Issue): Issue[] {
+  return (MOCK_BLOCKER_IDS[project]?.get(row.id) ?? []).flatMap((id) => find(project, id) ?? [])
+}
+
+/**
+ * bd's claim leases on fixture beads, as `bd heartbeat` keeps them: djinn-a1x
+ * heartbeats, loom-q7t has a live lease though nothing has written to its row
+ * for days, and forge-q4w's lease ran out with its last heartbeat. A status
+ * change drops the lease, as bd's does.
+ */
+const MOCK_LEASES: Record<string, { heartbeatAt: string; expiresAt: string }> = {
+  'djinn-a1x': { heartbeatAt: ago(1), expiresAt: ago(-60 * 24) },
+  'loom-q7t': { heartbeatAt: ago(60 * 3), expiresAt: ago(-60 * 24) },
+  'forge-q4w': { heartbeatAt: ago(60 * 29), expiresAt: ago(60 * 29 - 5) },
+}
+
+/** Fixture beads an agent took with `bd update --claim`: bd records a claimed
+ *  event, not a status_changed one. */
+const MOCK_CLAIMED = new Set(['loom-3ft.3'])
+
+const QUIET_AFTER_MS = 2 * 60 * 60_000
+
+/**
+ * How recently a fixture bead was worked on, at `at`, by the rule
+ * internal/queries.JudgeActivity applies; and whether it is a working bead
+ * with open children, read from the stored children as the mock writes leave
+ * them.
+ */
+function mockLiveness(
+  project: string,
+  row: Issue,
+  at: number,
+): Pick<Issue, 'lastActivity' | 'lease' | 'activity' | 'isContainer'> {
+  if (!workingStatuses(project).has(row.status)) {
+    return { lastActivity: null, lease: NO_LEASE, activity: null, isContainer: false }
+  }
+  const held = MOCK_LEASES[row.id]
+  const lastActivity = held && Date.parse(held.heartbeatAt) > Date.parse(row.updated) ? held.heartbeatAt : row.updated
+  const lease: Lease = held ? { state: at < Date.parse(held.expiresAt) ? 'live' : 'expired', ...held } : NO_LEASE
+  const idle = at - Date.parse(lastActivity)
+  const activity =
+    lease.state === 'live' || idle < QUIET_AFTER_MS ? 'active' : idle > STALE_AFTER_MS ? 'stale' : 'quiet'
+  const isContainer = (BY_PROJECT[project] ?? []).some(
+    (child) => child.parent?.id === row.id && child.status !== 'closed' && child.status !== 'pinned',
+  )
+  return { lastActivity, lease, activity, isContainer }
+}
+
+/**
+ * A stored fixture row as the list endpoints serve it, with the statusSince its
+ * detail reports, its liveness judged now, and its unresolved blockers
+ * (neither closed nor pinned, the server's rule) named in id order and counted
+ * in depCounts.blockedBy.
+ */
+function listed(project: string, row: Issue): Issue {
+  const blockedBy = mockBlockers(project, row)
+    .filter((i) => i.status !== 'closed' && i.status !== 'pinned')
+    .map(({ id, title }) => ({ id, title }))
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+  return {
+    ...row,
+    statusSince: mockTiming(project, row, mockEvents(row)).statusSince,
+    ...mockLiveness(project, row, Date.now()),
+    depCounts: { ...row.depCounts, blockedBy: blockedBy.length },
+    blockedBy,
+  }
+}
+
+/** When an in_progress fixture bead moved into work, unless STATUS_CHANGED says otherwise. */
+const MOVED_INTO_WORK = ago(60 * 12)
+
+/** A bead's mock History, built from its current state. A working bead moved
+ *  into work when STATUS_CHANGED says, else twelve hours ago. */
+function mockEvents(base: Issue): IssueEvent[] {
+  const movedAt = STATUS_CHANGED[base.id] ?? MOVED_INTO_WORK
+  return [
+    { type: 'created', actor: 'nate', oldValue: '', newValue: '', comment: '', created: base.created },
+    ...(base.status === 'in_progress' && MOCK_CLAIMED.has(base.id)
+      ? [
+          {
+            type: 'claimed',
+            actor: base.assignee || 'djinn-worker-1',
+            oldValue: JSON.stringify({ id: base.id, title: base.title, status: 'open' }),
+            newValue: JSON.stringify({ assignee: base.assignee || 'djinn-worker-1', status: 'in_progress' }),
+            comment: '',
+            created: movedAt,
+          },
+        ]
+      : base.status === 'in_progress'
+      ? [
+          {
+            type: 'status_changed',
+            actor: 'djinn-worker-1',
+            oldValue: 'open',
+            newValue: 'in_progress',
+            comment: '',
+            created: movedAt,
+          },
+          {
+            type: 'assignee_changed',
+            actor: 'summoner',
+            oldValue: '',
+            newValue: base.assignee,
+            comment: '',
+            created: movedAt,
+          },
+        ]
+      : []),
+    ...(base.closed
+      ? [
+          {
+            type: 'closed',
+            actor: 'djinn-worker-2',
+            oldValue: 'in_progress',
+            newValue: 'closed',
+            comment: mockCloseReason(base),
+            created: base.closed,
+          },
+        ]
+      : []),
+  ]
+}
+
+/**
+ * The detail's timing over the bead's mock History, by the rules
+ * internal/queries/timing.go applies to bd's events: statusSince is the last
+ * status_changed, claimed or unclaimed event; a bead whose first known status is a working one
+ * entered it at its creation.
+ */
+function mockTiming(project: string, base: Issue, events: IssueEvent[]): IssueTiming {
+  const working = workingStatuses(project)
+  let statusSince: string | null = null
+  let firstStartedAt: string | null = null
+  let attempts = 0
+  // null: not known. '': before creation, which is not a working status.
+  let cur: string | null = ''
+  let entered = false
+  let lastAt = base.created
+
+  const enter = (status: string, at: string) => {
+    if (!working.has(status) || (cur !== null && working.has(cur))) return
+    attempts++
+    entered = true
+    firstStartedAt ??= at
+  }
+  const enterUnseen = (status: string, at: string) => {
+    if (!entered) enter(status, at)
+  }
+  const setStatus = (status: string) => {
+    cur = status
+    if (!working.has(status)) entered = false
+  }
+
+  const ordered = [...events].sort((a, b) => Date.parse(a.created) - Date.parse(b.created))
+  for (const e of ordered) {
+    if (
+      (e.type === 'status_changed' || e.type === 'claimed' || e.type === 'unclaimed') &&
+      (statusSince === null || Date.parse(e.created) > Date.parse(statusSince))
+    ) {
+      statusSince = e.created
+    }
+    const from = mockStatusOf(e.oldValue, e.type)
+    const to = mockStatusOf(e.newValue, e.type) || impliedStatus(e.type, from)
+    if (e.type === 'created') {
+      lastAt = e.created
+      if (to) {
+        enter(to, e.created)
+        setStatus(to)
+      }
+      continue
+    }
+    if (e.type !== 'status_changed' && !from && !to) continue
+    if (from) {
+      if (cur === null) enterUnseen(from, e.created)
+      else if (cur !== from) enter(from, lastAt)
+      setStatus(from)
+    }
+    if (!to) cur = null
+    else {
+      if (cur !== to) enter(to, e.created)
+      setStatus(to)
+    }
+    lastAt = e.created
+  }
+  // The row speaks only where the History records no status; a row that
+  // disagrees with a status the History knows does not count an entry.
+  if (cur === '') enter(base.status, lastAt)
+  else if (cur === null) enterUnseen(base.status, lastAt)
+
+  return {
+    statusSince,
+    firstStartedAt,
+    closedAt: base.status === 'closed' ? base.closed : null,
+    attempts,
+  }
+}
+
+/** The status one side of a mock event records: a JSON status key, or the bare value of a status event. */
+function mockStatusOf(raw: string, type: string): string {
+  const text = raw.trim()
+  if (text.startsWith('{')) {
+    try {
+      const status: unknown = (JSON.parse(text) as Record<string, unknown>).status
+      return typeof status === 'string' ? status.trim() : ''
+    } catch {
+      return ''
+    }
+  }
+  return type === 'status_changed' || type === 'closed' || type === 'reopened' ? text : ''
+}
+
+function impliedStatus(type: string, from: string): string {
+  if (type === 'closed') return 'closed'
+  if (type === 'reopened') return 'open'
+  if (type === 'status_changed') return ''
+  return from
+}
+
+/**
+ * When a fixture bead last changed status, for beads that sat in their status
+ * longer than their last edit. Absent means the time mockEvents gives an
+ * in_progress bead's move into work, or else its updated time, until the first
+ * mock write touches the bead; that write keeps that time here, so an edit
+ * that leaves the status alone does not move it. A write that
+ * changes the status records the moment, as bd's status_changed event would.
+ */
+const STATUS_CHANGED: Record<string, string> = {
+  'loom-323': ago(60 * 11),
+  'djinn-a1x': ago(60 * 2),
+  'forge-m8d': ago(60 * 3),
+  'forge-q4w': ago(60 * 34),
+  'loom-yqh.5': ago(60 * 26),
+}
+
+/** When a bead entered work; kept as it moves between working steps. */
+const STARTED_AT: Record<string, string> = {}
+
+/** A project's working statuses: wip in its schema, other than blocked. */
+function workingStatuses(project: string): Set<string> {
+  const schema = SCHEMA_BY_PROJECT[project] ?? DEFAULT_SCHEMA
+  return new Set(schema.statuses.filter((s) => s.category === 'wip' && s.name !== 'blocked').map((s) => s.name))
+}
+
+/** Keep when a bead entered its status, and record a status change as bd's events table would. */
+function noteWrite(project: string, before: Issue, after: Issue): void {
+  const enteredStatus = (STATUS_CHANGED[after.id] ??= before.status === 'in_progress' ? MOVED_INTO_WORK : before.updated)
+  if (before.status === after.status) return
+  delete MOCK_LEASES[after.id]
+  const working = workingStatuses(project)
+  if (working.has(before.status) && working.has(after.status)) {
+    STARTED_AT[after.id] ??= enteredStatus
+  } else {
+    delete STARTED_AT[after.id]
+  }
+  STATUS_CHANGED[after.id] = new Date().toISOString()
+}
+
+/**
+ * GET /api/now over the fixture projects, by the rules internal/queries/now.go
+ * applies: working = a wip status other than blocked; needsYou reasons in the
+ * order human, blocked, stale. Staleness is judged at the time of the request.
+ */
+function mockNow(): NowResponse {
+  const at = Date.now()
+  const entries: NowEntry[] = []
+  const needsYou: NeedsYouEntry[] = []
+  for (const project of PROJECTS) {
+    if (!project.reachable) continue
+    const working = workingStatuses(project.name)
+    for (const issue of BY_PROJECT[project.name] ?? []) {
+      const changed =
+        mockTiming(project.name, issue, mockEvents(issue)).statusSince ?? STATUS_CHANGED[issue.id] ?? issue.updated
+      const isWorking = working.has(issue.status)
+      const live = mockLiveness(project.name, issue, at)
+      const stale = live.activity === 'stale'
+      const row: NowIssue = {
+        id: issue.id,
+        title: issue.title,
+        status: issue.status,
+        priority: issue.priority,
+        ready: issue.ready,
+        assignee: issue.assignee,
+        startedAt: isWorking ? (STARTED_AT[issue.id] ?? changed) : null,
+      }
+      if (isWorking) {
+        const { lastActivity, lease, activity, isContainer } = live
+        entries.push({
+          project: project.name,
+          issue: row,
+          inStatusSince: changed,
+          lastActivity,
+          lease,
+          activity,
+          stale,
+          isContainer,
+        })
+      }
+
+      const reasons: [NeedsYouReason, string][] = []
+      if (issue.status !== 'closed' && issue.labels.includes('human')) reasons.push(['human', issue.updated])
+      if (issue.status === 'blocked') reasons.push(['blocked', changed])
+      if (stale) reasons.push(['stale', changed])
+      if (reasons.length > 0) {
+        needsYou.push({
+          project: project.name,
+          issue: row,
+          reasons: reasons.map(([reason]) => reason),
+          since: reasons.map(([, t]) => t).reduce((a, b) => (Date.parse(b) < Date.parse(a) ? b : a)),
+        })
+      }
+    }
+  }
+  const byProjectId = (a: { project: string; issue: { id: string } }, b: typeof a) =>
+    a.project.localeCompare(b.project) || a.issue.id.localeCompare(b.issue.id)
+  entries.sort(
+    (a, b) => Date.parse(a.inStatusSince ?? '') - Date.parse(b.inStatusSince ?? '') || byProjectId(a, b),
+  )
+  needsYou.sort((a, b) => Date.parse(a.since) - Date.parse(b.since) || byProjectId(a, b))
+  return { entries, needsYou, skipped: PROJECTS.filter((p) => !p.reachable).map((p) => p.name) }
+}
+
+const SHIPPED_REACH_MS = 7 * 24 * 60 * 60_000
+
+/** Each fixture ticket's discovered-from target, the one table the detail and Shipped both read. */
+const MOCK_DISCOVERED_FROM: Record<string, string> = { 'loom-y1y': 'loom-3ft.2', 'loom-323': 'loom-3ft.2' }
+
+/** Close reasons longer than the default, for fixtures that show one off. */
+const MOCK_CLOSE_REASONS: Record<string, string> = {
+  'loom-3ft.1':
+    'Shipped in 4c1e9a2: the registry resolves each project from its port file and metadata, pings the server, and reports an unreachable project with a reason instead of failing the request.\nFollow-ups filed for the stale-port case and the refetch race.',
+}
+
+/**
+ * A fixture ticket's close reason: what closeIssue stored, else its entry in
+ * MOCK_CLOSE_REASONS, else 'fixed'; empty while open or when the fixture is
+ * one closed with no reason.
+ */
+function mockCloseReason(issue: Issue): string {
+  if (issue.status !== 'closed' || issue.missingCloseReason) return ''
+  const stored = (issue as Issue & { closeReason?: string }).closeReason
+  return stored || MOCK_CLOSE_REASONS[issue.id] || 'fixed'
+}
+
+/**
+ * GET /api/shipped over the fixture projects: closed issues inside the window,
+ * newest first. Each ticket's reason, follow-ups and commit count come from
+ * what the detail and the commits fixtures answer for it, so Shipped and the
+ * ticket it opens agree.
+ */
+function mockShipped(since?: string, only?: string, fromReview?: boolean): ShippedResponse {
+  const floor = Date.now() - SHIPPED_REACH_MS
+  const from = Math.max(floor, since ? Date.parse(since) : floor)
+  const tickets: ShippedTicket[] = []
+  const reviewedAt: Record<string, string | null> = {}
+  const projects = !only ? PROJECTS : PROJECTS.filter((p) => p.name === only)
+  for (const project of projects) {
+    if (!project.reachable) continue
+    const mark = MOCK_REVIEWED.get(project.name) ?? null
+    reviewedAt[project.name] = mark
+    const after = fromReview && mark !== null ? Date.parse(mark) : null
+    const all = BY_PROJECT[project.name] ?? []
+    for (const issue of all) {
+      if (issue.status !== 'closed' || !issue.closed) continue
+      const closed = Date.parse(issue.closed)
+      if (closed < floor || (after !== null ? closed <= after : closed < from)) continue
+      const followUps = all
+        .filter((candidate) => MOCK_DISCOVERED_FROM[candidate.id] === issue.id)
+        .map(({ id, title, status }) => ({ id, title, status }))
+      const commits = mockIssueCommits(project.name, issue.id)
+      tickets.push({
+        project: project.name,
+        id: issue.id,
+        title: issue.title,
+        type: issue.type,
+        priority: issue.priority,
+        closedAt: issue.closed,
+        closeReason: mockCloseReason(issue),
+        parent: issue.parent ? { id: issue.parent.id, title: issue.parent.title } : null,
+        commits: commits?.available ? commits.commits.length : null,
+        followUps,
+      })
+    }
+  }
+  tickets.sort(
+    (a, b) =>
+      Date.parse(b.closedAt) - Date.parse(a.closedAt) ||
+      a.project.localeCompare(b.project) ||
+      a.id.localeCompare(b.id),
+  )
+  return {
+    tickets: tickets.slice(0, 300),
+    since: new Date(from).toISOString(),
+    more: tickets.length > 300,
+    skipped: projects.filter((p) => !p.reachable).map((p) => p.name),
+    reviewedAt,
+    commitsFailed: [],
+  }
+}
+
+/** Each fixture project's review mark, as `bd kv set loom.reviewed-at` would
+ *  keep it: loom is marked, the others are not. */
+const MOCK_REVIEWED = new Map<string, string>([['loom', new Date(Date.now() - 3 * 24 * 3_600_000).toISOString()]])
+
 const delay = <T,>(value: T): Promise<T> =>
   new Promise((resolve) => setTimeout(() => resolve(value), LATENCY_MS))
+
+const MOCK_MEMORIES = new Map<string, Memory[]>([
+  [
+    'loom',
+    [
+      { key: 'auth-jwt', content: 'The auth module uses JWT, not sessions.' },
+      {
+        key: 'dolt-phantoms',
+        content: [
+          'Dolt phantom databases hide in three places:',
+          '- the server data dir under .beads/dolt',
+          '- a stale sql-server.info left behind by a crashed server',
+          '- the global shared-server catalog',
+          'Check all three before assuming a database is gone.',
+        ].join('\n'),
+      },
+      { key: 'race-flag', content: 'Always run Go tests with -race.' },
+    ],
+  ],
+])
+
+const memoriesOf = (project: string): Memory[] => MOCK_MEMORIES.get(project) ?? []
+
+function storeMemory(project: string, memory: Memory): Memory {
+  const rest = memoriesOf(project).filter((m) => m.key !== memory.key)
+  MOCK_MEMORIES.set(project, [...rest, memory].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)))
+  return memory
+}
 
 let discoveryStatus: DiscoveryStatus = {
   enabled: false,
@@ -750,6 +1340,123 @@ function historyFor(epic: string): InitiativeUpdate[] {
   return mockUpdates[epic]
 }
 
+/** A stable 40-hex sha for a mock commit, so the mock reads like real git. */
+function mockSha(seed: string): string {
+  let h = 2166136261
+  let out = ''
+  while (out.length < 40) {
+    for (const ch of seed + out.length) h = Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0
+    out += h.toString(16).padStart(8, '0')
+  }
+  return out.slice(0, 40)
+}
+
+/** Fixture projects whose workdir is not a git repository. */
+const MOCK_NO_GIT = new Set(['forge'])
+
+/** Finished fixture work no commit names, so the 'no commits' warning has a case. */
+const MOCK_UNCOMMITTED = new Set(['loom-w4d'])
+
+/**
+ * Commits naming an issue. Open work has none yet; started and finished work
+ * has the commits an agent would have left, the newest first.
+ */
+function mockIssueCommits(project: string, id: string): IssueCommits | undefined {
+  if (!PROJECTS.some((candidate) => candidate.name === project)) return undefined
+  if (MOCK_NO_GIT.has(project)) return { available: false, commits: [] }
+  const found = (BY_PROJECT[project] ?? []).find((candidate) => candidate.id === id)
+  if (!found || found.status === 'open' || MOCK_UNCOMMITTED.has(id)) return { available: true, commits: [] }
+  return {
+    available: true,
+    commits: [
+      {
+        sha: mockSha(`${id}:2`),
+        authoredAt: ago(90),
+        author: 'djinn-bench1',
+        subject: `test: cover ${found.title.toLowerCase()} (${id})`,
+      },
+      {
+        sha: mockSha(`${id}:1`),
+        authoredAt: ago(240),
+        author: 'djinn-bench1',
+        subject: `feat: ${found.title.toLowerCase()} (${id})`,
+      },
+    ],
+  }
+}
+
+/**
+ * What a mock commit changed. The commits mockIssueCommits lists for started
+ * and finished work are known: the feat commit edits a file and adds one, the
+ * test commit adds a test. Any other sha is unknown, as the server's 404.
+ */
+function mockCommitChanges(project: string, sha: string): CommitChanges | undefined {
+  for (const issue of BY_PROJECT[project] ?? []) {
+    if (issue.status === 'open') continue
+    const slug = issue.id.replace(/[^a-z0-9]+/g, '_')
+    const blob = (seed: string) => mockSha(`${issue.id}:${seed}`).slice(0, 7)
+    if (sha === mockSha(`${issue.id}:1`)) {
+      const edited = 'internal/work/work.go'
+      const added = `internal/work/${slug}.go`
+      return {
+        sha,
+        files: [
+          { path: added, added: 3, removed: 0, binary: false },
+          { path: edited, added: 2, removed: 1, binary: false },
+        ],
+        moreFiles: 0,
+        patch: [
+          `diff --git a/${added} b/${added}`,
+          'new file mode 100644',
+          `index 0000000..${blob('new')}`,
+          '--- /dev/null',
+          `+++ b/${added}`,
+          '@@ -0,0 +1,3 @@',
+          '+package work',
+          '+',
+          `+// ${issue.title} (${issue.id})`,
+          `diff --git a/${edited} b/${edited}`,
+          `index ${blob('old')}..${blob('edited')} 100644`,
+          `--- a/${edited}`,
+          `+++ b/${edited}`,
+          '@@ -1,4 +1,5 @@',
+          ' package work',
+          ' ',
+          '-func Run() error { return nil }',
+          '+func Run() error {',
+          `+	return run${slug}()`,
+          ' ',
+          '',
+        ].join('\n'),
+        patchTooLarge: false,
+      }
+    }
+    if (sha === mockSha(`${issue.id}:2`)) {
+      const path = `internal/work/${slug}_test.go`
+      return {
+        sha,
+        files: [{ path, added: 4, removed: 0, binary: false }],
+        moreFiles: 0,
+        patch: [
+          `diff --git a/${path} b/${path}`,
+          'new file mode 100644',
+          `index 0000000..${blob('test')}`,
+          '--- /dev/null',
+          `+++ b/${path}`,
+          '@@ -0,0 +1,4 @@',
+          '+package work',
+          '+',
+          '+import "testing"',
+          `+func Test${slug}(t *testing.T) {}`,
+          '',
+        ].join('\n'),
+        patchTooLarge: false,
+      }
+    }
+  }
+  return undefined
+}
+
 export const mockClient: LoomClient = {
   health: () => delay<Health>({ status: 'ok', bdVersion: '1.1.2 (mock)' }),
 
@@ -779,16 +1486,23 @@ export const mockClient: LoomClient = {
     const all = BY_PROJECT[project]
     if (!all) return Promise.reject(new Error(`unknown project ${project}`))
     const wanted = filter.status?.split(',').filter(Boolean)
-    const matching = wanted?.length
-      ? all.filter((i) => wanted.includes(i.status))
-      : // Matches the backend default: closed is excluded unless asked for.
-        all.filter((i) => filter.includeClosed || i.status !== 'closed')
+    // The backend's free text: every word appears in the title or the id.
+    const words = (filter.q ?? '').toLowerCase().split(/\s+/).filter(Boolean)
+    const byStatus = (
+      wanted?.length
+        ? all.filter((i) => wanted.includes(i.status))
+        : // Matches the backend default: closed is excluded unless asked for.
+          all.filter((i) => filter.includeClosed || i.status !== 'closed')
+    ).filter((i) => words.every((w) => i.title.toLowerCase().includes(w) || i.id.toLowerCase().includes(w)))
+    const matching = filter.ready ? byStatus.filter((i) => i.ready) : byStatus
     // `total` counts what matches, and the page is cut from it — the backend's
     // countSelect ignores LIMIT/OFFSET but not the WHERE clause. A mock that
     // reported `all.length` against a closed-excluding page would show the
     // Backlog a permanent load-more button for rows it had already been given.
     const offset = filter.offset ?? 0
-    const issues = matching.slice(offset, offset + (filter.limit ?? matching.length))
+    const issues = matching
+      .slice(offset, offset + (filter.limit ?? matching.length))
+      .map((row) => listed(project, row))
     return delay({ issues, total: matching.length })
   },
 
@@ -797,13 +1511,23 @@ export const mockClient: LoomClient = {
     return found ? delay(found) : Promise.reject(new Error(`issue ${id} not found`))
   },
 
+  issueCommits: (project: string, id: string) => {
+    const found = mockIssueCommits(project, id)
+    return found ? delay(found) : Promise.reject(new Error(`unknown project ${project}`))
+  },
+
+  commitChanges: (project: string, sha: string) => {
+    if (!PROJECTS.some((candidate) => candidate.name === project)) {
+      return Promise.reject(new Error(`unknown project ${project}`))
+    }
+    const found = mockCommitChanges(project, sha)
+    return found ? delay(found) : Promise.reject(new Error(`no such commit: ${sha}`))
+  },
+
   stats: (project: string) => delay(statsFor(BY_PROJECT[project] ?? [])),
 
-  schema: () =>
-    delay<ProjectSchema>({
-      statuses: [...BUILTIN_SCHEMA.statuses, { name: 'in_review', category: 'active' }],
-      types: [...BUILTIN_SCHEMA.types, 'rfc'],
-    }),
+  schema: (project: string) =>
+    delay<ProjectSchema>({ ...(SCHEMA_BY_PROJECT[project] ?? DEFAULT_SCHEMA), prefix: project }),
 
   initiatives: (project: string, includeClosed: boolean) => {
     const all = BY_PROJECT[project] ?? []
@@ -890,7 +1614,10 @@ export const mockClient: LoomClient = {
     if (ids.length === 0) return Promise.reject(new Error('ids must contain at least one issue id'))
     for (const id of ids) {
       const issue = find(project, id)
-      if (issue) Object.assign(issue, applyMockPatch(issue, body.patch))
+      if (!issue) continue
+      const before = { ...issue }
+      Object.assign(issue, applyMockPatch(issue, body.patch))
+      noteWrite(project, before, issue)
     }
     return delay({ updated: ids.length, ids })
   },
@@ -900,7 +1627,10 @@ export const mockClient: LoomClient = {
     const ids = body.ids.filter(Boolean)
     for (const id of ids) {
       const issue = find(project, id)
-      if (issue) Object.assign(issue, { status: 'closed', ready: false, closed: new Date().toISOString() })
+      if (!issue) continue
+      const before = { ...issue }
+      Object.assign(issue, { status: 'closed', ready: false, closed: new Date().toISOString() })
+      noteWrite(project, before, issue)
     }
     return delay({ updated: ids.length, ids })
   },
@@ -918,6 +1648,55 @@ export const mockClient: LoomClient = {
 
   reopenIssue: (project, id) =>
     mutate(project, id, (issue) => ({ ...issue, status: 'open', ready: true, closed: null })),
+
+  releaseIssue: (project, id, { assignee }) => {
+    const held = find(project, id)?.assignee ?? ''
+    if (assignee.trim() && held !== assignee) {
+      const stderr = `Error unclaiming ${id}: assignee mismatch: ${id} is held by "${held}", expected "${assignee}"`
+      return Promise.reject(new ApiError(`bd refused to release ${id}`, 422, { stderr }))
+    }
+    return mutate(project, id, (issue) => ({
+      ...issue,
+      status: 'open',
+      assignee: assignee.trim() ? '' : issue.assignee,
+      updated: new Date().toISOString(),
+    }))
+  },
+
+  respondHuman: (project, id, text) => {
+    if (!text.trim()) return Promise.reject(new Error('text is required to reply'))
+    if (find(project, id)?.status === 'closed') {
+      return Promise.reject(
+        new ApiError('bd human respond failed', 422, { stderr: `Error: issue ${id} is already closed` }),
+      )
+    }
+    mockComments[id] = [
+      ...(mockComments[id] ?? []),
+      { id: `c-${Object.keys(mockComments).length + 1}`, author: 'nate', text: `Response: ${text}`, created: new Date().toISOString() },
+    ]
+    return mutate(project, id, (issue) => ({
+      ...issue,
+      status: 'closed',
+      ready: false,
+      closed: new Date().toISOString(),
+      closeReason: 'Responded',
+    }))
+  },
+
+  dismissHuman: (project, id) => {
+    if (find(project, id)?.status === 'closed') {
+      return Promise.reject(
+        new ApiError('bd human dismiss failed', 422, { stderr: `Error: issue ${id} is already closed` }),
+      )
+    }
+    return mutate(project, id, (issue) => ({
+      ...issue,
+      status: 'closed',
+      ready: false,
+      closed: new Date().toISOString(),
+      closeReason: 'Dismissed',
+    }))
+  },
 
   addComment: (project, id, text) => {
     if (!text.trim()) return Promise.reject(new Error('text is required'))
@@ -997,24 +1776,20 @@ export const mockClient: LoomClient = {
    * no Loom-side console capture), null cost caps, and a CRASHED verdict.
    * --------------------------------------------------------------------- */
 
-  now: () =>
-    delay({
-      entries: LOOM_ISSUES.filter((i) => i.status === 'in_progress').map((issue, n) => ({
-        project: 'loom',
-        issue: {
-          id: issue.id,
-          title: issue.title,
-          status: issue.status,
-          priority: issue.priority,
-          ready: issue.ready,
-          assignee: issue.assignee,
-          startedAt: ago(60 * (2 + n * 9)),
-        },
-        inStatusSince: ago(60 * (2 + n * 9)),
-        stale: n === 1,
-      })),
-      skipped: ['game'],
-    }),
+  now: () => delay(mockNow()),
+  shipped: (since?: string, project?: string, fromReview?: boolean) =>
+    project && !PROJECTS.some((p) => p.name === project)
+      ? Promise.reject(new ApiError(`no such project: ${project}`, 404))
+      : delay(mockShipped(since, project, fromReview)),
+  markReviewed: (project: string, reviewedAt: string) => {
+    const known = PROJECTS.find((p) => p.name === project)
+    if (!known) return Promise.reject(new ApiError(`no such project: ${project}`, 404))
+    if (!known.writable) return Promise.reject(new ApiError(known.writeReason, 409))
+    const stored = MOCK_REVIEWED.get(project)
+    if (stored && Date.parse(stored) >= Date.parse(reviewedAt)) return delay({ project, reviewedAt: stored, moved: false })
+    MOCK_REVIEWED.set(project, new Date(reviewedAt).toISOString())
+    return delay({ project, reviewedAt: MOCK_REVIEWED.get(project)!, moved: true })
+  },
 
   runs: (project) =>
     delay({ runs: project === 'loom' ? [] : [MOCK_RUN, MOCK_EXTERNAL_RUN] }),
@@ -1131,7 +1906,9 @@ export const mockClient: LoomClient = {
   query: (project, q) => {
     if (q.includes('((')) return Promise.reject(new Error('parse error near "(("'))
     const all = BY_PROJECT[project] ?? []
-    const issues = all.filter((i) => `${i.id} ${i.title} ${i.status}`.toLowerCase().includes(q.toLowerCase().replace(/^status=/, '')))
+    const issues = all
+      .filter((i) => `${i.id} ${i.title} ${i.status}`.toLowerCase().includes(q.toLowerCase().replace(/^status=/, '')))
+      .map((row) => listed(project, row))
     return delay({ issues, total: issues.length, query: q })
   },
 
@@ -1140,7 +1917,7 @@ export const mockClient: LoomClient = {
     const issues = all
       .filter((i) => i.status === 'open' || i.status === 'in_progress')
       .slice(0, 3)
-      .map((i, n) => ({ ...i, staleDays: days + 7 * (3 - n) }))
+      .map((i, n) => ({ ...listed(project, i), staleDays: days + 7 * (3 - n) }))
     return delay({ issues, days })
   },
 
@@ -1186,6 +1963,18 @@ export const mockClient: LoomClient = {
   applyFinding: (_project, fingerprint) => delay({ applied: true, fingerprint }),
   dismissFinding: (_project, fingerprint) => delay({ dismissed: true, fingerprint }),
   undismissFinding: (_project, fingerprint) => delay({ dismissed: false, fingerprint }),
+
+  memories: (project) => delay(memoriesOf(project)),
+  createMemory: (project, { content, key }) => {
+    const derived =
+      content.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'memory'
+    return delay(storeMemory(project, { key: key || derived, content }))
+  },
+  saveMemory: (project, key, content) => delay(storeMemory(project, { key, content })),
+  forgetMemory: (project, key) => {
+    MOCK_MEMORIES.set(project, memoriesOf(project).filter((m) => m.key !== key))
+    return delay({ deleted: true, key })
+  },
 }
 
 const MOCK_LOG = [
@@ -1288,7 +2077,9 @@ function mutate(
   if (!list) return Promise.reject(new Error(`unknown project ${project}`))
   const index = list.findIndex((i) => i.id === id)
   if (index < 0) return Promise.reject(new Error(`issue ${id} not found`))
-  list[index] = fn(list[index]!)
+  const before = list[index]!
+  list[index] = fn(before)
+  noteWrite(project, before, list[index]!)
   const found = detail(project, id)
   if (!found) return Promise.reject(new Error(`issue ${id} not found`))
   return delay({

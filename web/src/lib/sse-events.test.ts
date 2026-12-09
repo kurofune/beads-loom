@@ -8,7 +8,7 @@ import {
   type LoomEvent,
 } from './sse-events'
 
-const HEALTH = { ready: 5, inProgress: 3, blocked: 8, open: 13, total: 24 }
+const HEALTH = { ready: 5, inProgress: 3, blocked: 8, open: 13, notClosed: 16, total: 24 }
 
 describe('parseEvent', () => {
   it('parses db-invalidated', () => {

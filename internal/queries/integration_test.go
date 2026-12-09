@@ -76,6 +76,17 @@ func TestListIssuesAgainstSeededDB(t *testing.T) {
 		if iss.Labels == nil {
 			t.Errorf("%s: Labels is nil; it must serialize as [] not null", iss.ID)
 		}
+		if iss.BlockedBy == nil {
+			t.Errorf("%s: BlockedBy is nil; it must serialize as [] not null", iss.ID)
+		}
+		if len(iss.BlockedBy) != iss.DepCounts.BlockedBy {
+			t.Errorf("%s: %d blockedBy refs but depCounts.blockedBy=%d", iss.ID, len(iss.BlockedBy), iss.DepCounts.BlockedBy)
+		}
+		for i := 1; i < len(iss.BlockedBy); i++ {
+			if iss.BlockedBy[i-1].ID > iss.BlockedBy[i].ID {
+				t.Errorf("%s: blockedBy %+v is not in id order", iss.ID, iss.BlockedBy)
+			}
+		}
 		if iss.Created.IsZero() || iss.Updated.IsZero() {
 			t.Errorf("%s: created/updated not populated", iss.ID)
 		}
@@ -605,4 +616,35 @@ func firstWord(s string) string {
 		}
 	}
 	return ""
+}
+
+// The Backlog's "N ready" count comes from Stats and its filter from the list's
+// ready flag. They must name the same beads, or the count would advertise rows
+// the filtered list cannot show (lm-oma).
+func TestReadyFilterMatchesStatsReadyAgainstSeededDB(t *testing.T) {
+	db := openSeeded(t)
+	ctx := context.Background()
+
+	var agreed bool
+	var lastStats, lastList int
+	for attempt := 0; attempt < 3 && !agreed; attempt++ {
+		st, err := queries.StatsFor(ctx, db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ready, err := queries.ListIssues(ctx, db, queries.Filter{Ready: true, Limit: queries.MaxLimit})
+		if err != nil {
+			t.Fatalf("ListIssues(ready): %v", err)
+		}
+		for _, iss := range ready.Issues {
+			if !iss.Ready {
+				t.Fatalf("%s: the ready filter returned an issue whose ready flag is false", iss.ID)
+			}
+		}
+		lastStats, lastList = st.Ready, ready.Total
+		agreed = lastStats == lastList
+	}
+	if !agreed {
+		t.Errorf("stats.ready = %d but the ready-filtered list reports %d across 3 attempts", lastStats, lastList)
+	}
 }

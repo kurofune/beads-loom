@@ -9,7 +9,7 @@ const CHORD_MS = 900
 const TYPING = /^(input|textarea|select)$/i
 
 /** Is the user mid-sentence in a field? Escape still gets through. */
-function isTyping(target: EventTarget | null): boolean {
+export function isTyping(target: EventTarget | null): boolean {
   const el = target as HTMLElement | null
   if (!el) return false
   return TYPING.test(el.tagName) || el.isContentEditable

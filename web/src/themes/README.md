@@ -2,10 +2,32 @@
 
 A theme in Loom is **one CSS file that assigns values to semantic tokens**, and
 nothing else. No component is aware of any theme; no theme is aware of any
-component. Adding a third one touches two files — a new CSS file and one line of
-a list — and requires no JavaScript, no component change, and no build step.
+component. Adding one touches this directory and `src/lib/theme.ts` only — not
+`index.html`, whose pre-paint script gets its id list from `THEMES` when Vite
+serves or builds the page — and requires no component change.
+
+Shipped, each built from its published palette:
+
+| Theme | File | Mode | Palette |
+|---|---|---|---|
+| **Catppuccin Mocha** (the default) | `catppuccin-mocha.css` | dark | https://catppuccin.com/palette |
+| **Nord** | `nord.css` | dark | https://www.nordtheme.com/docs/colors-and-palettes |
+| **Solarized Dark** | `solarized-dark.css` | dark | https://ethanschoonover.com/solarized/ |
+| **Catppuccin Latte** | `catppuccin-latte.css` | light | https://catppuccin.com/palette |
+| **Solarized Light** | `solarized-light.css` | light | https://ethanschoonover.com/solarized/ |
+| **GitHub Light** | `github-light.css` | light | https://primer.style/foundations/color |
+
+Each token's comment names the swatch it came from; a swatch written as
+`oklch()` is one whose lightness was moved to clear the contrast gate, and its
+comment says by how much (and, where the moved colour would have left sRGB, how
+far its chroma was cut to stay inside).
 
 That is the claim this document exists to make checkable.
+
+The chosen theme is applied as `<html data-theme="…">` and remembered in
+`localStorage`; on first run, with nothing stored, Loom follows the OS's
+light/dark setting. Adding a theme is data-only — see
+[Adding a theme](#adding-a-theme).
 
 ---
 
@@ -62,9 +84,9 @@ a theme.
 
 | Token | Used by |
 |---|---|
-| `--accent` | focus rings, selection, the ready frontier, primary buttons |
+| `--accent` | focus rings, selection, the ready frontier, primary buttons, the fill of a selected segment, pressed toggle or option chip |
 | `--accent-muted` | progress fills |
-| `--accent-text` | ink on a filled `--accent` button |
+| `--accent-text` | ink on a filled `--accent` button, and the focus ring drawn inside one |
 
 ### Semantic
 
@@ -94,29 +116,35 @@ Two files. Here is the whole of the first one, at the size a real theme's openin
 lines actually are:
 
 ```css
-/* src/themes/loom-slate.css */
-[data-theme='loom-slate'] {
+/* src/themes/slate.css */
+[data-theme='slate'] {
   color-scheme: dark;
-  --surface: oklch(0.19 0.012 250);
-  --surface-sunken: oklch(0.15 0.011 250);
-  --surface-raised: oklch(0.23 0.013 250);
-  --text: oklch(0.95 0.006 250);
-  --text-faint: oklch(0.63 0.012 250);
-  --accent: oklch(0.84 0.16 210);
+  --surface: #1b1f27;
+  --surface-sunken: #15181e;
+  --surface-raised: #222731;
+  --text: #e8ecf2;
+  --text-faint: #8a93a3;
+  --accent: #5fd3e8;
   --status-in-progress: oklch(0.80 0.13 200);
   --priority-p0: oklch(0.71 0.20 27);
   /* …the rest of the token list above… */
 }
 ```
 
-Then:
+Colours are `#rrggbb` or `oklch()` — the two forms the contrast gate reads.
 
-1. `@import './themes/loom-slate.css'` in `src/index.css`, beside the other two.
-2. Add `{ id: 'loom-slate', label: 'Slate' }` to `THEMES` in `src/lib/theme.ts`.
+`src/themes/index.ts` loads every CSS file in this directory, so the file is
+picked up as soon as it exists. Then add `{ id: 'slate', label: 'Slate', mode:
+'dark' }` to `THEMES` in `src/lib/theme.ts`. `mode` decides whether it is
+listed under Light or Dark and which glyph the sidebar control shows.
 
-That is all. The Settings picker, the `t` shortcut, the palette action and the
-pre-paint script in `index.html` all read from `THEMES`, so they pick it up
-without being touched.
+The pre-paint script in `index.html` runs before any module loads, so it cannot
+import `THEMES`; instead `injectThemeIds()` in `src/lib/theme.ts` writes the ids
+into it (at its `/*THEME_IDS*/ null`) when Vite serves or builds the page.
+
+That is all. The sidebar picker, Settings, the `t` shortcut and the palette
+action all read `THEMES`, so they pick it up without being touched. No other
+code may name a theme id.
 
 ---
 
@@ -129,8 +157,10 @@ npm run check:contrast
 This is not advisory. It parses these CSS files directly — the CSS is the single
 source of truth, there is no duplicated palette JSON to drift — converts oklch to
 linear sRGB, and measures **every ink against every ground it is actually
-painted on**: 9 grounds × ~20 inks × every theme. All must clear WCAG AA (4.5:1)
-for small text.
+painted on**: 9 grounds × ~30 inks × every theme. All must clear WCAG AA (4.5:1)
+for small text. A theme is any CSS file here with a `[data-theme='…']` block, so a
+new file is gated the moment it exists, and the gate also fails a theme that
+leaves out any token in the list above.
 
 A pairing matrix rather than a list, because measuring every token against
 `--surface` alone is how the original gate passed while real screens failed:
@@ -155,6 +185,10 @@ straightforward in oklch and fiddly in hex. It also means a theme can be
 re-lightened wholesale — nudging every `L` — without hues drifting, which is
 exactly what the contrast gate asks you to do when a pairing fails.
 
-Both shipped themes were finalised that way: the gate reported 34 failing
-pairings, and the fix was a softened `--surface-selected` plus solved
-minimum-lightness moves on 11 inks, not a hand-tuned repaint.
+Catppuccin Latte was fitted that way: its accents are tuned for syntax
+highlighting and most fall below AA for small text on crust, so each failing
+swatch keeps its palette chroma and hue and has its lightness lowered by the
+smallest 0.001 step that clears the gate. Mocha needed no moves. Nord,
+Solarized Dark, Solarized Light and GitHub Light were fitted the same way (the
+dark themes raise lightness, the light themes lower it); each file's header
+names the ground that bound its moves.

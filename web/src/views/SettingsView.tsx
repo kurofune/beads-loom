@@ -6,9 +6,11 @@ import { useDiscovery, useHealth } from '@/api/hooks'
 import { useHideProject, useRescanDiscovery, useUnhideProject } from '@/api/mutations'
 import { MOCK_MODE } from '@/api/client'
 import { GROUP_ORDER, SHORTCUTS, SURFACE_LABEL, type Surface } from '@/keyboard/registry'
-import { THEMES, type ThemeId } from '@/lib/theme'
-import { CONFIG_PATH, defaultProject, setDefaultProject } from '@/lib/settings'
+import { themesByMode, type ThemeId } from '@/lib/theme'
+import { applyTextSize, TEXT_SIZES, useTextSize } from '@/lib/text-size'
+import { CONFIG_PATH } from '@/lib/settings'
 import { useLive } from '@/components/Live'
+import { ThemeSwatch } from '@/components/ThemeSwatch'
 import { absoluteTime } from '@/lib/time'
 
 /**
@@ -20,7 +22,7 @@ import { absoluteTime } from '@/lib/time'
  * What belongs here is only what is genuinely *this browser's* preference, plus
  * an honest pointer at where everything else actually lives.
  */
-const SURFACE_ORDER: Surface[] = ['*', 'backlog', 'board', 'graph', 'now', 'detail']
+const SURFACE_ORDER: Surface[] = ['*', 'work', 'backlog', 'board', 'graph', 'now', 'detail']
 
 export function SettingsView({
   projects,
@@ -34,7 +36,6 @@ export function SettingsView({
   const navigate = useNavigate()
   const health = useHealth()
   const { status } = useLive()
-  const start = defaultProject()
 
   return (
     <div className="flex h-full min-w-0 flex-1 flex-col">
@@ -48,75 +49,15 @@ export function SettingsView({
 
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-[720px] px-6 py-6">
-          <Section
-            legend="Theme"
-            note="Applied to <html data-theme> and remembered here. First run follows your OS setting."
-          >
-            <div className="flex flex-wrap gap-2">
-              {THEMES.map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => onSetTheme(t.id)}
-                  aria-pressed={t.id === theme}
-                  className={clsx(
-                    'flex items-center gap-2.5 rounded-md px-3 py-2 text-left transition-colors duration-[--dur-fast]',
-                    t.id === theme ? 'bg-selected' : 'bg-raised hover:bg-hover',
-                  )}
-                  style={{
-                    boxShadow:
-                      t.id === theme
-                        ? 'inset 0 0 0 1.5px var(--accent)'
-                        : 'inset 0 0 0 1px var(--border)',
-                  }}
-                >
-                  <Swatch theme={t.id} />
-                  <span className="text-[12.5px] text-ink">{t.label}</span>
-                  {t.id === theme && (
-                    <span className="chip" data-tone="accent">
-                      active
-                    </span>
-                  )}
-                </button>
-              ))}
-            </div>
-            <p className="mt-2 text-[11px] leading-relaxed text-faint">
-              A third theme is data-only — one CSS file assigning the same tokens under a new{' '}
-              <span className="mono">[data-theme]</span> selector, plus one line in{' '}
-              <span className="mono">THEMES</span>. See{' '}
-              <span className="mono">web/src/themes/README.md</span>.
-            </p>
+          <Section legend="Theme" note="Remembered in this browser. First run follows your OS setting.">
+            <ThemeChoice theme={theme} onSetTheme={onSetTheme} />
           </Section>
 
           <Section
-            legend="Starting project"
-            note={`Which project Loom opens on. Projects themselves are configured in ${CONFIG_PATH}.`}
+            legend="Text size"
+            note="Scales all text, and the rows and controls around it, together. Remembered here."
           >
-            <div className="flex flex-wrap gap-1.5">
-              <ProjectChoice
-                label="First in config"
-                active={!start}
-                onClick={() => setDefaultProject(null)}
-                hint="Follow the order in config.yaml"
-              />
-              {projects.map((p) => (
-                <ProjectChoice
-                  key={p.name}
-                  label={p.name}
-                  active={start === p.name}
-                  onClick={() => setDefaultProject(p.name)}
-                  {...(p.reachable ? {} : { hint: 'currently unreachable' })}
-                />
-              ))}
-            </div>
-            {start && !projects.some((p) => p.name === start) && (
-              // A project can vanish from config.yaml between sessions; saying so
-              // beats silently ignoring the preference.
-              <p className="mt-2 text-[11.5px]" style={{ color: 'var(--warn)' }}>
-                <span className="mono">{start}</span> is no longer in your config, so Loom will
-                fall back to the first project.
-              </p>
-            )}
+            <TextSizeChoice />
           </Section>
 
           <ProjectDiscoverySection projects={projects} />
@@ -159,7 +100,7 @@ export function SettingsView({
                     <ul className="space-y-0.5">
                       {rows.map((s) => (
                         <li key={`${surface}-${s.id}`} className="flex items-baseline gap-3">
-                          <span className="flex shrink-0 items-center gap-1" style={{ width: 76 }}>
+                          <span className="flex w-[76px] shrink-0 items-center gap-1">
                             {(s.display ?? s.keys).map((k, i) => (
                               <kbd key={i} className="kbd">
                                 {k === 'Escape' ? 'esc' : k === 'Enter' ? '↵' : k}
@@ -375,6 +316,73 @@ function formatInterval(seconds: number): string {
   return `${seconds}s`
 }
 
+/** Every theme, under its mode's heading — the same groups as the sidebar picker. */
+export function ThemeChoice({
+  theme,
+  onSetTheme,
+}: {
+  theme: ThemeId
+  onSetTheme: (theme: ThemeId) => void
+}) {
+  return (
+    <div className="space-y-3">
+      {themesByMode().map((group) => (
+        <div key={group.mode} role="group" aria-label={group.label}>
+          <p className="legend mb-1.5">{group.label}</p>
+          <div className="flex flex-wrap gap-2">
+            {group.themes.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => onSetTheme(t.id)}
+                aria-pressed={t.id === theme}
+                className={clsx(
+                  'flex items-center gap-2.5 rounded-md px-3 py-2 text-left transition-colors duration-[--dur-fast]',
+                  t.id === theme ? 'bg-selected' : 'bg-raised hover:bg-hover',
+                )}
+                style={{
+                  boxShadow:
+                    t.id === theme
+                      ? 'inset 0 0 0 1.5px var(--accent)'
+                      : 'inset 0 0 0 1px var(--border)',
+                }}
+              >
+                <ThemeSwatch theme={t.id} />
+                <span className="text-[12.5px] text-ink">{t.label}</span>
+                {t.id === theme && (
+                  <span className="chip" data-tone="accent">
+                    active
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+/** The three text sizes as one segmented control; a pick applies at once and is remembered. */
+export function TextSizeChoice() {
+  const size = useTextSize()
+  return (
+    <div className="seg" role="group" aria-label="Text size">
+      {TEXT_SIZES.map((s) => (
+        <button
+          key={s.id}
+          type="button"
+          aria-pressed={s.id === size}
+          aria-current={s.id === size ? 'true' : undefined}
+          onClick={() => applyTextSize(s.id)}
+        >
+          {s.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
 function Section({
   legend,
   note,
@@ -390,59 +398,5 @@ function Section({
       {note && <p className="mt-0.5 mb-3 text-[11.5px] leading-relaxed text-faint">{note}</p>}
       {children}
     </section>
-  )
-}
-
-function ProjectChoice({
-  label,
-  active,
-  hint,
-  onClick,
-}: {
-  label: string
-  active: boolean
-  hint?: string
-  onClick: () => void
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-pressed={active}
-      className={clsx(
-        'rounded-md px-2.5 py-1.5 text-[12px] transition-colors duration-[--dur-fast]',
-        active ? 'bg-selected text-ink' : 'bg-raised text-muted hover:bg-hover hover:text-ink',
-      )}
-      style={{
-        boxShadow: active ? 'inset 0 0 0 1.5px var(--accent)' : 'inset 0 0 0 1px var(--border)',
-      }}
-      title={hint}
-    >
-      {label}
-      {hint && <span className="ml-1.5 text-[10.5px] text-faint">{hint}</span>}
-    </button>
-  )
-}
-
-/**
- * A live preview of the theme, drawn with that theme's own tokens.
- *
- * `data-theme` on the swatch means the CSS variables resolve to the *other*
- * theme's values inside it — which is the whole argument for the token layer,
- * demonstrated in 20 pixels.
- */
-function Swatch({ theme }: { theme: ThemeId }) {
-  return (
-    <span
-      data-theme={theme}
-      className="flex h-6 w-9 shrink-0 items-center gap-0.5 overflow-hidden rounded-xs px-1"
-      style={{ background: 'var(--surface)', boxShadow: 'inset 0 0 0 1px var(--border)' }}
-      aria-hidden="true"
-    >
-      <span className="h-2.5 w-1 rounded-full" style={{ background: 'var(--accent)' }} />
-      <span className="h-2.5 w-1 rounded-full" style={{ background: 'var(--status-in-progress)' }} />
-      <span className="h-2.5 w-1 rounded-full" style={{ background: 'var(--priority-p0)' }} />
-      <span className="h-2.5 flex-1 rounded-full" style={{ background: 'var(--surface-raised)' }} />
-    </span>
   )
 }

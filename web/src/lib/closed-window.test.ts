@@ -28,6 +28,7 @@ const mk = (over: Partial<Issue> = {}): Issue =>
     ready: false,
     pinned: false,
     depCounts: { blockedBy: 0, blocks: 0 },
+    blockedBy: [],
     parent: null,
     childStats: null,
     ...over,
@@ -55,8 +56,8 @@ describe('CLOSED_WINDOWS', () => {
     expect(CLOSED_WINDOWS.map((w) => w.label)).toEqual(['Today', '7d', 'All'])
   })
 
-  it('defaults to a window the operator opted into, not unbounded history', () => {
-    expect(DEFAULT_CLOSED_WINDOW).toBe('7d')
+  it('defaults to Today, the narrowest window, not unbounded history', () => {
+    expect(DEFAULT_CLOSED_WINDOW).toBe('today')
     expect(CLOSED_WINDOWS.some((w) => w.id === DEFAULT_CLOSED_WINDOW)).toBe(true)
   })
 })

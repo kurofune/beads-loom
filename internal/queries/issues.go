@@ -5,9 +5,18 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
+
+// unresolvedBlockers is the FROM and WHERE that select an issue's unresolved
+// blockers: the `blocks` dependencies d where d.issue_id waits on blocker b and
+// b is neither closed nor pinned. depCounts.blockedBy counts these rows and
+// hydrateBlockedBy lists them, so the two cannot disagree on what is unresolved.
+const unresolvedBlockers = `FROM dependencies d
+  JOIN issues b ON b.id = d.depends_on_issue_id
+  WHERE d.type = 'blocks' AND b.status NOT IN ('closed', 'pinned')`
 
 // listSelect is the single statement behind the backlog.
 //
@@ -52,9 +61,7 @@ LEFT JOIN (SELECT DISTINCT issue_id FROM blocked_transitively) bt ON bt.issue_id
 ` + "LEFT JOIN " + deferredByParentTable + " dfp ON dfp.issue_id = i.id" + `
 LEFT JOIN (
   SELECT d.issue_id AS id, COUNT(*) AS n
-  FROM dependencies d
-  JOIN issues b ON b.id = d.depends_on_issue_id
-  WHERE d.type = 'blocks' AND b.status NOT IN ('closed', 'pinned')
+  ` + unresolvedBlockers + `
   GROUP BY d.issue_id
 ) bb ON bb.id = i.id
 LEFT JOIN (
@@ -90,8 +97,20 @@ WHERE %s`
 
 // ListIssues returns one page of the backlog plus the total matching the
 // filter. Labels are hydrated by a second query rather than GROUP_CONCAT,
-// which silently truncates past group_concat_max_len.
+// which silently truncates past group_concat_max_len; each issue's
+// statusSince by a third; each issue's blockedBy by a fourth. All of them
+// share one read-only transaction, so depCounts.blockedBy and blockedBy are
+// read from the same snapshot and cannot disagree.
 func ListIssues(ctx context.Context, db *sql.DB, f Filter) (*IssueList, error) {
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, fmt.Errorf("list issues: %w", err)
+	}
+	defer tx.Rollback()
+	return listIssues(ctx, tx, f)
+}
+
+func listIssues(ctx context.Context, db queryer, f Filter) (*IssueList, error) {
 	ctes := blockedTransitiveCTE
 	scopeJoin := ""
 	var scopeArgs []any
@@ -114,7 +133,7 @@ func ListIssues(ctx context.Context, db *sql.DB, f Filter) (*IssueList, error) {
 		return nil, fmt.Errorf("count issues: %w", err)
 	}
 	if f.Epic != "" && total == 0 {
-		return &IssueList{Issues: []Issue{}, Total: 0}, nil
+		return &IssueList{Issues: []ListedIssue{}, Total: 0}, nil
 	}
 
 	// Slot order tracks the statement, not the reading order: ctes, not_ready,
@@ -200,11 +219,127 @@ func ListIssues(ctx context.Context, db *sql.DB, f Filter) (*IssueList, error) {
 	if err := hydrateLabels(ctx, db, issues); err != nil {
 		return nil, err
 	}
-	return &IssueList{Issues: issues, Total: total}, nil
+	listed := make([]ListedIssue, len(issues))
+	for i, iss := range issues {
+		listed[i].Issue = iss
+	}
+	if err := hydrateStatusSince(ctx, db, listed); err != nil {
+		return nil, err
+	}
+	if err := hydrateBlockedBy(ctx, db, listed); err != nil {
+		return nil, err
+	}
+	if err := hydrateLiveness(ctx, db, listed, time.Now()); err != nil {
+		return nil, err
+	}
+	return &IssueList{Issues: listed, Total: total}, nil
+}
+
+func hydrateLiveness(ctx context.Context, db queryer, issues []ListedIssue, now time.Time) error {
+	if len(issues) == 0 {
+		return nil
+	}
+	schema, err := SchemaFor(ctx, db)
+	if err != nil {
+		return fmt.Errorf("load liveness: %w", err)
+	}
+	working := schema.WorkingStatuses()
+	var ids []string
+	for _, iss := range issues {
+		if slices.Contains(working, iss.Status) {
+			ids = append(ids, iss.ID)
+		}
+	}
+	leases, err := leasesFor(ctx, db, "issues", ids)
+	if err != nil {
+		return err
+	}
+	for i := range issues {
+		issues[i].workingFacts(slices.Contains(working, issues[i].Status), leases[issues[i].ID], now)
+	}
+	return nil
+}
+
+// hydrateBlockedBy fills BlockedBy on every issue with one query: the
+// unresolved blockers depCounts.blockedBy counts, in id order, and [] when
+// there are none.
+func hydrateBlockedBy(ctx context.Context, db queryer, issues []ListedIssue) error {
+	ids := make([]any, 0, len(issues))
+	index := make(map[string]*ListedIssue, len(issues))
+	for i := range issues {
+		issues[i].BlockedBy = []BlockerRef{}
+		ids = append(ids, issues[i].ID)
+		index[issues[i].ID] = &issues[i]
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+
+	q := "SELECT d.issue_id, b.id, b.title " + unresolvedBlockers +
+		" AND d.issue_id IN (" + placeholders(len(ids)) + ") ORDER BY d.issue_id, b.id"
+	rows, err := db.QueryContext(ctx, q, ids...)
+	if err != nil {
+		return fmt.Errorf("load blockers: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var id string
+		var ref BlockerRef
+		if err := rows.Scan(&id, &ref.ID, &ref.Title); err != nil {
+			return fmt.Errorf("scan blocker: %w", err)
+		}
+		if iss, ok := index[id]; ok {
+			iss.BlockedBy = append(iss.BlockedBy, ref)
+		}
+	}
+	return rows.Err()
+}
+
+// hydrateStatusSince fills StatusSince on every issue with one query, by the
+// rule IssueTiming.StatusSince follows: the latest status_changed or claimed
+// event, whatever its old and new values hold.
+func hydrateStatusSince(ctx context.Context, db queryer, issues []ListedIssue) error {
+	if len(issues) == 0 {
+		return nil
+	}
+	ids := make([]any, 0, len(issues))
+	index := make(map[string]*ListedIssue, len(issues))
+	for i := range issues {
+		ids = append(ids, issues[i].ID)
+		index[issues[i].ID] = &issues[i]
+	}
+
+	q := "SELECT issue_id, created_at FROM events WHERE " + statusSinceEventIn("") +
+		" AND issue_id IN (" + placeholders(len(ids)) + ")"
+	rows, err := db.QueryContext(ctx, q, ids...)
+	if err != nil {
+		return fmt.Errorf("load status changes: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var (
+			id string
+			at time.Time
+		)
+		if err := rows.Scan(&id, &at); err != nil {
+			return fmt.Errorf("scan status change: %w", err)
+		}
+		iss, ok := index[id]
+		if !ok {
+			continue
+		}
+		if iss.StatusSince == nil || at.After(*iss.StatusSince) {
+			at = at.UTC()
+			iss.StatusSince = &at
+		}
+	}
+	return rows.Err()
 }
 
 // hydrateLabels fills Labels on every issue with one query.
-func hydrateLabels(ctx context.Context, db *sql.DB, issues []Issue) error {
+func hydrateLabels(ctx context.Context, db queryer, issues []Issue) error {
 	if len(issues) == 0 {
 		return nil
 	}
@@ -256,9 +391,7 @@ LEFT JOIN (SELECT DISTINCT issue_id FROM blocked_transitively) bt ON bt.issue_id
 ` + "LEFT JOIN " + deferredByParentTable + " dfp ON dfp.issue_id = i.id" + `
 LEFT JOIN (
   SELECT d.issue_id AS id, COUNT(*) AS n
-  FROM dependencies d
-  JOIN issues b ON b.id = d.depends_on_issue_id
-  WHERE d.type = 'blocks' AND b.status NOT IN ('closed', 'pinned')
+  ` + unresolvedBlockers + `
   GROUP BY d.issue_id
 ) bb ON bb.id = i.id
 LEFT JOIN (
@@ -310,7 +443,10 @@ WHERE i.id = ?`
 // `dependencies`, keyed by %[2]s (`depends_on_issue_id` for an issue,
 // `depends_on_wisp_id` for a wisp).
 const depsSelect = `
-SELECT kind, t.id, t.title, t.status, t.priority, (r.id IS NOT NULL) AS ready
+WITH RECURSIVE %[4]s
+SELECT kind, t.id, t.title, t.status, t.priority, (r.id IS NOT NULL) AS ready,
+       %[5]s AS not_ready,
+       COALESCE(t.assignee, ''), COALESCE(t.close_reason, '')
 FROM (
   SELECT 'blockedBy' AS kind, d.depends_on_issue_id AS target
   FROM %[1]s d WHERE d.issue_id = ? AND d.type = 'blocks'
@@ -326,19 +462,42 @@ FROM (
   UNION ALL
   SELECT 'discoveredFrom', d.depends_on_issue_id
   FROM %[1]s d WHERE d.issue_id = ? AND d.type = 'discovered-from'
+  UNION ALL
+  SELECT 'followUps', d.issue_id
+  FROM dependencies d WHERE d.%[2]s = ? AND d.type = 'discovered-from'
 ) rel
 JOIN issues t ON t.id = rel.target
 LEFT JOIN ready_issues r ON r.id = t.id
+LEFT JOIN (SELECT DISTINCT issue_id FROM blocked_transitively) bt ON bt.issue_id = t.id
+` + "LEFT JOIN " + deferredByParentTable + " dfp ON dfp.issue_id = t.id" + `
 WHERE %[3]s
 ORDER BY kind, t.priority ASC, t.id ASC`
 
 // ErrNotFound is returned by GetIssue when no such issue exists.
 var ErrNotFound = fmt.Errorf("issue not found")
 
-// GetIssue returns one issue with prose, typed dependency lists, comments and
-// history. Non-epics use five round trips; epics use a sixth for the shared
-// transitive initiative rollup and health classification.
+// queryer is what the detail reads run on: the database, or one transaction
+// that holds a single snapshot of it.
+type queryer interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// GetIssue returns one issue with prose, typed dependency lists, comments,
+// history and timing. Non-epics use six round trips; epics use a seventh for
+// the shared transitive initiative rollup and health classification. All of
+// them share one read-only transaction, so the row and its events describe
+// the same moment.
 func GetIssue(ctx context.Context, db *sql.DB, id string) (*IssueDetail, error) {
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, fmt.Errorf("get issue %s: %w", id, err)
+	}
+	defer tx.Rollback()
+	return getIssue(ctx, tx, id)
+}
+
+func getIssue(ctx context.Context, q queryer, id string) (*IssueDetail, error) {
 	var (
 		d                        IssueDetail
 		estimate                 sql.NullInt64
@@ -353,7 +512,7 @@ func GetIssue(ctx context.Context, db *sql.DB, id string) (*IssueDetail, error) 
 		desc, accept, design, nt sql.NullString
 	)
 
-	row := db.QueryRowContext(ctx, fmt.Sprintf(detailSelect,
+	row := q.QueryRowContext(ctx, fmt.Sprintf(detailSelect,
 		blockedTransitiveCTE, notReadyExpr("i", "r", "bt", "dfp"),
 		startedPredicate("c"), StatusPinned, VisiblePredicate("c")), id)
 	err := row.Scan(
@@ -366,7 +525,7 @@ func GetIssue(ctx context.Context, db *sql.DB, id string) (*IssueDetail, error) 
 		&d.CloseReason, &d.Owner,
 	)
 	if err == sql.ErrNoRows {
-		return getWisp(ctx, db, id)
+		return getWisp(ctx, q, id)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("get issue %s: %w", id, err)
@@ -401,7 +560,7 @@ func GetIssue(ctx context.Context, db *sql.DB, id string) (*IssueDetail, error) 
 		}
 	}
 	if d.Type == "epic" {
-		initiative, err := InitiativeFor(ctx, db, id)
+		initiative, err := InitiativeFor(ctx, q, id)
 		if errors.Is(err, ErrNotFound) {
 			// Health is an enrichment, so its absence is not the detail's absence;
 			// real query failures still fail the request below.
@@ -412,11 +571,11 @@ func GetIssue(ctx context.Context, db *sql.DB, id string) (*IssueDetail, error) 
 		}
 	}
 
-	if d.Deps, err = getDeps(ctx, db, "dependencies", "depends_on_issue_id", id); err != nil {
+	if d.Deps, err = getDeps(ctx, q, "dependencies", "depends_on_issue_id", id); err != nil {
 		return nil, err
 	}
 
-	labelRows, err := db.QueryContext(ctx, "SELECT label FROM labels WHERE issue_id = ? ORDER BY label", id)
+	labelRows, err := q.QueryContext(ctx, "SELECT label FROM labels WHERE issue_id = ? ORDER BY label", id)
 	if err != nil {
 		return nil, fmt.Errorf("get labels for %s: %w", id, err)
 	}
@@ -433,10 +592,13 @@ func GetIssue(ctx context.Context, db *sql.DB, id string) (*IssueDetail, error) 
 		return nil, fmt.Errorf("get labels for %s: %w", id, err)
 	}
 
-	if d.Comments, err = getComments(ctx, db, "comments", id); err != nil {
+	if d.Comments, err = getComments(ctx, q, "comments", id); err != nil {
 		return nil, err
 	}
-	if d.Events, err = getEvents(ctx, db, "events", id); err != nil {
+	if d.Events, err = getEvents(ctx, q, "events", id); err != nil {
+		return nil, err
+	}
+	if err := fillTiming(ctx, q, &d, "issues"); err != nil {
 		return nil, err
 	}
 	return &d, nil
@@ -496,7 +658,7 @@ WHERE w.id = ?`
 
 // getWisp is GetIssue for an id that lives in `wisps`. A wisp is not in
 // ready_issues, so it reads back as not ready.
-func getWisp(ctx context.Context, db *sql.DB, id string) (*IssueDetail, error) {
+func getWisp(ctx context.Context, q queryer, id string) (*IssueDetail, error) {
 	var (
 		d                        IssueDetail
 		estimate                 sql.NullInt64
@@ -508,7 +670,7 @@ func getWisp(ctx context.Context, db *sql.DB, id string) (*IssueDetail, error) {
 		childStarted             sql.NullInt64
 		desc, accept, design, nt sql.NullString
 	)
-	err := db.QueryRowContext(ctx, fmt.Sprintf(wispSelect,
+	err := q.QueryRowContext(ctx, fmt.Sprintf(wispSelect,
 		startedPredicate("c"), StatusPinned, VisiblePredicate("c")), id).Scan(
 		&d.ID, &d.Title, &d.Type, &d.Status, &d.Priority,
 		&d.Assignee, &estimate,
@@ -546,11 +708,11 @@ func getWisp(ctx context.Context, db *sql.DB, id string) (*IssueDetail, error) {
 			Started: int(childStarted.Int64),
 		}
 	}
-	if d.Deps, err = getDeps(ctx, db, "wisp_dependencies", "depends_on_wisp_id", id); err != nil {
+	if d.Deps, err = getDeps(ctx, q, "wisp_dependencies", "depends_on_wisp_id", id); err != nil {
 		return nil, err
 	}
 
-	labelRows, err := db.QueryContext(ctx, "SELECT label FROM wisp_labels WHERE issue_id = ? ORDER BY label", id)
+	labelRows, err := q.QueryContext(ctx, "SELECT label FROM wisp_labels WHERE issue_id = ? ORDER BY label", id)
 	if err != nil {
 		return nil, fmt.Errorf("get labels for %s: %w", id, err)
 	}
@@ -567,25 +729,53 @@ func getWisp(ctx context.Context, db *sql.DB, id string) (*IssueDetail, error) {
 		return nil, fmt.Errorf("get labels for %s: %w", id, err)
 	}
 
-	if d.Comments, err = getComments(ctx, db, "wisp_comments", id); err != nil {
+	if d.Comments, err = getComments(ctx, q, "wisp_comments", id); err != nil {
 		return nil, err
 	}
-	if d.Events, err = getEvents(ctx, db, "wisp_events", id); err != nil {
+	if d.Events, err = getEvents(ctx, q, "wisp_events", id); err != nil {
+		return nil, err
+	}
+	if err := fillTiming(ctx, q, &d, "wisps"); err != nil {
 		return nil, err
 	}
 	return &d, nil
 }
 
+// fillTiming sums up d's own row and events, reading which statuses count as
+// working from the project's schema, and records whether d is in one of them.
+func fillTiming(ctx context.Context, q queryer, d *IssueDetail, ownTable string) error {
+	schema, err := SchemaFor(ctx, q)
+	if err != nil {
+		return fmt.Errorf("get timing for %s: %w", d.ID, err)
+	}
+	working := schema.WorkingStatuses()
+	d.Timing = ComputeTiming(d.Status, d.Created, d.Closed, d.Events, working)
+	d.Working = slices.Contains(working, d.Status)
+
+	var lease Lease
+	if d.Working {
+		leases, err := leasesFor(ctx, q, ownTable, []string{d.ID})
+		if err != nil {
+			return fmt.Errorf("get lease for %s: %w", d.ID, err)
+		}
+		lease = leases[d.ID]
+	}
+	d.workingFacts(d.Working, lease, time.Now())
+	return nil
+}
+
 // getDeps reads depsSelect for one issue or wisp; ownTable and inColumn are
 // depsSelect's %[1]s and %[2]s.
-func getDeps(ctx context.Context, db *sql.DB, ownTable, inColumn, id string) (Deps, error) {
+func getDeps(ctx context.Context, q queryer, ownTable, inColumn, id string) (Deps, error) {
 	deps := Deps{
 		Blocks:         []IssueRef{},
 		BlockedBy:      []IssueRef{},
 		Children:       []IssueRef{},
 		DiscoveredFrom: []IssueRef{},
+		FollowUps:      []IssueRef{},
 	}
-	rows, err := db.QueryContext(ctx, fmt.Sprintf(depsSelect, ownTable, inColumn, VisiblePredicate("t")), id, id, id, id, id)
+	rows, err := q.QueryContext(ctx, fmt.Sprintf(depsSelect, ownTable, inColumn, VisiblePredicate("t"),
+		blockedTransitiveCTE, notReadyExpr("t", "r", "bt", "dfp")), id, id, id, id, id, id)
 	if err != nil {
 		return deps, fmt.Errorf("get deps for %s: %w", id, err)
 	}
@@ -593,8 +783,14 @@ func getDeps(ctx context.Context, db *sql.DB, ownTable, inColumn, id string) (De
 	for rows.Next() {
 		var kind string
 		var ref IssueRef
-		if err := rows.Scan(&kind, &ref.ID, &ref.Title, &ref.Status, &ref.Priority, &ref.Ready); err != nil {
+		var notReady sql.NullString
+		if err := rows.Scan(&kind, &ref.ID, &ref.Title, &ref.Status, &ref.Priority, &ref.Ready, &notReady,
+			&ref.Assignee, &ref.CloseReason); err != nil {
 			return deps, fmt.Errorf("scan dep for %s: %w", id, err)
+		}
+		if notReady.Valid && notReady.String != "" {
+			v := notReady.String
+			ref.NotReady = &v
 		}
 		switch kind {
 		case "blocks":
@@ -605,6 +801,8 @@ func getDeps(ctx context.Context, db *sql.DB, ownTable, inColumn, id string) (De
 			deps.Children = append(deps.Children, ref)
 		case "discoveredFrom":
 			deps.DiscoveredFrom = append(deps.DiscoveredFrom, ref)
+		case "followUps":
+			deps.FollowUps = append(deps.FollowUps, ref)
 		case "parent":
 			ref := ref
 			deps.Parent = &ref
@@ -616,8 +814,8 @@ func getDeps(ctx context.Context, db *sql.DB, ownTable, inColumn, id string) (De
 	return deps, nil
 }
 
-func getComments(ctx context.Context, db *sql.DB, table, id string) ([]Comment, error) {
-	rows, err := db.QueryContext(ctx,
+func getComments(ctx context.Context, q queryer, table, id string) ([]Comment, error) {
+	rows, err := q.QueryContext(ctx,
 		"SELECT id, author, text, created_at FROM "+table+" WHERE issue_id = ? ORDER BY created_at ASC, id ASC", id)
 	if err != nil {
 		return nil, fmt.Errorf("get comments for %s: %w", id, err)
@@ -636,8 +834,8 @@ func getComments(ctx context.Context, db *sql.DB, table, id string) ([]Comment, 
 	return out, rows.Err()
 }
 
-func getEvents(ctx context.Context, db *sql.DB, table, id string) ([]Event, error) {
-	rows, err := db.QueryContext(ctx, `
+func getEvents(ctx context.Context, q queryer, table, id string) ([]Event, error) {
+	rows, err := q.QueryContext(ctx, `
 SELECT event_type, actor, COALESCE(old_value, ''), COALESCE(new_value, ''), COALESCE(comment, ''), created_at
 FROM `+table+` WHERE issue_id = ? ORDER BY created_at ASC, id ASC`, id)
 	if err != nil {

@@ -23,6 +23,9 @@ follow along while they work.
     issue whose assignee is not the acting user ("reclaim or use --force to override");
     Loom answers that refusal with a 409 naming the assignee and adds `--force` only
     after the user confirms "Close anyway?".
+  - `bd unclaim <id> --if-assignee <name>` clears the assignee and sets the status to open,
+    only while `<name>` still holds the claim; otherwise it exits 1 naming the holder and
+    changes nothing. Loom's release of a stale claim sends the assignee the page showed.
   - `bd comment <id> "text"` (or `--stdin`), `bd note <id> "text"` (appends to notes)
   - `bd dep add <Y> <X>` = "Y is blocked by X". `-t` type: `blocks|parent-child|discovered-from|related|…`. `bd dep remove`.
   - `bd create --title=… -t type -p N --description=… --acceptance=… --design=… --notes=… --parent=<id> -e <minutes>` (+ `bd tag <id> <label>` per label)
@@ -74,6 +77,10 @@ follow along while they work.
   The SSE prober stats `.dolt/noms/manifest` (bd rewrites it on every write) and
   runs `dolt_hashof_db()` only when the manifest changes. `bd sql` and `bd serve`
   refuse embedded mode, so the driver is the only read path. Writes stay with `bd`.
+  No `bd` command runs inside `registry.Do`: the open holds the store's lock and
+  bd waits for it, so the call never returns. A handler that needs bd and SQL
+  runs bd before or after the read; one that needs bd's kv pairs during the read
+  reads their `config` rows over SQL (the sweep's dismissals, lm-wsu).
 
 ### Dolt schema (tables in each project db; verified via SHOW CREATE)
 
@@ -104,6 +111,15 @@ follow along while they work.
 - Four prose fields, all markdown-rendered, shown DISTINCTLY: `description` (what+why),
   `acceptance_criteria` (**one criterion per non-blank line → render as checklist**),
   `design` (where to look; often file paths), `notes` (fit into larger plan).
+- In the issue sheet, `description`, `design` and `notes` with no blank line and no code
+  fence render one paragraph per line (agents separate thoughts with single newlines), and
+  each folds past twelve lines behind a `show all` button. Rendering only; the stored text
+  and the editor keep the original.
+- Under its title the issue sheet carries one read-only line saying where the ticket stands
+  (`in progress 2h 12m · 2 attempts · blocked by 1 · last activity 1h ago · 3 commits`; a
+  closed ticket reads `closed … · took …`). Each part drops out when it does not apply. It is
+  built from the detail and the Commits row's own query only (no plugin data), with the same
+  helpers as the Dates row (`lib/timing.ts`), so the two never disagree.
 - **Epic-as-brief:** parent epic's description carries the shared brief (Diagnostic
   Question, Reference Standard…). Child detail panel MUST surface parent title +
   one-click open; epic view shows children with status rollup.
@@ -225,7 +241,7 @@ loom/                      # binary name
 │       ├── api/           # typed client + TanStack Query hooks + SSE wiring
 │       ├── views/         # Backlog, Board, Issue detail, Runs, Now, Graph, Settings
 │       ├── components/    # FilterBar, StatusSelect, Palette, …
-│       ├── themes/        # tokens.css + loom-dark.css + loom-light.css (data-only)
+│       ├── themes/        # tokens.css + one CSS file per theme, all loaded by index.ts (data-only)
 │       └── keyboard/      # shortcut registry + cheat sheet
 ├── scripts/seed-testdata.sh
 └── docs/ARCHITECTURE.md   # this file
@@ -276,7 +292,10 @@ inside a `bd init` workspace shows that workspace with no config file.
 ### Project auto-discovery
 
 When `discovery.enabled`, Loom scans the roots for directories containing
-`.beads/metadata.json` (never descending into a found project), merges them into
+`.beads/metadata.json` (never descending into a found project), leaves out
+linked git worktrees (a `.git` file whose gitdir is a `.git/worktrees/<name>`
+admin dir; a worktree has no Dolt server of its own) while keeping main
+checkouts and submodules, merges them into
 the registry as `source: "discovered"` — explicit config wins on any name or
 workdir collision — and rescans every `interval`. Membership changes are pushed
 over SSE as `projects-changed`. Discovered projects can be hidden/unhidden from
@@ -288,22 +307,48 @@ normal way (port file + metadata.json at query time). With discovery enabled,
 ## HTTP API (all JSON; `{error: string}` + status code on failure)
 
 ```
-GET  /api/projects                          → [{name, db, reachable, health:{ready,inProgress,blocked,total}, integrations:{<provider>:{capabilities[], reasons?{<capability>:why}}}, doltSync, source:"config"|"discovered"}]
+GET  /api/projects                          → [{name, db, reachable, health:{ready,inProgress,blocked,total}, pending? (reachable with null health), integrations:{<provider>:{capabilities[], reasons?{<capability>:why}}}, doltSync, source:"config"|"discovered"}]
 GET  /api/projects/{p}/issues?<filters>       accepted keys: internal/httpapi/api.go `knownIssueParams`
      → {issues:[Issue], groups?} — Issue includes labels[], depCounts{blockedBy,blocks},
-       ready:boolean (from ready_issues), parent{id,title}?, childStats{total,closed}?;
+       ready:boolean (from ready_issues), parent{id,title}?, childStats{total,closed}?,
+       statusSince (latest status_changed or claimed event), liveness, isContainer;
        epic scopes to transitive descendants and excludes the epic row
+     liveness (list, detail, Now entries) = lastActivity (later of updated_at and the lease
+       heartbeat), lease{state: none|live|expired, heartbeatAt, expiresAt} read from bd's
+       leases table or older bd's issues.lease_expires_at/heartbeat_at (none when neither),
+       activity: active|quiet|stale (queries.JudgeActivity; null when not working), judged
+       when served; isContainer (list, detail, Now entries) = working with open direct children
 GET  /api/projects/{p}/issues/{id}          → full Issue + deps{blocks[],blockedBy[],children[],discoveredFrom[],parent}
                                               + comments[] + events[]
+                                              + timing{statusSince, firstStartedAt, closedAt, attempts} —
+                                              summed from the bead's own row and events (queries/timing.go);
+                                              every read of the detail shares one read-only transaction
+GET  /api/projects/{p}/issues/{id}/commits  → {available, commits:[{sha, authoredAt, author, subject}]} — non-merge commits on
+                                              any ref whose message names the id as a whole id, newest first, ≤50; reads
+                                              git in the workdir only (no database); available:false outside a git repo
+GET  /api/projects/{p}/commits/{sha}        → {sha, files:[{path, added, removed, binary}], moreFiles, patch, patchTooLarge} —
+                                              one commit against its first parent (empty tree for a root), renames off,
+                                              ≤500 files; patch "" + patchTooLarge past 200,000 bytes (read stops at the
+                                              cap); sha must be 40/64 lowercase hex (400); not a commit of the repo → 404;
+                                              a shallow clone's boundary reads as git log shows it (against the empty tree)
 POST /api/projects/{p}/issues               → create (bd create + bd tag)
 PATCH /api/projects/{p}/issues/{id}         → {status?|priority?|assignee?|title?|labelsAdd?|labelsRemove?|…} via bd update
 POST /api/projects/{p}/issues/{id}/close    → {reason} ; /reopen ; /comments {text}
+POST /api/projects/{p}/issues/{id}/release  → {assignee} → bd unclaim --if-assignee; "" → bd update --status open
+POST /api/projects/{p}/issues/{id}/respond  → {text} (not blank, sent as typed) → bd human respond <id> --stdin: comment + close as Responded
+POST /api/projects/{p}/issues/{id}/dismiss  → {} → bd human dismiss <id>: close as Dismissed, no reply
+                                              (both 409 without running bd unless the bead is still open and labelled human)
 POST /api/projects/{p}/issues/bulk          → {ids[], patch} (single bd update id... invocation)
 GET  /api/projects/{p}/graph?epic=          → {nodes[], edges[{from,to,type}]} for dep graph
 GET  /api/projects/{p}/stats                → open/closed trend (events table), ready count, blocked count
 GET  /api/projects/{p}/query?q=<raw>        → bd query passthrough (`bd query <q> --json`)
 GET  /api/projects/{p}/initiatives?includeClosed= → {initiatives:[Initiative]} with full-subtree rollups
-GET  /api/now                               → cross-project in_progress [{project, issue, assignee, inStatusSince, stale:boolean, runRef?}]
+GET  /api/projects/{p}/memories             → [{key, content}] sorted by key: `bd kv list` keys under `memory.`, prefix stripped
+POST /api/projects/{p}/memories             → {content, key?} via bd remember --key (no key: the one bd would derive from the content) → 201 {key, content}; 409 if the key is taken. Memory writes to one workspace run one at a time
+PUT  /api/projects/{p}/memories/{key}       → {content} via bd remember --key (create or replace) → {key, content}
+DELETE /api/projects/{p}/memories/{key}     → bd forget → {deleted, key}; 404 if no such memory
+GET  /api/now                               → cross-project {entries: working beads (in_progress, hooked, custom wip) [{project, issue, inStatusSince, lastActivity, lease, activity, stale (activity is stale)}], needsYou: [{project, issue, reasons: human|blocked|stale, since}], skipped}
+GET  /api/shipped?since=<RFC 3339>&project= → cross-project, or one project with ?project= (404 if unknown; an unreachable one lands in skipped) {tickets: closed at/after since, at most 7 days before the db clock (the default), newest first, max 300 [{project, id, title, type, priority, closedAt, closeReason, parent {id,title}|null, commits (count by the /commits rule, one git log per project; null when git finds no repository, or when it could not read one), followUps [{id,title,status}] (discovered-from)}], since, more, skipped, commitsFailed (projects whose history could not be read: git missing, a repository git refuses such as a worktree whose main checkout moved, or a timeout)}
 GET  /api/events                            → SSE stream (db-invalidated | project-health | projects-changed | run-* | bead-state)
 
 # discovery (POSTs 404 when discovery is disabled; GET always answers)
@@ -336,7 +381,9 @@ Loom renders weekly updates that an agent or a person stores in bd's key-value
 store; it drafts none. `internal/updates` is pure logic over values read through
 `bd kv list --json` (`internal/bdexec/kv.go`); `internal/httpapi/updates.go`
 serves them. bd 1.3.2 stores each pair as a `kv.<key>` row in the project's Dolt
-`config` table, but Loom reads and writes only through `bd kv`.
+`config` table. Loom writes only through `bd kv`; it reads through `bd kv list`
+except inside a database read, where the sweep reads its dismissal rows over
+SQL (`queries.KVList`) because bd would wait for the lock that read holds.
 
 - **Key:** `initiative-retro.<epic-id>.<YYYY-Www>` (`updates.KeyPrefix`,
   `updates.Key`). The ISO week is the last dot-segment, so dotted child epic ids
@@ -377,11 +424,15 @@ Semantic CSS custom properties only — components NEVER use raw hex:
 --font-mono (ids, costs), radii/spacing scale
 ```
 
-Two shipped themes, both WCAG AA for status/priority-on-surface: `loom-dark` (default;
-focused ops console — near-black surfaces, restrained saturated accents) and
-`loom-light` (paper-like, warm white, ink text). Theme = one CSS file assigning tokens
-under `[data-theme="…"]`; adding a third theme is data-only. Selection in Settings,
-persisted to localStorage, `prefers-color-scheme` as first-run default.
+Two shipped themes, named and built from the published Catppuccin palette, both
+WCAG AA for every ink on every ground it is painted on: Catppuccin Mocha (dark,
+the default) and Catppuccin Latte (light; failing swatches darkened by the
+minimum lightness that passes). Theme = one CSS file assigning tokens under
+`[data-theme="…"]` plus one `THEMES` entry with a `mode` (light/dark); adding one
+is data-only. Picked from a menu on the sidebar foot (grouped Light / Dark) or in
+Settings, `t` cycles in `THEMES` order; persisted to localStorage, with
+`prefers-color-scheme` choosing Latte on a first run that prefers light. The
+ids stored by the earlier unnamed Dark / Light themes are read as Mocha / Latte.
 
 ## Keyboard model (Linear-inspired)
 

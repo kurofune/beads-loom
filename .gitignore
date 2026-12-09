@@ -20,6 +20,7 @@
 /loom
 /dist
 web/dist/
+web/dist-demo/
 web/node_modules/
 node_modules/
 

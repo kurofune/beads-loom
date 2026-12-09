@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import {
   useInfiniteQuery,
+  useQueries,
   useQuery,
   type InfiniteData,
   type QueryKey,
@@ -9,6 +10,7 @@ import {
 import { api, ApiError } from './client'
 import { dedupeById, nextOffset, pageSizeAt, stalled } from '@/lib/paging'
 import { MIN_SEARCH_LENGTH } from '@/lib/palette'
+import type { DetailRead } from '@/lib/work'
 import type {
   DoltStatus,
   DiscoveryStatus,
@@ -18,9 +20,12 @@ import type {
   InitiativeUpdatesResponse,
   QueryResult,
   StaleResponse,
+  CommitChanges,
+  IssueCommits,
   IssueDetail,
   IssueFilter,
   IssueList,
+  Memory,
   Project,
   ProjectSchema,
   Stats,
@@ -38,6 +43,8 @@ export const qk = {
   // and per-keystroke, and must not evict a mounted view's accumulated pages.
   issueSearch: (project: string, q: string) => ['issue-search', project, q] as const,
   issue: (project: string, id: string) => ['issue', project, id] as const,
+  issueCommits: (project: string, id: string) => ['issue', project, id, 'commits'] as const,
+  commitChanges: (project: string, sha: string) => ['commit', project, sha] as const,
   stats: (project: string) => ['stats', project] as const,
   schema: (project: string) => ['schema', project] as const,
   initiatives: (project: string, includeClosed: boolean) =>
@@ -50,7 +57,12 @@ export const qk = {
   query: (project: string, q: string) => ['query', project, q] as const,
   stale: (project: string, days: number) => ['stale', project, days] as const,
   sweep: (project: string) => ['sweep', project] as const,
+  memories: (project: string) => ['memories', project] as const,
   now: ['now'] as const,
+  shipped: (window: string, marker: number | null) => ['shipped', window, marker] as const,
+  projectShipped: (project: string, window: string, marker: number | null) =>
+    ['shipped', window, marker, project] as const,
+  workAncestors: (project: string, ids: readonly string[]) => ['work-ancestors', project, ids] as const,
 }
 
 /**
@@ -100,6 +112,21 @@ export function useWriteBlock(project: string): string | null {
 }
 
 /**
+ * Why a write that has to be read back is refused here, or null while it is
+ * allowed: the project's write block, or, when Loom cannot reach the project,
+ * the reason it cannot. bd could still write there, but Loom could neither
+ * confirm the write nor show its result.
+ */
+export function useReachableWriteBlock(project: string): string | null {
+  const { data } = useProjects()
+  const writeBlock = useWriteBlock(project)
+  if (writeBlock) return writeBlock
+  const p = data?.find((x) => x.name === project)
+  if (!p || p.reachable) return null
+  return `${project} is unreachable${p.reason ? ` — ${p.reason}` : ''}, so Loom cannot answer it from here.`
+}
+
+/**
  * The statuses and types this project accepts, for the create and edit menus.
  *
  * Never empty and never an error: while the request is in flight, and when it
@@ -108,18 +135,38 @@ export function useWriteBlock(project: string): string | null {
  * `bd config set`, and a reconnect (sse.ts) refetches everything anyway.
  */
 export function useProjectSchema(project: string): ProjectSchema {
-  const { data } = useQuery<ProjectSchema, ApiError>({
-    queryKey: qk.schema(project),
-    queryFn: () => api.schema(project),
-    enabled: project !== '',
-    retry: false,
-    // A failed schema stays on the built-ins rather than asking again on
-    // every menu open; a reconnect (applyActions resets it) or reload refetches it.
-    retryOnMount: false,
-    staleTime: Infinity,
-    gcTime: Infinity,
-  })
+  const { data } = useQuery<ProjectSchema, ApiError>(schemaQuery(project))
   return data ?? BUILTIN_SCHEMA
+}
+
+const schemaQuery = (project: string) => ({
+  queryKey: qk.schema(project),
+  queryFn: () => api.schema(project),
+  enabled: project !== '',
+  retry: false,
+  // A failed schema stays on the built-ins rather than asking again on
+  // every menu open; a reconnect (applyActions resets it) or reload refetches it.
+  retryOnMount: false,
+  staleTime: Infinity,
+  gcTime: Infinity,
+})
+
+/**
+ * Each named project's bead-id prefix and the secondary ones it allows, read
+ * from the same cached schema the create and edit menus use. A project whose
+ * schema has not arrived, or failed, or that records no prefix, maps to "".
+ */
+export function useProjectPrefixes(
+  projects: readonly string[],
+): { name: string; prefix: string; allowed: string[] }[] {
+  const schemas = useQueries({
+    queries: projects.map((project) => schemaQuery(project)),
+  })
+  return projects.map((name, i) => ({
+    name,
+    prefix: schemas[i]?.data?.prefix ?? '',
+    allowed: schemas[i]?.data?.allowedPrefixes ?? [],
+  }))
 }
 
 export function useDiscovery(): UseQueryResult<DiscoveryStatus, ApiError> {
@@ -276,6 +323,8 @@ export interface IssueSearchResult {
   truncated: boolean
   /** True once the query is long enough that a search was actually asked for. */
   active: boolean
+  /** The rows answer an earlier query, kept on screen while this one is in flight. */
+  stale: boolean
   isSearching: boolean
   error: ApiError | null
   /** Ask again after a failure. */
@@ -317,9 +366,48 @@ export function useIssueSearch(project: string, query: string): IssueSearchResul
     total,
     truncated: total > issues.length,
     active,
+    stale: active && search.isPlaceholderData,
     isSearching: active && search.isFetching,
     error: search.error ?? null,
     retry: () => void search.refetch(),
+  }
+}
+
+export interface IdLookupResult {
+  /** Every project's search rows, tagged with the project. */
+  hits: { project: string; issue: IssueList['issues'][number] }[]
+  searching: boolean
+  /** The projects whose lookup failed. */
+  failed: string[]
+  /** Ask the failed projects again. */
+  retry: () => void
+}
+
+/**
+ * Ask several projects for a bead id at once: the palette's lookup when the
+ * query is a bead id that may live in a project other than the open one. The
+ * same search, and the same cache entries, as `useIssueSearch`; the caller
+ * keeps only the rows whose id is the one asked for.
+ */
+export function useIdLookup(projects: readonly string[], query: string): IdLookupResult {
+  const q = query.trim()
+  const active = q.length >= MIN_SEARCH_LENGTH
+  const results = useQueries({
+    queries: projects.map((project) => ({
+      queryKey: qk.issueSearch(project, q),
+      queryFn: () => api.issues(project, { q, includeClosed: true, limit: SEARCH_PAGE }),
+      retry,
+      enabled: active,
+      staleTime: 15_000,
+    })),
+  })
+  const retryFailed = () => results.forEach((r) => r.isError && void r.refetch())
+  if (!active) return { hits: [], searching: false, failed: [], retry: retryFailed }
+  return {
+    hits: results.flatMap((r, i) => (r.data?.issues ?? []).map((issue) => ({ project: projects[i]!, issue }))),
+    searching: results.some((r) => r.isFetching),
+    failed: projects.filter((_, i) => results[i]!.isError),
+    retry: retryFailed,
   }
 }
 
@@ -333,6 +421,64 @@ export function useIssue(
     retry,
     enabled: Boolean(project && id),
     staleTime: 5_000,
+  })
+}
+
+const detailReads = (results: UseQueryResult<IssueDetail>[]): DetailRead[] =>
+  results.map(({ data, error }) => ({ data, error }))
+
+/**
+ * The details of these issues, one cached read each under `qk.issue`, so the
+ * change events that refetch an issue's detail refetch these too. Answers in
+ * the order of `ids`.
+ */
+export function useIssueDetails(project: string, ids: readonly string[], enabled: boolean): DetailRead[] {
+  return useQueries({
+    queries: ids.map((id) => ({
+      queryKey: qk.issue(project, id),
+      queryFn: () => api.issue(project, id),
+      enabled,
+      staleTime: 30_000,
+    })),
+    combine: detailReads,
+  })
+}
+
+/**
+ * The commits whose message names an issue, newest first. Its key sits under
+ * `qk.issue`, so whatever invalidates the issue's detail refetches it too. Not
+ * retried: a failure renders nothing, and the next invalidation asks again.
+ */
+export function useIssueCommits(
+  project: string,
+  id: string,
+): UseQueryResult<IssueCommits, ApiError> {
+  return useQuery<IssueCommits, ApiError>({
+    queryKey: qk.issueCommits(project, id),
+    queryFn: () => api.issueCommits(project, id),
+    retry: false,
+    enabled: Boolean(project && id),
+    staleTime: 5_000,
+  })
+}
+
+/**
+ * What one commit changed. A commit is immutable, so a read that answered is
+ * kept for the session and never refetched — not on SSE invalidation, not on
+ * remount. Not retried: a failure is shown, and closing and reopening the
+ * commit asks again.
+ */
+export function useCommitChanges(
+  project: string,
+  sha: string,
+): UseQueryResult<CommitChanges, ApiError> {
+  return useQuery<CommitChanges, ApiError>({
+    queryKey: qk.commitChanges(project, sha),
+    queryFn: () => api.commitChanges(project, sha),
+    retry: false,
+    enabled: Boolean(project && sha),
+    staleTime: 'static',
+    gcTime: Infinity,
   })
 }
 
@@ -463,5 +609,20 @@ export function useSweep(project: string): UseQueryResult<SweepReport, ApiError>
     // the in-flight state for up to 90s before revealing the useful stderr.
     retry: false,
     enabled: false,
+  })
+}
+
+/**
+ * The project's bd memories, sorted by key. The top bar's tab count and the
+ * Memories view share this one query. Off for a project whose server is down:
+ * bd could not read its store either.
+ */
+export function useMemories(project: string, enabled = true): UseQueryResult<Memory[], ApiError> {
+  return useQuery<Memory[], ApiError>({
+    queryKey: qk.memories(project),
+    queryFn: () => api.memories(project),
+    retry,
+    enabled: enabled && Boolean(project),
+    staleTime: 30_000,
   })
 }

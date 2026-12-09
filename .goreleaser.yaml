@@ -5,7 +5,7 @@
 #
 # The embedded-Dolt driver links github.com/dolthub/gozstd, which is C, so the
 # build needs cgo: CGO_ENABLED=0 does not compile. The darwin targets use the
-# host's clang, so a release runs on macOS. The linux targets cross-compile
+# host's clang, so this build runs on macOS. The linux targets cross-compile
 # with zig (https://ziglang.org) into static musl binaries that run on any
 # linux, with no libc dependency.
 version: 2
@@ -63,10 +63,10 @@ archives:
       - README.md
       - LICENSE
 
+# Releases are published by .github/workflows/release.yml, which builds each
+# platform natively with `make dist`. This file only builds locally.
 release:
-  github:
-    owner: kurofune
-    name: beads-loom
+  disable: true
 
 checksum:
   name_template: checksums.txt

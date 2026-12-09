@@ -49,6 +49,9 @@ type Filter struct {
 	// NoReceipt restricts to closed issues missing acceptance criteria or a
 	// close reason. Its closed-only predicate overrides the default closed hide.
 	NoReceipt bool
+	// Ready restricts to the ready_issues view — the same set, and so the same
+	// count, as Stats.Ready. Applied in SQL so it holds across pages.
+	Ready bool
 	// IDs restricts to an explicit set of issue ids. Used by the bd-query
 	// passthrough to re-read the rows bd matched.
 	IDs []string
@@ -194,6 +197,10 @@ func BuildWhere(f Filter) (string, []any) {
 
 	if f.NoReceipt {
 		clauses = append(clauses, noReceiptPredicate("i"))
+	}
+
+	if f.Ready {
+		clauses = append(clauses, "i.id IN (SELECT id FROM ready_issues)")
 	}
 
 	// Free text is a lookup, not a filter: the command palette types bead ids

@@ -24,6 +24,6 @@ export function testProject(name: string, integrations: Record<string, Integrati
     writable: true,
     writeReason: '',
     integrations,
-    health: { ready: 1, inProgress: 0, blocked: 0, open: 1, total: 1 },
+    health: { ready: 1, inProgress: 0, blocked: 0, open: 1, notClosed: 1, total: 1 },
   }
 }

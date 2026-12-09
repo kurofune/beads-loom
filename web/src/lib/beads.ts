@@ -1,4 +1,4 @@
-import type { Issue, IssueStatus, Priority } from '@/api/types'
+import type { Issue, IssueFields, IssueStatus, Priority } from '@/api/types'
 
 /**
  * Acceptance criteria arrive as one blob of text. bd's convention (see
@@ -98,7 +98,7 @@ export function readiness(issue: Issue, now: number = Date.now()): Readiness {
  * `loom-0zj.2` is one live), and `readiness()` short-circuits any non-open
  * status to `n/a`, so in practice the fallback answers only for open rows.
  */
-export function notReadyReason(issue: Issue, now: number = Date.now()): 'deps' | 'deferred' | null {
+export function notReadyReason(issue: IssueFields, now: number = Date.now()): 'deps' | 'deferred' | null {
   if (issue.ready) return null
   if (issue.notReady) return issue.notReady
   if (issue.deferUntil && Date.parse(issue.deferUntil) > now) return 'deferred'

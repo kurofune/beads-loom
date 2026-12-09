@@ -1,0 +1,99 @@
+/* ---------------------------------------------------------------------------
+ * catppuccin-mocha — Catppuccin Mocha (default)
+ * ---------------------------------------------------------------------------
+ * Every colour is a swatch from the published Mocha palette
+ * (https://catppuccin.com/palette), named in the comment beside it. Mocha's
+ * accents already clear AA on every ground Loom paints them on, so no palette
+ * colour has been moved.
+ *
+ * Grounds follow Catppuccin's style guide: base is the background, mantle the
+ * secondary panes (sidebar, board columns, menus), surface0–1 the interactive
+ * states. The one derived value is --surface-selected: mauve, the accent,
+ * blended 12% over base, so a selected row reads as "the accent's" without a
+ * second hue.
+ *
+ * Contrast ratios below are computed by `npm run check:contrast`, which parses
+ * this file — they are measured, not asserted. AA small-text floor is 4.5:1.
+ * ------------------------------------------------------------------------- */
+
+[data-theme='catppuccin-mocha'] {
+  color-scheme: dark;
+
+  /* — Surfaces ————————————————————————————————————————————————————————— */
+  --surface: #1e1e2e; /* base */
+  --surface-sunken: #181825; /* mantle */
+  --surface-raised: #1e1e2e; /* base */
+  --surface-overlay: #181825; /* mantle */
+  --surface-hover: #313244; /* surface0 */
+  --surface-active: #45475a; /* surface1 */
+  --surface-selected: #332e46; /* mauve 12% over base */
+
+  /* — Lines ————————————————————————————————————————————————————————————— */
+  --border: #45475a; /* surface1 */
+  --border-strong: #585b70; /* surface2 */
+  --border-focus: var(--accent);
+
+  /* — Text ————————————————————————————————————————————————————————————— */
+  --text: #cdd6f4; /* text */ /* 6.31:1 worst (on active) */
+  --text-muted: #bac2de; /* subtext1 */ /* 5.15:1 worst (on active) */
+  --text-faint: #a6adc8; /* subtext0 */ /* 5.65:1 worst (on hover) */
+  --text-inverted: #11111b; /* crust */
+
+  /* — Accent: mauve, Catppuccin's own signature accent ————————————————————
+     Focus rings, the selected-row rail, ready ticks, primary actions. No
+     status uses mauve, so "the system is talking to you" never reads as one. */
+  --accent: #cba6f7; /* mauve */ /* 6.19:1 worst (on hover) */
+  --accent-muted: #b4befe; /* lavender */
+  --accent-text: #11111b; /* crust */
+
+  /* — Semantic ————————————————————————————————————————————————————————— */
+  --danger: #f38ba8; /* red */ /* 5.43:1 worst (on hover) */
+  --warn: #f9e2af; /* yellow */ /* 9.89:1 worst (on hover) */
+  --ok: #a6e3a1; /* green */ /* 8.46:1 worst (on hover) */
+
+  /* — Status (categorical: each status owns a hue) —————————————————————— */
+  --status-open: #a6adc8; /* subtext0 */ /* 5.65:1 worst (on hover) */
+  --status-in-progress: #89dceb; /* sky */ /* 8.08:1 worst (on hover) */
+  --status-blocked: #f38ba8; /* red */ /* 5.43:1 worst (on hover) */
+  --status-deferred: #b4befe; /* lavender */ /* 7.03:1 worst (on hover) */
+  --status-closed: #a6e3a1; /* green */ /* 8.46:1 worst (on hover) */
+  --status-pinned: #f9e2af; /* yellow */ /* 9.89:1 worst (on hover) */
+  --status-hooked: #f5c2e7; /* pink */ /* 8.23:1 worst (on hover) */
+
+  /* — Issue type (categorical: each type owns a hue; board card rail + glyph) — */
+  --type-epic: #cba6f7; /* mauve */
+  --type-feature: #89b4fa; /* blue */
+  --type-task: #a6e3a1; /* green */
+  --type-bug: #eba0ac; /* maroon */
+  --type-chore: #a6adc8; /* subtext0 */
+  --type-decision: #f9e2af; /* yellow */
+  --type-spike: #f5c2e7; /* pink */
+  --type-story: #94e2d5; /* teal */
+  --type-milestone: #fab387; /* peach */
+
+  /* — Priority (sequential: hot → cold) ————————————————————————————————— */
+  --priority-p0: #f38ba8; /* red */ /* 5.43:1 worst (on hover) */
+  --priority-p1: #fab387; /* peach */ /* 7.10:1 worst (on hover) */
+  --priority-p2: #f9e2af; /* yellow */ /* 9.89:1 worst (on hover) */
+  --priority-p3: #bac2de; /* subtext1 */ /* 7.10:1 worst (on hover) */
+  --priority-p4: #a6adc8; /* subtext0 */ /* 5.65:1 worst (on hover) */
+
+  /* — Label semantics (ARCHITECTURE.md §Bead field conventions) —————————— */
+  --label-review: #f2cdcd; /* flamingo */ /* 8.61:1 worst (on hover) */
+  --label-operator: var(--warn); /* needs-operator */
+
+  /* — Depth: crust (and a surface1 edge) at partial opacity ——————————————— */
+  --shadow-panel: 0 0 0 1px rgb(17 17 27 / 0.6), -24px 0 48px -12px rgb(17 17 27 / 0.55);
+  --shadow-overlay: 0 0 0 1px rgb(69 71 90 / 0.9), 0 16px 40px -8px rgb(17 17 27 / 0.6);
+  --shadow-control: 0 1px 2px rgb(17 17 27 / 0.3);
+  --scrim: rgb(17 17 27 / 0.62);
+
+  /* — Texture ————————————————————————————————————————————————————————————
+     Warp threads in the text colour, at very low opacity, behind empty states
+     and the sidebar footer. */
+  --thread: repeating-linear-gradient(
+    90deg,
+    rgb(205 214 244 / 0.03) 0 1px,
+    transparent 1px 7px
+  );
+}
