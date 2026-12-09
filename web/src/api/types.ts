@@ -59,6 +59,10 @@ export interface StatusDef {
 export interface ProjectSchema {
   statuses: StatusDef[]
   types: IssueType[]
+  /** The project's bead-id prefix (`issue_prefix`); "" or absent when unknown. */
+  prefix?: string
+  /** The secondary prefixes bd also accepts in the project (`allowed_prefixes`). */
+  allowedPrefixes?: string[]
 }
 
 /** What the menus offer before (or instead of) the project's own schema. */
@@ -82,7 +86,10 @@ export interface ProjectHealth {
   ready: number
   inProgress: number
   blocked: number
+  /** Status `open` only — in-progress and blocked work is not in it. */
   open: number
+  /** Every bead whose status is not closed. Truth: internal/queries/types.go Health. */
+  notClosed: number
   total: number
 }
 
@@ -117,6 +124,13 @@ export interface Project {
    * degrades instead of throwing on `health.open`.
    */
   health: ProjectHealth | null
+  /**
+   * True exactly when the project is reported reachable and health is null:
+   * not checked yet, or up with its counts not known yet. Absent otherwise.
+   * Mirrors the SSE frame's pending. Truth: internal/httpapi/api.go
+   * projectResponse.
+   */
+  pending?: boolean
 }
 
 /** One optional integration's state for one project. */
@@ -253,6 +267,12 @@ export interface Issue {
   due: string | null
   deferUntil: string | null
   /**
+   * When the issue last moved into its status: its most recent
+   * `status_changed` or `claimed` event (`bd update --claim`), or null when it
+   * has none. Equals the detail's `timing.statusSince`.
+   */
+  statusSince: string | null
+  /**
    * Truth for readiness, straight from the `ready_issues` SQL view. NEVER
    * infer this: a dependency-blocked bead keeps stored status `open`, so
    * status alone cannot tell you whether work can start.
@@ -275,8 +295,50 @@ export interface Issue {
   missingCloseReason: boolean
   pinned: boolean
   depCounts: DepCounts
+  /**
+   * The unresolved blockers `depCounts.blockedBy` counts, ordered by id; [] when
+   * there are none, so its length always equals that count. List responses
+   * only: the detail lists blockers in `deps.blockedBy`, resolved ones too and
+   * infra beads not.
+   */
+  blockedBy: BlockerRef[]
   parent: ParentRef | null
   childStats: ChildStats | null
+  /** The later of `updated` and the lease heartbeat while the status is a
+   *  working one; null otherwise. */
+  lastActivity: string | null
+  /** The bd claim lease; state none when the status is not a working one. */
+  lease: Lease
+  /** How recently the bead was worked on while its status is a working one;
+   *  null otherwise. Judged by the server when it answered. */
+  activity: Activity | null
+  /** In a working status with open direct children: its work is its children's. */
+  isContainer: boolean
+}
+
+/**
+ * How recently a working bead was worked on (internal/queries.JudgeActivity):
+ * active — a live lease, or activity in the last 2 hours;
+ * quiet — no live lease, last activity 2 to 24 hours ago;
+ * stale — no live lease, last activity 24 hours ago or more.
+ */
+export type Activity = 'active' | 'quiet' | 'stale'
+
+/** A bd claim lease (`bd heartbeat`): none held, held and live, or run out. */
+export type LeaseState = 'none' | 'live' | 'expired'
+
+export interface Lease {
+  state: LeaseState
+  /** The last `bd heartbeat`; null with no lease or none stamped. */
+  heartbeatAt: string | null
+  /** When the lease runs out; null with no lease. */
+  expiresAt: string | null
+}
+
+/** A ticket that blocks a listed one, with just enough to name it. */
+export interface BlockerRef {
+  id: string
+  title: string
 }
 
 export interface IssueList {
@@ -290,15 +352,23 @@ export interface IssueRef {
   status: IssueStatus
   priority: Priority
   ready: boolean
+  /** Why an open related bead is not ready, as Issue.notReady. */
+  notReady?: 'deps' | 'deferred' | null
+  /** '' when unassigned. */
+  assignee: string
+  /** '' unless the related bead is closed with a reason. */
+  closeReason: string
 }
 
-/** The five typed dependency buckets. `discoveredFrom` is provenance, NOT a
- *  blocker — the detail panel styles it accordingly. */
+/** The typed dependency buckets. `discoveredFrom` is provenance, NOT a
+ *  blocker — the detail panel styles it accordingly. `followUps` is the same
+ *  edge read the other way: the beads that were discovered from this one. */
 export interface IssueDeps {
   blocks: IssueRef[]
   blockedBy: IssueRef[]
   children: IssueRef[]
   discoveredFrom: IssueRef[]
+  followUps: IssueRef[]
   parent: IssueRef | null
 }
 
@@ -318,8 +388,30 @@ export interface IssueEvent {
   created: string
 }
 
-/** GET /api/projects/{p}/issues/{id} — the list shape plus the prose fields. */
-export interface IssueDetail extends Issue {
+/**
+ * What a bead's own row and events say about its work. Times are RFC 3339.
+ * A working status is in_progress, hooked or a custom status of category wip.
+ */
+export interface IssueTiming {
+  /** The bead's most recent status_changed or claimed event; null when it has none. */
+  statusSince: string | null
+  /** When the bead first entered a working status; null when it never did. */
+  firstStartedAt: string | null
+  /** closed_at while the status is closed, else null. */
+  closedAt: string | null
+  /** Entries into a working status from a status that is not one; 0 when never started. */
+  attempts: number
+}
+
+/** The fields both the list and the detail carry: every Issue field but `statusSince` and `blockedBy`. */
+export type IssueFields = Omit<Issue, 'statusSince' | 'blockedBy'>
+
+/**
+ * GET /api/projects/{p}/issues/{id} — the list shape plus the prose fields.
+ * The list's `statusSince` is not repeated here; read `timing.statusSince`.
+ * Nor is the list's `blockedBy`; read `deps.blockedBy`.
+ */
+export interface IssueDetail extends IssueFields {
   /** Present only for epics; uses the same transitive rollup as Initiatives. */
   health: InitiativeHealth | null
   description: string
@@ -332,6 +424,79 @@ export interface IssueDetail extends Issue {
   deps: IssueDeps
   comments: Comment[]
   events: IssueEvent[]
+  timing: IssueTiming
+  /** The status is one of the project's working statuses (wip, not blocked).
+   *  The Go server always sends it; see isStaleClaim for when it is absent. */
+  working?: boolean
+  /** Working with activity `stale`, judged by the server when it answered:
+   *  a stale claim that can be released. */
+  stale?: boolean
+}
+
+/** POST /api/projects/{p}/issues/{id}/release — the assignee the page showed,
+ *  so bd releases only while that holder still has the claim. Empty when the
+ *  page showed none; the status then goes back to open. */
+export interface ReleaseIssueRequest {
+  assignee: string
+}
+
+/** POST /api/projects/{p}/issues/{id}/respond — the owner's reply to a bead
+ *  that asks for a person; bd human respond adds it as a comment and closes
+ *  the bead. Never blank: the server answers 400. */
+export interface HumanRespondRequest {
+  text: string
+}
+
+/** One non-merge commit whose message names an issue's id. */
+export interface IssueCommit {
+  /** Full object id as the repository stores it: 40 hex characters in a
+   *  SHA-1 repository, 64 in a SHA-256 one. */
+  sha: string
+  /** RFC 3339. */
+  authoredAt: string
+  author: string
+  /** First line of the commit message. */
+  subject: string
+}
+
+/**
+ * GET /api/projects/{p}/issues/{id}/commits — commits on any ref that name the
+ * id as a whole id, newest first, at most 50. `available` is false when the
+ * project's workdir is not a git repository or git is not installed; `commits`
+ * is then empty, never null.
+ */
+export interface IssueCommits {
+  available: boolean
+  commits: IssueCommit[]
+}
+
+/** One path a commit changed. A binary file has `binary` true and both counts 0. */
+export interface CommitFile {
+  path: string
+  /** Lines added. */
+  added: number
+  /** Lines removed. */
+  removed: number
+  binary: boolean
+}
+
+/**
+ * GET /api/projects/{p}/commits/{sha} — what one commit changed against its
+ * first parent (the empty tree for a root commit), rename detection off.
+ * `files` is in git's order, never null, at most 500; `moreFiles` counts the
+ * rest. `patch` is the unified diff (3 lines of context, a/ and b/ prefixes,
+ * no colour); it is "" with `patchTooLarge` true when over 200,000 bytes.
+ * Bytes that are not valid UTF-8 arrive as U+FFFD. {sha} must be the full
+ * 40- or 64-character lowercase id (else 400); an unknown project, a workdir
+ * without a git repository or an id that is not a commit there is 404.
+ */
+export interface CommitChanges {
+  /** Full object id, lowercase hex. */
+  sha: string
+  files: CommitFile[]
+  moreFiles: number
+  patch: string
+  patchTooLarge: boolean
 }
 
 export interface Stats {
@@ -373,6 +538,8 @@ export interface IssueFilter {
   epic?: string
   /** Closed issues missing acceptance criteria or a close reason. */
   noReceipt?: boolean
+  /** Only the ready frontier — the same set Stats.ready counts. */
+  ready?: boolean
   limit?: number
   offset?: number
   sort?: 'priority' | 'created' | 'updated'
@@ -739,18 +906,104 @@ export interface NowIssue {
   startedAt: string | null
 }
 
+/** A bead in a working status: in_progress, hooked, or a custom wip step. */
 export interface NowEntry {
   project: string
   issue: NowIssue
+  /** Most recent status_changed or claimed event, else started_at, else updated_at. */
   inStatusSince: string | null
-  /** updated_at older than 24h. */
+  /** The later of updated_at and the lease heartbeat. */
+  lastActivity: string | null
+  lease: Lease
+  activity: Activity | null
+  /** Activity is `stale`. */
   stale: boolean
+  /** In a working status with open direct children: its work is its children's. */
+  isContainer: boolean
+}
+
+/**
+ * Why a bead waits on a person, listed in this order:
+ * human — not closed and labelled `human` (`bd human list`);
+ * blocked — status blocked;
+ * stale — working with activity `stale`: no live lease and no activity for 24h.
+ */
+export type NeedsYouReason = 'human' | 'blocked' | 'stale'
+
+export interface NeedsYouEntry {
+  project: string
+  issue: NowIssue
+  reasons: NeedsYouReason[]
+  /** Earliest of the reasons' times: updated_at for human, the last
+   *  status_changed or claimed (else updated_at) for blocked and stale. */
+  since: string
 }
 
 export interface NowResponse {
   entries: NowEntry[]
+  /** Oldest `since` first, then project and id. Always an array. */
+  needsYou: NeedsYouEntry[]
   /** Projects this answer excludes because they were unreachable. */
   skipped: string[]
+}
+
+/* --- shipped --------------------------------------------------------------- */
+
+/** PUT /api/projects/{project}/reviewed: the project's review mark as stored.
+ *  A mark only moves forward: when the stored one is already as late, it is
+ *  kept and returned with `moved` false. */
+export interface ReviewedResponse {
+  project: string
+  reviewedAt: string
+  moved: boolean
+}
+
+/** A ticket that has a discovered-from dependency on a shipped one. */
+export interface ShippedFollowUp {
+  id: string
+  title: string
+  status: IssueStatus
+}
+
+/** One ticket closed inside the Shipped window. */
+export interface ShippedTicket {
+  project: string
+  id: string
+  title: string
+  type: IssueType
+  priority: Priority
+  closedAt: string
+  closeReason: string
+  /** The parent-child parent, usually the epic; null when it has none. */
+  parent: { id: string; title: string } | null
+  /** Commits whose message names the id, by the rule /issues/{id}/commits
+   *  uses; null when the project has no git repository, or when its history
+   *  could not be read (the project is then in `commitsFailed`). */
+  commits: number | null
+  followUps: ShippedFollowUp[]
+}
+
+/** GET /api/shipped?since=<RFC 3339>[&project=][&fromReview=true]. With
+ *  fromReview, each project's window starts just after its own review mark,
+ *  and `since` is the start for a project with none. */
+export interface ShippedResponse {
+  /** Newest closed first, at most 300. */
+  tickets: ShippedTicket[]
+  /** The window start as the server applied it: the requested time, raised to
+   *  seven days before the database clock. Null when no project was read. */
+  since: string | null
+  /** True when the window held more than the 300 listed. */
+  more: boolean
+  /** Projects this answer excludes because they could not be read. */
+  skipped: string[]
+  /** Each project read for this answer and its review mark, stored in the
+   *  project through `bd kv set loom.reviewed-at`; null when it has none. A
+   *  project not read has no entry. Truth: internal/httpapi/shipped.go. */
+  reviewedAt: Record<string, string | null>
+  /** Projects with a git repository that could not be read for this answer
+   *  (git refused it or the deadline ran out): their tickets' `commits` is
+   *  null for that reason, not for want of a repository. */
+  commitsFailed: string[]
 }
 
 /* ===========================================================================
@@ -850,6 +1103,26 @@ export interface SweepFinding {
   suggested: SweepSuggestion
   dismissed: boolean
   dismissedAt: string | null
+}
+
+/**
+ * One bd memory: a note `bd prime` hands every agent session at its start.
+ * The key is bd's, without the `memory.` prefix the kv store files it under.
+ */
+export interface Memory {
+  key: string
+  content: string
+}
+
+/** POST /memories. An empty key lets bd derive one from the content. */
+export interface CreateMemoryRequest {
+  content: string
+  key?: string
+}
+
+export interface ForgetMemoryResult {
+  deleted: boolean
+  key: string
 }
 
 export interface SweepPartial {

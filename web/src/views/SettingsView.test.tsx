@@ -6,7 +6,9 @@ import { api } from '@/api/client'
 import { qk } from '@/api/hooks'
 import type { DiscoveryStatus, Project } from '@/api/types'
 import { CONFIG_PATH } from '@/lib/settings'
-import { ProjectDiscoverySection } from './SettingsView'
+import { DEFAULT_THEME, THEMES, themesByMode } from '@/lib/theme'
+import { DEFAULT_TEXT_SIZE, paintTextSize, TEXT_SIZE_STORAGE_KEY, TEXT_SIZES, textSizeOf } from '@/lib/text-size'
+import { ProjectDiscoverySection, TextSizeChoice, ThemeChoice } from './SettingsView'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
@@ -37,7 +39,7 @@ const discovered: Project = {
   writable: true,
   writeReason: '',
   integrations: {},
-  health: { ready: 0, inProgress: 0, blocked: 0, open: 0, total: 0 },
+  health: { ready: 0, inProgress: 0, blocked: 0, open: 0, notClosed: 0, total: 0 },
 }
 
 let root: Root | undefined
@@ -124,5 +126,103 @@ describe('Project discovery settings', () => {
       await new Promise((resolve) => window.setTimeout(resolve, 60))
     })
     expect(container.textContent).toContain('2 added, 0 removed')
+  })
+})
+
+describe('Settings theme choice', () => {
+  function renderThemes() {
+    const onSetTheme = vi.fn()
+    const container = document.createElement('div')
+    document.body.append(container)
+    root = createRoot(container)
+    act(() => root?.render(<ThemeChoice theme={DEFAULT_THEME} onSetTheme={onSetTheme} />))
+    return { container, onSetTheme }
+  }
+
+  it('lists the same themes as the picker, under Light and Dark', () => {
+    const { container } = renderThemes()
+    const groups = [...container.querySelectorAll<HTMLElement>('[role="group"]')]
+    expect(groups.map((g) => g.getAttribute('aria-label'))).toEqual(themesByMode().map((g) => g.label))
+    expect(groups.map((g) => g.getAttribute('aria-label'))).toEqual(['Light', 'Dark'])
+    themesByMode().forEach((g, i) => {
+      const labels = [...groups[i]!.querySelectorAll('button')].map((b) => b.textContent?.replace(/active$/, ''))
+      expect(labels).toEqual(g.themes.map((t) => t.label))
+    })
+  })
+
+  it('marks the current theme and applies another on click', () => {
+    const { container, onSetTheme } = renderThemes()
+    const buttons = [...container.querySelectorAll<HTMLButtonElement>('button')]
+    for (const t of THEMES) {
+      const button = buttons.find((b) => b.textContent?.startsWith(t.label))!
+      expect(button.getAttribute('aria-pressed')).toBe(String(t.id === DEFAULT_THEME))
+    }
+    const other = THEMES.find((t) => t.id !== DEFAULT_THEME)!
+    act(() => buttons.find((b) => b.textContent?.startsWith(other.label))?.click())
+    expect(onSetTheme).toHaveBeenCalledExactlyOnceWith(other.id)
+  })
+})
+
+describe('Text size setting', () => {
+  afterEach(() => {
+    localStorage.clear()
+    document.documentElement.removeAttribute('data-text-size')
+  })
+
+  function renderTextSize() {
+    const container = document.createElement('div')
+    document.body.append(container)
+    root = createRoot(container)
+    act(() => root?.render(<TextSizeChoice />))
+    return container
+  }
+
+  it('offers the three sizes, with the default pressed on first run', () => {
+    const container = renderTextSize()
+    const group = container.querySelector('[role="group"][aria-label="Text size"]')
+    expect([...(group?.querySelectorAll('button') ?? [])].map((b) => b.textContent)).toEqual(
+      TEXT_SIZES.map((s) => s.label),
+    )
+    expect(container.querySelector('[aria-pressed="true"]')?.textContent).toBe(textSizeOf(DEFAULT_TEXT_SIZE).label)
+  })
+
+  it('shows the stored size as chosen', () => {
+    localStorage.setItem(TEXT_SIZE_STORAGE_KEY, 'compact')
+    const container = renderTextSize()
+    expect(container.querySelector('[aria-pressed="true"]')?.textContent).toBe('Compact')
+  })
+
+  it('applies a pick at once, without a reload, and remembers it', () => {
+    const container = renderTextSize()
+    act(() => button(container, 'Large').click())
+    expect(document.documentElement.dataset.textSize).toBe('large')
+    expect(localStorage.getItem(TEXT_SIZE_STORAGE_KEY)).toBe('large')
+    expect(container.querySelector('[aria-pressed="true"]')?.textContent).toBe('Large')
+    expect(button(container, 'Large').getAttribute('aria-current')).toBe('true')
+  })
+
+  it('still shows the chosen size after leaving and returning when storage is blocked', () => {
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('blocked', 'SecurityError')
+    })
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new DOMException('blocked', 'SecurityError')
+    })
+    document.documentElement.dataset.textSize = DEFAULT_TEXT_SIZE
+    const first = renderTextSize()
+    act(() => button(first, 'Large').click())
+    expect(document.documentElement.dataset.textSize).toBe('large')
+
+    act(() => root?.unmount())
+    first.remove()
+    const again = renderTextSize()
+    expect(again.querySelector('[aria-pressed="true"]')?.textContent).toBe('Large')
+  })
+
+  it('follows a size painted elsewhere while open', () => {
+    document.documentElement.dataset.textSize = 'compact'
+    const container = renderTextSize()
+    act(() => paintTextSize('large'))
+    expect(container.querySelector('[aria-pressed="true"]')?.textContent).toBe('Large')
   })
 })

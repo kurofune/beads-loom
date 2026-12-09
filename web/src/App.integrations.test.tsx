@@ -1,6 +1,6 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Issue, IssueList, Project, Run, Stats } from '@/api/types'
 import { DJINN, DJINN_NO_DISPATCH, testProject } from '@/test/projects'
 
@@ -94,8 +94,111 @@ describe('a project without djinn', () => {
 
   it('renders no Runs tab — absent, not disabled', async () => {
     await mountAt('/plain/backlog', plain)
-    expect(tabs()).toEqual(['Initiatives', 'Backlog', 'Board', 'Graph', 'Sweep'])
+    expect(tabs()).toEqual(['Work', 'Issues', 'Graph', 'Memories'])
     expect(container.querySelector('[role="tab"][disabled]')).toBeNull()
+  })
+
+  it('puts Work first; its tab and g w open /<project>/work', async () => {
+    await mountAt('/plain/backlog', plain)
+    await press('g', 'w')
+    expect(window.location.pathname).toBe('/plain/work')
+    expect(currentTab()).toBe('Work')
+    act(() => mounted?.unmount())
+    mounted = undefined
+    container.remove()
+
+    await mountAt('/plain/board', plain)
+    const work = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((t) => t.textContent === 'Work')
+    await act(async () => work?.click())
+    expect(window.location.pathname).toBe('/plain/work')
+    expect(currentTab()).toBe('Work')
+  })
+
+  describe('the Issues tab', () => {
+    beforeEach(() => localStorage.clear())
+
+    const remount = async (path: string) => {
+      if (mounted) act(() => mounted?.unmount())
+      mounted = undefined
+      container.remove()
+      await mountAt(path, plain)
+    }
+    const toggleButton = (label: string) =>
+      [...container.querySelectorAll<HTMLButtonElement>('[aria-label="Issues view"] button')].find(
+        (b) => b.textContent === label,
+      )
+    const clickTab = async (label: string) => {
+      const target = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(
+        (t) => t.textContent === label,
+      )
+      await act(async () => target?.click())
+      await settle(20)
+    }
+
+    it.each(['/plain/backlog', '/plain/board', '/plain/issue/plain-1', '/plain/board/issue/plain-1'])(
+      'is selected at %s',
+      async (path) => {
+        await mountAt(path, plain)
+        expect(window.location.pathname).toBe(path)
+        expect(currentTab()).toBe('Issues')
+      },
+    )
+
+    it('opens the list at /backlog and the board at /board', async () => {
+      await mountAt('/plain/backlog', plain)
+      expect(toggleButton('List')?.getAttribute('aria-current')).toBe('true')
+      await remount('/plain/board')
+      expect(toggleButton('Board')?.getAttribute('aria-current')).toBe('true')
+    })
+
+    it('toggles List | Board, and opens the view last used from another view', async () => {
+      await mountAt('/plain/backlog', plain)
+      await act(async () => toggleButton('Board')?.click())
+      await settle(20)
+      expect(window.location.pathname).toBe('/plain/board')
+      expect(currentTab()).toBe('Issues')
+
+      await clickTab('Work')
+      expect(window.location.pathname).toBe('/plain/work')
+      await clickTab('Issues')
+      expect(window.location.pathname).toBe('/plain/board')
+
+      // Remembered in this browser, across a reload.
+      await remount('/plain/graph')
+      await clickTab('Issues')
+      expect(window.location.pathname).toBe('/plain/board')
+    })
+
+    it('opens the list by default', async () => {
+      await mountAt('/plain/work', plain)
+      await clickTab('Issues')
+      expect(window.location.pathname).toBe('/plain/backlog')
+    })
+
+    it('keeps g l and g b on the list and the board', async () => {
+      await mountAt('/plain/work', plain)
+      await press('g', 'b')
+      expect(window.location.pathname).toBe('/plain/board')
+      expect(currentTab()).toBe('Issues')
+      await press('g', 'l')
+      expect(window.location.pathname).toBe('/plain/backlog')
+      expect(currentTab()).toBe('Issues')
+      // The chord counts as using the view.
+      await press('g', 'w')
+      await clickTab('Issues')
+      expect(window.location.pathname).toBe('/plain/backlog')
+    })
+  })
+
+  it('opens Sweep from the link at the end of the tab row, and at /plain/sweep', async () => {
+    await mountAt('/plain/work', plain)
+    const link = [...container.querySelectorAll<HTMLAnchorElement>('a')].find((a) => a.textContent === 'Sweep')
+    expect(link?.getAttribute('href')).toBe('/plain/sweep')
+    await act(async () => link?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 })))
+    await settle(20)
+    expect(window.location.pathname).toBe('/plain/sweep')
+    expect(text()).not.toContain('Nothing here')
+    expect(currentTab()).toBeUndefined()
   })
 
   it('does nothing on the g r chord', async () => {
@@ -125,9 +228,9 @@ describe('a project without djinn', () => {
 })
 
 describe('a djinn project with runs', () => {
-  it('renders the Runs tab after Board, and g r goes there', async () => {
+  it('renders the Runs tab after Issues, and g r goes there', async () => {
     await mountAt('/loom/backlog', [testProject('loom', DJINN)])
-    expect(tabs()).toEqual(['Initiatives', 'Backlog', 'Board', 'Runs', 'Graph', 'Sweep'])
+    expect(tabs()).toEqual(['Work', 'Issues', 'Runs', 'Graph', 'Memories'])
     await press('g', 'r')
     expect(window.location.pathname).toBe('/loom/runs')
   })
@@ -196,13 +299,19 @@ describe('the App with zero integrations registered', () => {
     closed: null,
     due: null,
     deferUntil: null,
+    statusSince: null,
     ready: status === 'open',
     missingAcceptance: false,
     missingCloseReason: false,
     pinned: false,
     depCounts: { blockedBy: 0, blocks: 0 },
+    blockedBy: [],
     parent: null,
     childStats: null,
+    lastActivity: null,
+    lease: { state: 'none', heartbeatAt: null, expiresAt: null },
+    activity: null,
+    isContainer: false,
   })
   const ISSUES: IssueList = {
     issues: [row('plain-1', 'open'), row('plain-2', 'open'), row('plain-3', 'in_progress')],
@@ -237,7 +346,7 @@ describe('the App with zero integrations registered', () => {
 
   /**
    * The body's text nodes, one space between each. textContent glues adjacent
-   * elements together — the tabs read "BoardRunsGraph" — so a word-boundary
+   * elements together — the tabs read "IssuesRunsGraph" — so a word-boundary
    * pattern run on textContent alone cannot see a Runs tab.
    */
   function spacedText(): string {
@@ -258,7 +367,7 @@ describe('the App with zero integrations registered', () => {
   for (const view of ['backlog', 'board']) {
     it(`renders /plain/${view} and its cheat sheet with no integration text and asks no /x/ route`, async () => {
       await mountBare(`/plain/${view}`)
-      expect(currentTab()).toBe(view === 'backlog' ? 'Backlog' : 'Board')
+      expect(currentTab()).toBe('Issues')
       expectNoIntegrationText()
       await press('?')
       expect(text()).toContain('Keyboard shortcuts')

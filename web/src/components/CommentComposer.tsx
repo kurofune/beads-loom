@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useAddComment } from '@/api/mutations'
 import { useToast } from './Toast'
 import { isSubmitEnter } from '@/lib/enter'
+import { useTextScale } from '@/lib/text-size'
 
 /**
  * Comment composer.
@@ -15,6 +16,7 @@ import { isSubmitEnter } from '@/lib/enter'
  */
 export function CommentComposer({ project, id }: { project: string; id: string }) {
   const [text, setText] = useState('')
+  const scale = useTextScale()
   const add = useAddComment(project)
   const toast = useToast()
 
@@ -34,7 +36,7 @@ export function CommentComposer({ project, id }: { project: string; id: string }
     <div>
       <textarea
         className="field w-full resize-none py-1.5 leading-[1.45]"
-        style={{ height: text.includes('\n') || text.length > 64 ? 76 : 30 }}
+        style={{ height: (text.includes('\n') || text.length > 64 ? 76 : 30) * scale }}
         value={text}
         placeholder="Comment…"
         aria-label="Add a comment"

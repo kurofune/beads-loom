@@ -5,6 +5,7 @@ import type {
   ApplyFindingRequest,
   CloseIssueRequest,
   CreateIssueRequest,
+  CreateMemoryRequest,
   DepRequest,
   DoltStatus,
   EvidenceResponse,
@@ -13,22 +14,30 @@ import type {
   DiscoveryStatus,
   DismissFindingRequest,
   Forensics,
+  ForgetMemoryResult,
   GraphResponse,
   Health,
   InitiativesResponse,
   InitiativeUpdateSummariesResponse,
   InitiativeUpdatesResponse,
+  IssueCommits,
+  CommitChanges,
   IssueDetail,
   IssueFilter,
   IssueList,
   IssuePatch,
   LogChunk,
+  Memory,
   NowResponse,
+  ReviewedResponse,
+  ShippedResponse,
   Project,
   ProjectSchema,
   PublishUpdateRequest,
   PublishUpdateResult,
   QueryResult,
+  ReleaseIssueRequest,
+  HumanRespondRequest,
   RunDetail,
   RunList,
   Stats,
@@ -112,6 +121,14 @@ export class ApiError extends Error {
   get isQueryTimeout(): boolean {
     return this.status === 504 && this.body?.code === 'query_timeout'
   }
+
+  /**
+   * A 503 `write_succeeded`: bd made the write and only the server's read-back
+   * of the issue failed. The change is in; the fresh copy is what is missing.
+   */
+  get isWriteSucceeded(): boolean {
+    return this.status === 503 && this.body?.code === 'write_succeeded'
+  }
 }
 
 /**
@@ -186,6 +203,8 @@ export interface LoomClient {
   discoveryRescan(): Promise<DiscoveryRescanResult>
   issues(project: string, filter?: IssueFilter): Promise<IssueList>
   issue(project: string, id: string): Promise<IssueDetail>
+  issueCommits(project: string, id: string): Promise<IssueCommits>
+  commitChanges(project: string, sha: string): Promise<CommitChanges>
   stats(project: string): Promise<Stats>
   schema(project: string): Promise<ProjectSchema>
   initiatives(project: string, includeClosed: boolean): Promise<InitiativesResponse>
@@ -204,6 +223,11 @@ export interface LoomClient {
   bulkClose(project: string, body: BulkCloseRequest): Promise<BulkResult>
   closeIssue(project: string, id: string, reason: string, force?: boolean): Promise<IssueDetail>
   reopenIssue(project: string, id: string, reason?: string): Promise<IssueDetail>
+  releaseIssue(project: string, id: string, body: ReleaseIssueRequest): Promise<IssueDetail>
+  /** bd human respond: the text becomes a comment and the bead closes. */
+  respondHuman(project: string, id: string, text: string): Promise<IssueDetail>
+  /** bd human dismiss: the bead closes without an answer. */
+  dismissHuman(project: string, id: string): Promise<IssueDetail>
   addComment(project: string, id: string, text: string): Promise<IssueDetail>
   createIssue(project: string, body: CreateIssueRequest): Promise<IssueDetail>
   addDep(project: string, body: DepRequest): Promise<void>
@@ -213,6 +237,13 @@ export interface LoomClient {
   doltSync(project: string, verb: 'push' | 'pull'): Promise<DoltSyncResult>
 
   now(): Promise<NowResponse>
+  /** What closed since `since` (RFC 3339; omitted, the last 7 days), across
+   *  every project or, given `project`, in that one. With `fromReview`, each
+   *  project starts just after its own review mark, and `since` is the start
+   *  for a project with none. */
+  shipped(since?: string, project?: string, fromReview?: boolean): Promise<ShippedResponse>
+  /** Store the project's review mark, through `bd kv set`; no other project's moves. */
+  markReviewed(project: string, reviewedAt: string): Promise<ReviewedResponse>
   runs(project: string): Promise<RunList>
   run(project: string, runId: string): Promise<RunDetail>
   runLog(project: string, runId: string, offset?: number): Promise<LogChunk>
@@ -241,6 +272,12 @@ export interface LoomClient {
     project: string,
     fingerprint: string,
   ): Promise<{ dismissed: boolean; fingerprint: string }>
+
+  // memories — read through `bd kv list`, written through `bd remember` / `bd forget`
+  memories(project: string): Promise<Memory[]>
+  createMemory(project: string, body: CreateMemoryRequest): Promise<Memory>
+  saveMemory(project: string, key: string, content: string): Promise<Memory>
+  forgetMemory(project: string, key: string): Promise<ForgetMemoryResult>
 }
 
 const json = (body: unknown): RequestInit => ({
@@ -267,6 +304,10 @@ export const httpClient: LoomClient = {
   issues: (project, filter = {}) =>
     request<IssueList>(`/api/projects/${p(project)}/issues${toQuery({ ...filter })}`),
   issue: (project, id) => request<IssueDetail>(`/api/projects/${p(project)}/issues/${p(id)}`),
+  issueCommits: (project, id) =>
+    request<IssueCommits>(`/api/projects/${p(project)}/issues/${p(id)}/commits`),
+  commitChanges: (project, sha) =>
+    request<CommitChanges>(`/api/projects/${p(project)}/commits/${p(sha)}`),
   stats: (project) => request<Stats>(`/api/projects/${p(project)}/stats`),
   schema: (project) => request<ProjectSchema>(`/api/projects/${p(project)}/schema`),
   initiatives: (project, includeClosed) =>
@@ -300,6 +341,14 @@ export const httpClient: LoomClient = {
   },
   reopenIssue: (project, id, reason) =>
     request<IssueDetail>(`/api/projects/${p(project)}/issues/${p(id)}/reopen`, json({ reason: reason ?? '' })),
+  releaseIssue: (project, id, body) =>
+    request<IssueDetail>(`/api/projects/${p(project)}/issues/${p(id)}/release`, json(body)),
+  respondHuman: (project, id, text) => {
+    const body: HumanRespondRequest = { text }
+    return request<IssueDetail>(`/api/projects/${p(project)}/issues/${p(id)}/respond`, json(body))
+  },
+  dismissHuman: (project, id) =>
+    request<IssueDetail>(`/api/projects/${p(project)}/issues/${p(id)}/dismiss`, json({})),
   addComment: (project, id, text) =>
     request<IssueDetail>(`/api/projects/${p(project)}/issues/${p(id)}/comments`, json({ text })),
   createIssue: (project, body) =>
@@ -316,6 +365,10 @@ export const httpClient: LoomClient = {
     request<DoltSyncResult>(`/api/projects/${p(project)}/dolt/${verb}`, json({})),
 
   now: () => request<NowResponse>('/api/now'),
+  shipped: (since, project, fromReview) =>
+    request<ShippedResponse>(`/api/shipped${toQuery({ since, project, fromReview })}`),
+  markReviewed: (project, reviewedAt) =>
+    request<ReviewedResponse>(`/api/projects/${p(project)}/reviewed`, { ...json({ reviewedAt }), method: 'PUT' }),
   runs: (project) => request<RunList>(`${djinn(project)}/runs`),
   run: (project, runId) => request<RunDetail>(`${djinn(project)}/runs/${p(runId)}`),
   runLog: (project, runId, offset = 0) =>
@@ -363,6 +416,21 @@ export const httpClient: LoomClient = {
       `/api/projects/${p(project)}/sweep/findings/${p(fingerprint)}/dismiss`,
       { ...json({}), method: 'DELETE', body: undefined },
     ),
+
+  memories: (project) => request<Memory[]>(`/api/projects/${p(project)}/memories`),
+  createMemory: (project, body) =>
+    request<Memory>(`/api/projects/${p(project)}/memories`, json(body)),
+  saveMemory: (project, key, content) =>
+    request<Memory>(`/api/projects/${p(project)}/memories/${p(key)}`, {
+      ...json({ content }),
+      method: 'PUT',
+    }),
+  forgetMemory: (project, key) =>
+    request<ForgetMemoryResult>(`/api/projects/${p(project)}/memories/${p(key)}`, {
+      ...json({}),
+      method: 'DELETE',
+      body: undefined,
+    }),
 }
 
 /**
@@ -388,6 +456,8 @@ export const api: LoomClient = MOCK_MODE
       discoveryRescan: () => getMock().then((c) => c.discoveryRescan()),
       issues: (project, filter) => getMock().then((c) => c.issues(project, filter)),
       issue: (project, id) => getMock().then((c) => c.issue(project, id)),
+      issueCommits: (project, id) => getMock().then((c) => c.issueCommits(project, id)),
+      commitChanges: (project, sha) => getMock().then((c) => c.commitChanges(project, sha)),
       stats: (project) => getMock().then((c) => c.stats(project)),
       schema: (project) => getMock().then((c) => c.schema(project)),
       initiatives: (project, includeClosed) =>
@@ -402,11 +472,16 @@ export const api: LoomClient = MOCK_MODE
       bulkClose: (project, body) => getMock().then((c) => c.bulkClose(project, body)),
       closeIssue: (project, id, reason) => getMock().then((c) => c.closeIssue(project, id, reason)),
       reopenIssue: (project, id, reason) => getMock().then((c) => c.reopenIssue(project, id, reason)),
+      releaseIssue: (project, id, body) => getMock().then((c) => c.releaseIssue(project, id, body)),
+      respondHuman: (project, id, text) => getMock().then((c) => c.respondHuman(project, id, text)),
+      dismissHuman: (project, id) => getMock().then((c) => c.dismissHuman(project, id)),
       addComment: (project, id, text) => getMock().then((c) => c.addComment(project, id, text)),
       createIssue: (project, body) => getMock().then((c) => c.createIssue(project, body)),
       addDep: (project, body) => getMock().then((c) => c.addDep(project, body)),
       removeDep: (project, body) => getMock().then((c) => c.removeDep(project, body)),
       now: () => getMock().then((c) => c.now()),
+      shipped: (since, project, fromReview) => getMock().then((c) => c.shipped(since, project, fromReview)),
+      markReviewed: (project, reviewedAt) => getMock().then((c) => c.markReviewed(project, reviewedAt)),
       runs: (project) => getMock().then((c) => c.runs(project)),
       run: (project, runId) => getMock().then((c) => c.run(project, runId)),
       runLog: (project, runId, offset) => getMock().then((c) => c.runLog(project, runId, offset)),
@@ -428,5 +503,9 @@ export const api: LoomClient = MOCK_MODE
         getMock().then((c) => c.undismissFinding(project, fingerprint)),
       doltStatus: (project) => getMock().then((c) => c.doltStatus(project)),
       doltSync: (project, verb) => getMock().then((c) => c.doltSync(project, verb)),
+      memories: (project) => getMock().then((c) => c.memories(project)),
+      createMemory: (project, body) => getMock().then((c) => c.createMemory(project, body)),
+      saveMemory: (project, key, content) => getMock().then((c) => c.saveMemory(project, key, content)),
+      forgetMemory: (project, key) => getMock().then((c) => c.forgetMemory(project, key)),
     }
   : httpClient

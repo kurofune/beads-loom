@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react'
 import type { CreateIssueRequest, Issue, IssueType, Priority } from '@/api/types'
 import { useCreateIssue } from '@/api/mutations'
-import { useProjectSchema, useWriteBlock } from '@/api/hooks'
+import { useIssues, useProjectSchema, useWriteBlock } from '@/api/hooks'
+import { useWritePending } from '@/api/pending'
 import { priorityLabel } from '@/lib/beads'
 import { Dialog, Field } from './Dialog'
 import { ReadOnlyNote } from './ReadOnlyBadge'
@@ -12,6 +13,8 @@ import { useLabelRules } from './labels'
 import { useToast } from './Toast'
 import { CriteriaEditor } from './CriteriaEditor'
 import { isSubmitEnter } from '@/lib/enter'
+import { useTextScale } from '@/lib/text-size'
+import { useInteractionLock } from './Live'
 
 const LABEL_SEEDS = [
   'phase-1',
@@ -50,10 +53,12 @@ export function QuickCreate({
   onCreated: (id: string) => void
 }) {
   const create = useCreateIssue(project)
+  const pending = useWritePending(create)
   const { types } = useProjectSchema(project)
   const writeBlock = useWriteBlock(project)
   const toast = useToast()
 
+  const scale = useTextScale()
   const [title, setTitle] = useState('')
   const [type, setType] = useState<IssueType>('task')
   const [priority, setPriority] = useState<Priority>(2)
@@ -64,7 +69,6 @@ export function QuickCreate({
   const [design, setDesign] = useState('')
   const [notes, setNotes] = useState('')
   const [estimate, setEstimate] = useState('')
-  const [busy, setBusy] = useState(false)
   const [menu, setMenu] = useState<{ kind: 'type' | 'priority' | 'parent' | 'labels'; anchor: DOMRect } | null>(null)
 
   const labelRules = useLabelRules()
@@ -81,8 +85,7 @@ export function QuickCreate({
   )
 
   const submit = async () => {
-    if (!title.trim() || busy || writeBlock) return
-    setBusy(true)
+    if (!title.trim() || pending || writeBlock) return
     const body: CreateIssueRequest = {
       title: title.trim(),
       type,
@@ -103,8 +106,6 @@ export function QuickCreate({
       onCreated(created.id)
     } catch (err) {
       toast.error('Could not create the issue', err)
-    } finally {
-      setBusy(false)
     }
   }
 
@@ -130,16 +131,16 @@ export function QuickCreate({
             <button
               type="button"
               className="btn"
-              disabled={!title.trim() || busy || Boolean(writeBlock)}
+              disabled={!title.trim() || pending || Boolean(writeBlock)}
               title={writeBlock ?? undefined}
               style={
-                title.trim() && !busy && !writeBlock
+                title.trim() && !pending && !writeBlock
                   ? { background: 'var(--accent)', color: 'var(--accent-text)', boxShadow: 'none' }
                   : { opacity: 0.5 }
               }
               onClick={() => void submit()}
             >
-              {busy ? 'Creating…' : 'Create issue'}
+              {pending ? 'Creating…' : 'Create issue'}
             </button>
           </>
         }
@@ -156,7 +157,7 @@ export function QuickCreate({
         >
           <input
             className="field w-full text-[14px]"
-            style={{ height: 34 }}
+            style={{ height: 34 * scale }}
             value={title}
             placeholder="Title — what needs to happen"
             onChange={(e) => setTitle(e.target.value)}
@@ -219,7 +220,7 @@ export function QuickCreate({
           <Field label="Description" hint="What and why. Markdown.">
             <textarea
               className="field w-full resize-y py-1.5"
-              style={{ height: 76 }}
+              style={{ height: 76 * scale }}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
             />
@@ -231,7 +232,7 @@ export function QuickCreate({
             <Field label="Design" hint="Where to look; file paths.">
               <textarea
                 className="field w-full resize-y py-1.5"
-                style={{ height: 60 }}
+                style={{ height: 60 * scale }}
                 value={design}
                 onChange={(e) => setDesign(e.target.value)}
               />
@@ -239,7 +240,7 @@ export function QuickCreate({
             <Field label="Notes" hint="How it fits the larger plan.">
               <textarea
                 className="field w-full resize-y py-1.5"
-                style={{ height: 60 }}
+                style={{ height: 60 * scale }}
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
               />
@@ -343,4 +344,25 @@ export function QuickCreate({
       )}
     </>
   )
+}
+
+/**
+ * Quick create opened by the shell rather than by a view — the palette's "New
+ * issue", which has to work on every project view, including the ones with no
+ * write workspace of their own. It holds the interaction lock itself and
+ * fetches the project's first page for the parent picker and label
+ * suggestions, which a view would otherwise have supplied.
+ */
+export function ProjectQuickCreate({
+  project,
+  onClose,
+  onCreated,
+}: {
+  project: string
+  onClose: () => void
+  onCreated: (id: string) => void
+}) {
+  useInteractionLock(true)
+  const { issues } = useIssues(project)
+  return <QuickCreate project={project} issues={issues} onClose={onClose} onCreated={onCreated} />
 }

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { closeClaimedBy } from '@/api/client'
 import { useBulkClose, useCloseIssue } from '@/api/mutations'
 import { useWriteBlock } from '@/api/hooks'
+import { useWritePending } from '@/api/pending'
 import { Dialog, Field } from './Dialog'
 import { ReadOnlyNote } from './ReadOnlyBadge'
 import { useToast } from './Toast'
@@ -29,13 +30,13 @@ export function CloseDialog({
   onClosed?: (ids: string[]) => void
 }) {
   const [reason, setReason] = useState('')
-  const [busy, setBusy] = useState(false)
   // The assignee bd named when it refused the close because another actor
   // holds the issue; null while there is no claim to confirm past.
   const [claimedBy, setClaimedBy] = useState<string | null>(null)
   const confirmRef = useRef<HTMLButtonElement>(null)
   const close = useCloseIssue(project)
   const bulk = useBulkClose(project)
+  const pending = useWritePending(close, bulk)
   const toast = useToast()
   const writeBlock = useWriteBlock(project)
 
@@ -45,8 +46,7 @@ export function CloseDialog({
 
   const submit = async (force = false) => {
     const text = reason.trim()
-    if (!text || busy || writeBlock) return
-    setBusy(true)
+    if (!text || pending || writeBlock) return
     try {
       if (ids.length === 1) {
         // --force goes to bd only from the confirm below, after the user has
@@ -70,8 +70,6 @@ export function CloseDialog({
       // bd applies a multi-id close atomically, so a failure means nothing was
       // closed — say that plainly instead of implying a partial result.
       toast.error(ids.length === 1 ? `Could not close ${ids[0]}` : 'Could not close the issues', err)
-    } finally {
-      setBusy(false)
     }
   }
 
@@ -95,16 +93,16 @@ export function CloseDialog({
               ref={confirmRef}
               type="button"
               className="btn"
-              disabled={busy || Boolean(writeBlock)}
+              disabled={pending || Boolean(writeBlock)}
               title={writeBlock ?? undefined}
               style={
-                busy || writeBlock
+                pending || writeBlock
                   ? { opacity: 0.5 }
                   : { background: 'var(--accent)', color: 'var(--accent-text)', boxShadow: 'none' }
               }
               onClick={() => void submit(true)}
             >
-              {busy ? 'Closing…' : 'Close anyway'}
+              {pending ? 'Closing…' : 'Close anyway'}
             </button>
           </>
         ) : (
@@ -115,16 +113,16 @@ export function CloseDialog({
             <button
               type="button"
               className="btn"
-              disabled={!reason.trim() || busy || Boolean(writeBlock)}
+              disabled={!reason.trim() || pending || Boolean(writeBlock)}
               title={writeBlock ?? undefined}
               style={
-                reason.trim() && !busy && !writeBlock
+                reason.trim() && !pending && !writeBlock
                   ? { background: 'var(--accent)', color: 'var(--accent-text)', boxShadow: 'none' }
                   : { opacity: 0.5 }
               }
               onClick={() => void submit()}
             >
-              {busy ? 'Closing…' : 'Close issue'}
+              {pending ? 'Closing…' : 'Close issue'}
             </button>
           </>
         )

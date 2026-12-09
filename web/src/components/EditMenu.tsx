@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import type { Issue, IssuePatch, IssueStatus, Priority } from '@/api/types'
+import type { IssueFields, IssuePatch, IssueStatus, Priority } from '@/api/types'
 import { useProjectSchema, useWriteBlock } from '@/api/hooks'
 import { useBulkPatch, usePatchIssue } from '@/api/mutations'
 import { isActive, priorityLabel, statusLabel } from '@/lib/beads'
@@ -44,7 +44,7 @@ export function EditMenu({
   project: string
   request: MenuRequest
   /** The rows currently on screen — the source of current values and options. */
-  issues: Issue[]
+  issues: IssueFields[]
   onClose: () => void
   /** Picking "closed" needs a reason, so it is escalated to the dialog. */
   onRequestIssueClose: (ids: string[]) => void
@@ -83,7 +83,7 @@ export function EditMenu({
   }
 
   /** With several issues selected, a value is "current" only if they agree. */
-  const shared = <T,>(pick: (i: Issue) => T): T | undefined => {
+  const shared = <T,>(pick: (i: IssueFields) => T): T | undefined => {
     if (targets.length === 0) return undefined
     const first = pick(targets[0]!)
     return targets.every((i) => pick(i) === first) ? first : undefined

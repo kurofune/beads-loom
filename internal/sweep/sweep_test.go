@@ -34,11 +34,31 @@ func (sweepConn) Prepare(string) (driver.Stmt, error) {
 }
 func (sweepConn) Close() error              { return nil }
 func (sweepConn) Begin() (driver.Tx, error) { return nil, errors.New("transactions not supported") }
+func (sweepConn) BeginTx(_ context.Context, opts driver.TxOptions) (driver.Tx, error) {
+	if !opts.ReadOnly {
+		return nil, errors.New("only read-only transactions are supported")
+	}
+	return sweepTx{}, nil
+}
+
+type sweepTx struct{}
+
+func (sweepTx) Commit() error   { return nil }
+func (sweepTx) Rollback() error { return nil }
 
 func (c sweepConn) QueryContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Rows, error) {
-	if strings.Contains(query, "AS in_status_since") {
+	if strings.Contains(query, "FROM config") {
+		if c.scenario == "step" {
+			return &sweepRows{columns: []string{"key", "value"}, values: [][]driver.Value{{"status.custom", "implementing:wip"}}}, nil
+		}
+		return &sweepRows{columns: []string{"key", "value"}}, nil
+	}
+	if strings.Contains(query, "FROM information_schema.columns") {
+		return &sweepRows{columns: []string{"table_name", "column_name"}}, nil
+	}
+	if strings.Contains(query, "AS status_changed_at") {
 		if c.scenario == "receipts" || c.scenario == "no-beads" {
-			return &sweepRows{columns: []string{"id", "title", "status", "priority", "assignee", "started_at", "in_status_since", "updated_at", "ready"}}, nil
+			return &sweepRows{columns: nowColumns}, nil
 		}
 		now := time.Date(2026, 8, 4, 12, 0, 0, 0, time.UTC)
 		if c.scenario == "cap" || c.scenario == "volume" {
@@ -50,20 +70,32 @@ func (c sweepConn) QueryContext(_ context.Context, query string, _ []driver.Name
 			for i := range values {
 				values[i] = []driver.Value{
 					fmt.Sprintf("loom-%04d", i), "Forgotten work", "in_progress", int64(2), "Robot",
-					now.Add(-72 * time.Hour), now.Add(-72 * time.Hour), now.Add(-48 * time.Hour), false,
+					now.Add(-72 * time.Hour), now.Add(-72 * time.Hour), now.Add(-48 * time.Hour), false, false, false,
 				}
 			}
-			return &sweepRows{columns: []string{"id", "title", "status", "priority", "assignee", "started_at", "in_status_since", "updated_at", "ready"}, values: values}, nil
+			return &sweepRows{columns: nowColumns, values: values}, nil
 		}
 		inStatusSince := now.Add(-72 * time.Hour)
 		if c.scenario == "dismiss-changed" {
 			inStatusSince = now.Add(-96 * time.Hour)
 		}
+		statusChanged := inStatusSince
+		switch c.scenario {
+		case "changed-after-start":
+			statusChanged = now.Add(-50 * time.Hour)
+		case "legacy":
+			statusChanged = now.Add(-60 * time.Hour)
+		}
+		var started driver.Value = inStatusSince
+		if c.scenario == "legacy" {
+			started = nil
+		}
 		return &sweepRows{
-			columns: []string{"id", "title", "status", "priority", "assignee", "started_at", "in_status_since", "updated_at", "ready"},
+			columns: nowColumns,
 			values: [][]driver.Value{
-				{"loom-stale", "Forgotten work", "in_progress", int64(2), "Nate", inStatusSince, inStatusSince, now.Add(-48 * time.Hour), false},
-				{"loom-fresh", "Active work", "in_progress", int64(1), "Robot", now.Add(-2 * time.Hour), now.Add(-2 * time.Hour), now.Add(-time.Hour), false},
+				{"loom-stale", "Forgotten work", "in_progress", int64(2), "Nate", started, statusChanged, now.Add(-48 * time.Hour), false, false, false},
+				{"loom-fresh", "Active work", "in_progress", int64(1), "Robot", now.Add(-2 * time.Hour), now.Add(-2 * time.Hour), now.Add(-time.Hour), false, false, false},
+				{"loom-step", "Stale step", "implementing", int64(2), "Robot", inStatusSince, inStatusSince, now.Add(-48 * time.Hour), false, false, false},
 			},
 		}, nil
 	}
@@ -87,6 +119,12 @@ func (c sweepConn) QueryContext(_ context.Context, query string, _ []driver.Name
 	if strings.HasPrefix(query, "SELECT issue_id, label") {
 		return &sweepRows{columns: []string{"issue_id", "label"}}, nil
 	}
+	if strings.HasPrefix(query, "SELECT issue_id, created_at FROM events") {
+		return &sweepRows{columns: []string{"issue_id", "created_at"}}, nil
+	}
+	if strings.HasPrefix(query, "SELECT d.issue_id, b.id, b.title") {
+		return &sweepRows{columns: []string{"issue_id", "id", "title"}}, nil
+	}
 	if strings.Contains(query, "SUBSTRING_INDEX(id,'-',1) AS prefix") {
 		if c.scenario == "no-beads" {
 			return &sweepRows{columns: []string{"prefix", "count"}}, nil
@@ -97,6 +135,8 @@ func (c sweepConn) QueryContext(_ context.Context, query string, _ []driver.Name
 }
 
 var _ driver.QueryerContext = sweepConn{}
+
+var nowColumns = []string{"id", "title", "status", "priority", "assignee", "started_at", "status_changed_at", "updated_at", "ready", "asks_human", "open_children"}
 
 type sweepRows struct {
 	columns []string
@@ -155,6 +195,27 @@ func TestRunUsesNowStalenessForDanglingInProgress(t *testing.T) {
 	}
 	if report.Counts["dangling-in-progress"] != 1 {
 		t.Fatalf("counts = %#v", report.Counts)
+	}
+}
+
+// A stale bead in a project's own working step is the Now view's business; the
+// sweep's dangling-in-progress finding reopens in_progress work only.
+func TestRunDanglingInProgressIgnoresCustomSteps(t *testing.T) {
+	db, err := sql.Open(sweepDriverName, "step")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+
+	report, err := Run(t.Context(), Input{
+		DB: db, Project: "loom", Workdir: "/project",
+		Now: time.Date(2026, 8, 4, 12, 0, 0, 0, time.UTC),
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(report.Findings) != 1 || !reflect.DeepEqual(report.Findings[0].IssueIDs, []string{"loom-stale"}) {
+		t.Fatalf("findings = %#v, want only loom-stale", report.Findings)
 	}
 }
 
@@ -433,6 +494,75 @@ func TestDismissalSurvivesDerivedTimeAndExpiresOnMaterialChange(t *testing.T) {
 	}
 	if resurrected == nil || resurrected.Dismissed || resurrected.MaterialDigest == finding.MaterialDigest {
 		t.Fatalf("material change did not resurrect finding: %#v", changed.Findings)
+	}
+}
+
+// A dismissal recorded before inStatusSince preferred the latest status change
+// was digested from started_at. The same unchanged bead must keep that digest,
+// or upgrading Loom would resurrect the dismissed finding.
+func TestDanglingInProgressDigestKeepsStartedAtAnchor(t *testing.T) {
+	db, err := sql.Open(sweepDriverName, "changed-after-start")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	now := time.Date(2026, 8, 4, 12, 0, 0, 0, time.UTC)
+	startedAt := now.Add(-72 * time.Hour).Format(time.RFC3339)
+	dismissed := materialDigest("loom-stale", "in_progress", startedAt)
+	value, err := json.Marshal(Dismissal{MaterialDigest: dismissed, Kind: "dangling-in-progress", DismissedAt: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kv := fakeKV{DismissalKey(fingerprint("dangling-in-progress", "loom-stale")): string(value)}
+
+	report, err := Run(t.Context(), Input{DB: db, Project: "loom", Now: now, KV: kv, IncludeDismissed: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Findings) != 1 || report.Findings[0].IssueIDs[0] != "loom-stale" {
+		t.Fatalf("findings = %#v, want loom-stale", report.Findings)
+	}
+	got := report.Findings[0]
+	if got.MaterialDigest != dismissed || !got.Dismissed {
+		t.Fatalf("finding = %#v, want the started_at digest and still dismissed", got)
+	}
+	want := "loom-stale has been in in_progress since " + now.Add(-50*time.Hour).Format(time.RFC3339) + " (2d)"
+	if !reflect.DeepEqual(got.Evidence, []string{want}) {
+		t.Errorf("evidence = %q, want %q", got.Evidence, want)
+	}
+}
+
+// A legacy bead with a NULL started_at was digested from its raw latest
+// status_changed event time. The unchanged bead must keep that digest.
+func TestDanglingInProgressDigestKeepsLegacyStatusEventAnchor(t *testing.T) {
+	db, err := sql.Open(sweepDriverName, "legacy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	now := time.Date(2026, 8, 4, 12, 0, 0, 0, time.UTC)
+	eventAt := now.Add(-60 * time.Hour).Format(time.RFC3339)
+	dismissed := materialDigest("loom-stale", "in_progress", eventAt)
+	value, err := json.Marshal(Dismissal{MaterialDigest: dismissed, Kind: "dangling-in-progress", DismissedAt: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kv := fakeKV{DismissalKey(fingerprint("dangling-in-progress", "loom-stale")): string(value)}
+
+	report, err := Run(t.Context(), Input{DB: db, Project: "loom", Now: now, KV: kv, IncludeDismissed: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Findings) != 1 || report.Findings[0].IssueIDs[0] != "loom-stale" {
+		t.Fatalf("findings = %#v, want loom-stale", report.Findings)
+	}
+	got := report.Findings[0]
+	if got.MaterialDigest != dismissed || !got.Dismissed {
+		t.Fatalf("finding = %#v, want the status event digest and still dismissed", got)
+	}
+	want := "loom-stale has been in in_progress since " + eventAt + " (2d)"
+	if !reflect.DeepEqual(got.Evidence, []string{want}) {
+		t.Errorf("evidence = %q, want %q", got.Evidence, want)
 	}
 }
 

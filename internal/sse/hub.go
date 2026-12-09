@@ -62,9 +62,10 @@ type ProjectHealth struct {
 	// reads; WriteReason then says why. Both mirror registry.Project.
 	Writable    bool   `json:"writable"`
 	WriteReason string `json:"writeReason,omitempty"`
-	// Pending marks a project whose first probe has not completed. Without it a
-	// client connecting during startup would paint a live project as down until
-	// the next event (review finding N1).
+	// Pending marks a reachable project whose counts are not known yet: not
+	// checked yet, or up with its counts still being read. Without it a client
+	// connecting during startup would paint a live project as down until the
+	// next event (review finding N1).
 	Pending bool `json:"pending,omitempty"`
 }
 

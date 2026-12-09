@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { Initiative } from '@/api/types'
 import { usePatchIssue } from '@/api/mutations'
+import { useWritePending } from '@/api/pending'
 import { NO_TARGET_LABEL, targetNudgeReason } from '@/lib/target-nudge'
 import { Dialog, Field } from './Dialog'
 import { useInteractionLock } from './Live'
@@ -29,25 +30,58 @@ export function EpicTargetBadge({
   initiative,
   dismissed,
   readOnly,
+  writeBlock = null,
   onOpen,
+  offerAlways = false,
 }: {
   initiative: Initiative
   dismissed: boolean
   readOnly: boolean
+  /** Why this project refuses writes (useWriteBlock): the control stays, disabled, saying so. */
+  writeBlock?: string | null
   onOpen: () => void
+  /**
+   * Offer the date on every open epic, not only a flagged one: where no Due
+   * column is drawn this badge is the only way to set a first target, so it
+   * cannot go away with the nudge.
+   */
+  offerAlways?: boolean
 }) {
-  if (!initiative.needsTarget || dismissed || readOnly) return null
+  if (readOnly) return null
+  const nudging = initiative.needsTarget && !dismissed
+  if (!nudging) {
+    if (!offerAlways || initiative.status === 'closed') return null
+    return (
+      <button
+        type="button"
+        className="chip cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
+        data-tone="neutral"
+        data-outline="true"
+        data-testid={`target-set-${initiative.id}`}
+        disabled={Boolean(writeBlock)}
+        title={writeBlock ?? `Set a due date for ${initiative.id}`}
+        aria-label={`Set a due date for ${initiative.id}${writeBlock ? `. ${writeBlock}` : ''}`}
+        onClick={(event) => {
+          event.stopPropagation()
+          onOpen()
+        }}
+      >
+        set date
+      </button>
+    )
+  }
 
   const reason = targetNudgeReason(initiative)
   return (
     <button
       type="button"
-      className="chip cursor-pointer"
+      className="chip cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
       data-tone="warn"
       data-outline="true"
       data-testid={`target-nudge-${initiative.id}`}
-      title={reason}
-      aria-label={`Set a target for ${initiative.id}. ${reason}`}
+      disabled={Boolean(writeBlock)}
+      title={writeBlock ?? reason}
+      aria-label={`Set a target for ${initiative.id}. ${writeBlock ?? reason}`}
       onClick={(event) => {
         event.stopPropagation()
         onOpen()
@@ -79,9 +113,12 @@ export function EpicTargetPanel({
   initiative,
   onClose,
   onDismiss,
+  dismissed = false,
 }: {
   project: string
   initiative: Initiative
+  /** The reminder for this epic was dismissed: the panel only sets a date. */
+  dismissed?: boolean
   onClose: () => void
   /** Persist a per-epic dismissal; the owner decides where it is stored. */
   onDismiss: (epic: string) => void
@@ -89,39 +126,37 @@ export function EpicTargetPanel({
   // Two weeks out is a starting point, not a default: pre-filled so the common
   // case is one click, and a real editable value, never a silent guess.
   const [due, setDue] = useState(() => dateInputValue(new Date(), 14))
-  const [busy, setBusy] = useState(false)
   const patch = usePatchIssue(project)
+  const pending = useWritePending(patch)
   const toast = useToast()
 
   useInteractionLock(true)
 
-  const reason = targetNudgeReason(initiative)
+  const nudging = initiative.needsTarget && !dismissed
+  const reason = initiative.needsTarget
+    ? targetNudgeReason(initiative)
+    : 'No due date yet, so health has no target to assess.'
+  const { closed, total, started } = initiative.subtree
 
   const setTarget = async () => {
-    if (!due || busy) return
-    setBusy(true)
+    if (!due || pending) return
     try {
       await patch.mutateAsync({ id: initiative.id, patch: { due } })
       toast.push({ tone: 'ok', title: `${initiative.id} is due ${due}` })
       onClose()
     } catch (err) {
       toast.error(`Could not set a due date on ${initiative.id}`, err)
-    } finally {
-      setBusy(false)
     }
   }
 
   const markUntimed = async () => {
-    if (busy) return
-    setBusy(true)
+    if (pending) return
     try {
       await patch.mutateAsync({ id: initiative.id, patch: { labelsAdd: [NO_TARGET_LABEL] } })
       toast.push({ tone: 'ok', title: `${initiative.id} marked untimed` })
       onClose()
     } catch (err) {
       toast.error(`Could not label ${initiative.id} ${NO_TARGET_LABEL}`, err)
-    } finally {
-      setBusy(false)
     }
   }
 
@@ -133,23 +168,25 @@ export function EpicTargetPanel({
       width={520}
       footer={
         <>
+          {nudging && (
+            <button
+              type="button"
+              className="btn btn-quiet"
+              data-secondary
+              disabled={pending}
+              onClick={() => {
+                onDismiss(initiative.id)
+                onClose()
+              }}
+            >
+              Dismiss
+            </button>
+          )}
           <button
             type="button"
             className="btn btn-quiet"
             data-secondary
-            disabled={busy}
-            onClick={() => {
-              onDismiss(initiative.id)
-              onClose()
-            }}
-          >
-            Dismiss
-          </button>
-          <button
-            type="button"
-            className="btn btn-quiet"
-            data-secondary
-            disabled={busy}
+            disabled={pending}
             onClick={() => void markUntimed()}
           >
             Not time-boxed
@@ -157,22 +194,23 @@ export function EpicTargetPanel({
           <button
             type="button"
             className="btn"
-            disabled={!due || busy}
-            style={due && !busy
+            disabled={!due || pending}
+            style={due && !pending
               ? { background: 'var(--accent)', color: 'var(--accent-text)', boxShadow: 'none' }
               : { opacity: 0.5 }}
             onClick={() => void setTarget()}
           >
-            {busy ? 'Saving…' : 'Set target'}
+            {pending ? 'Saving…' : 'Set target'}
           </button>
         </>
       }
     >
       <p className="mb-3 text-[12px] leading-relaxed text-muted">
         <span className="font-medium text-ink">{initiative.title}</span> —{' '}
-        {initiative.subtree.closed} of {initiative.subtree.total} descendants closed,{' '}
-        {initiative.subtree.started} started. With a date, health projects the trailing close rate
-        against what the remaining work needs.
+        {total > 0
+          ? `${closed} of ${total} descendants closed, ${started} started.`
+          : 'no descendants yet.'}{' '}
+        With a date, health projects the trailing close rate against what the remaining work needs.
       </p>
 
       <Field label="Due date" hint="Written to the bead with bd update --due.">
@@ -211,8 +249,12 @@ export function EpicTargetPanel({
         <span className="font-medium">Not time-boxed</span> tags the epic{' '}
         <span className="mono">{NO_TARGET_LABEL}</span> and stops the prompt for good — the same
         opt-out as <span className="mono">bd tag {initiative.id} {NO_TARGET_LABEL}</span>.{' '}
-        <span className="font-medium">Dismiss</span> only hides it until this epic needs a target
-        again.
+        {nudging && (
+          <>
+            <span className="font-medium">Dismiss</span> only hides it until this epic needs a target
+            again.
+          </>
+        )}
       </p>
     </Dialog>
   )

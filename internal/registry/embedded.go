@@ -309,9 +309,7 @@ func (r *Registry) refreshEmbedded(ctx context.Context, p *project, res resolved
 	p.Embedded = true
 	p.embedded = &t
 	p.Integrations = integrations
-	p.Reachable = true
-	p.Reason = ""
-	p.LastCheck = r.nowFunc()
+	r.setReachability(p, Up, "")
 }
 
 // doEmbedded runs fn against a read-only open of t that lives only for this
@@ -334,10 +332,8 @@ func (r *Registry) doEmbedded(ctx context.Context, p *project, t embeddedTarget,
 		reason := embeddedOpenReason(t, err)
 		r.mu.Lock()
 		if p.active && !r.closed {
-			p.Reachable = false
-			p.Reason = reason
+			r.setReachability(p, Down, reason)
 			p.embedded = nil
-			p.LastCheck = r.nowFunc()
 		}
 		name := p.Name
 		r.mu.Unlock()

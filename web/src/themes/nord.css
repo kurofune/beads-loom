@@ -1,0 +1,103 @@
+/* ---------------------------------------------------------------------------
+ * nord — Nord
+ * ---------------------------------------------------------------------------
+ * Built from the published Nord palette
+ * (https://www.nordtheme.com/docs/colors-and-palettes); each token's comment
+ * names the swatch it came from. Polar Night (nord0–3) are the grounds, Snow
+ * Storm (nord4–6) the text, Frost and Aurora the accent and the hues.
+ *
+ * Nord's Frost and Aurora are mid-tone colours, and most of them fall below AA
+ * for small text on Polar Night. Where a swatch fails `npm run check:contrast`,
+ * it is written in oklch with its lightness raised by the smallest step
+ * (0.001 L) that clears 4.5:1 on every ground it is painted on; chroma and hue
+ * are the palette's. nord11 alone would leave sRGB at that lightness, so its
+ * chroma is also cut to the sRGB edge, the colour a browser would show anyway.
+ * The comment on each such line names the swatch and the move. The binding
+ * ground is nord2 (hover) for every one of them.
+ *
+ * Grounds follow Nord's own usage notes: nord0 is the background, nord1 the
+ * elevated panes (sidebar, board columns, menus), nord2 the highlight (hover),
+ * nord3 the pressed state. The one derived value is --surface-selected: nord8,
+ * the accent, blended 12% over nord0.
+ *
+ * Contrast ratios below are computed by `npm run check:contrast`, which parses
+ * this file — they are measured, not asserted. AA small-text floor is 4.5:1.
+ * ------------------------------------------------------------------------- */
+
+[data-theme='nord'] {
+  color-scheme: dark;
+
+  /* — Surfaces ——————————————————————————————————————————————————————————— */
+  --surface: #2e3440; /* nord0 */
+  --surface-sunken: #3b4252; /* nord1 */
+  --surface-raised: #2e3440; /* nord0 */
+  --surface-overlay: #3b4252; /* nord1 */
+  --surface-hover: #434c5e; /* nord2 */
+  --surface-active: #4c566a; /* nord3 */
+  --surface-selected: #394551; /* nord8 12% over nord0 */
+
+  /* — Lines —————————————————————————————————————————————————————————————— */
+  --border: #434c5e; /* nord2 */
+  --border-strong: #4c566a; /* nord3 */
+  --border-focus: var(--accent);
+
+  /* — Text ——————————————————————————————————————————————————————————————— */
+  --text: #eceff4; /* nord6 */ /* 6.40:1 worst (on active) */
+  --text-muted: #e5e9f0; /* nord5 */ /* 6.06:1 worst (on active) */
+  --text-faint: #d8dee9; /* nord4 */ /* 6.39:1 worst (on hover) */
+  --text-inverted: #2e3440; /* nord0 */
+
+  /* — Accent: nord8, Nord's primary UI accent ———————————————————————————— */
+  --accent: oklch(0.787 0.062 217.5); /* nord8 #88c0d0, L 0.775 → 0.787 */ /* 4.50:1 worst (on hover) */
+  --accent-muted: #81a1c1; /* nord9 */
+  --accent-text: #2e3440; /* nord0 */
+
+  /* — Semantic ——————————————————————————————————————————————————————————— */
+  --danger: oklch(0.807 0.11 15.3); /* nord11 #bf616a, L 0.606 → 0.807, C 0.121 → 0.110 to stay in sRGB */ /* 4.52:1 worst (on hover) */
+  --warn: #ebcb8b; /* nord13 */ /* 5.52:1 worst (on hover) */
+  --ok: oklch(0.786 0.075 131.1); /* nord14 #a3be8c, L 0.768 → 0.786 */ /* 4.50:1 worst (on hover) */
+
+  /* — Status (categorical: each status owns a hue) ——————————————————————— */
+  --status-open: #d8dee9; /* nord4 */ /* 6.39:1 worst (on hover) */
+  --status-in-progress: oklch(0.787 0.048 194.5); /* nord7 #8fbcbb, L 0.763 → 0.787 */ /* 4.50:1 worst (on hover) */
+  --status-blocked: oklch(0.807 0.11 15.3); /* nord11 #bf616a, L 0.606 → 0.807, C 0.121 → 0.110 to stay in sRGB */ /* 4.52:1 worst (on hover) */
+  --status-deferred: oklch(0.791 0.059 248.7); /* nord9 #81a1c1, L 0.697 → 0.791 */ /* 4.50:1 worst (on hover) */
+  --status-closed: oklch(0.786 0.075 131.1); /* nord14 #a3be8c, L 0.768 → 0.786 */ /* 4.50:1 worst (on hover) */
+  --status-pinned: #ebcb8b; /* nord13 */ /* 5.52:1 worst (on hover) */
+  --status-hooked: oklch(0.8 0.062 332.7); /* nord15 #b48ead, L 0.692 → 0.800 */ /* 4.50:1 worst (on hover) */
+
+  /* — Issue type (categorical: each type owns a hue; board card rail + glyph) ———— */
+  --type-epic: oklch(0.8 0.062 332.7); /* nord15 #b48ead, L 0.692 → 0.800 */
+  --type-feature: oklch(0.791 0.059 248.7); /* nord9 #81a1c1, L 0.697 → 0.791 */
+  --type-task: oklch(0.786 0.075 131.1); /* nord14 #a3be8c, L 0.768 → 0.786 */
+  --type-bug: oklch(0.807 0.11 15.3); /* nord11 #bf616a, L 0.606 → 0.807, C 0.121 → 0.110 to stay in sRGB */
+  --type-chore: #d8dee9; /* nord4 */
+  --type-decision: #ebcb8b; /* nord13 */
+  --type-spike: oklch(0.787 0.062 217.5); /* nord8 #88c0d0, L 0.775 → 0.787 */
+  --type-story: oklch(0.787 0.048 194.5); /* nord7 #8fbcbb, L 0.763 → 0.787 */
+  --type-milestone: oklch(0.802 0.096 38.2); /* nord12 #d08770, L 0.693 → 0.802 */
+
+  /* — Priority (sequential: hot → cold) —————————————————————————————————— */
+  --priority-p0: oklch(0.807 0.11 15.3); /* nord11 #bf616a, L 0.606 → 0.807, C 0.121 → 0.110 to stay in sRGB */ /* 4.52:1 worst (on hover) */
+  --priority-p1: oklch(0.802 0.096 38.2); /* nord12 #d08770, L 0.693 → 0.802 */ /* 4.50:1 worst (on hover) */
+  --priority-p2: #ebcb8b; /* nord13 */ /* 5.52:1 worst (on hover) */
+  --priority-p3: #e5e9f0; /* nord5 */ /* 7.09:1 worst (on hover) */
+  --priority-p4: #d8dee9; /* nord4 */ /* 6.39:1 worst (on hover) */
+
+  /* — Label semantics (ARCHITECTURE.md §Bead field conventions) —————————— */
+  --label-review: oklch(0.802 0.096 38.2); /* nord12 #d08770, L 0.693 → 0.802 */ /* 4.50:1 worst (on hover) */
+  --label-operator: var(--warn); /* needs-operator */
+
+  /* — Depth: nord0 at partial opacity, with a nord3 edge ————————————————— */
+  --shadow-panel: 0 0 0 1px rgb(76 86 106 / 0.6), -24px 0 48px -12px rgb(46 52 64 / 0.7);
+  --shadow-overlay: 0 0 0 1px rgb(76 86 106 / 0.9), 0 16px 40px -8px rgb(46 52 64 / 0.7);
+  --shadow-control: 0 1px 2px rgb(46 52 64 / 0.4);
+  --scrim: rgb(46 52 64 / 0.7);
+
+  /* — Texture ———————————————————————————————————————————————————————————— */
+  --thread: repeating-linear-gradient(
+    90deg,
+    rgb(236 239 244 / 0.03) 0 1px,
+    transparent 1px 7px
+  );
+}

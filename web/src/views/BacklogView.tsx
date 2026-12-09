@@ -2,9 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useVirtualizer } from '@tanstack/react-virtual'
+import { useQueryClient } from '@tanstack/react-query'
 import type { ApiError } from '@/api/client'
-import type { Project } from '@/api/types'
-import { useBdQuery, useIssue, useIssues, useStale, useStats } from '@/api/hooks'
+import type { IssueDetail as Detail, Project } from '@/api/types'
+import { qk, useBdQuery, useIssue, useIssueDetails, useIssues, useStale, useStats } from '@/api/hooks'
 import { TopBar } from '@/components/TopBar'
 import { BacklogRow, GroupHeader } from '@/components/BacklogRow'
 import { BacklogSkeleton, EmptyState, ErrorState, UnreachableState } from '@/components/states'
@@ -29,6 +30,8 @@ import {
 } from '@/lib/board'
 import { countSummary, loadMoreLabel, nextPageSize } from '@/lib/paging'
 import { idColumnChars } from '@/lib/idcolumn'
+import { NO_WALK, walkAncestors } from '@/lib/work'
+import { useTextScale } from '@/lib/text-size'
 
 const GROUP_H = 26
 const ROW_H = 30
@@ -44,6 +47,7 @@ export function BacklogView({ projects }: { projects: Project[] }) {
   const [showClosed, setShowClosed] = useState(false)
   const [query, setQuery] = useState('')
   const [staleOnly, setStaleOnly] = useState(false)
+  const [readyOnly, setReadyOnly] = useState(false)
   const [hierarchy, setHierarchy] = useState<HierarchyMode>('all')
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
   const [focusIndex, setFocusIndex] = useState(-1)
@@ -71,7 +75,10 @@ export function BacklogView({ projects }: { projects: Project[] }) {
   } = useIssues(projectName, {
     includeClosed: showClosed,
     epic: epicId || undefined,
-    filter: noReceipt ? { noReceipt: true } : undefined,
+    filter: {
+      ...(noReceipt ? { noReceipt: true } : {}),
+      ...(readyOnly ? { ready: true } : {}),
+    },
     // Keep serving whatever we already have while the server is away; the
     // query simply stops refetching.
     enabled: reachable,
@@ -134,23 +141,59 @@ export function BacklogView({ projects }: { projects: Project[] }) {
   /** What the table is showing: the backlog, or a bd query's result set. */
   const source = raw ? (bdQuery.data?.issues ?? []) : issues
 
+  const readyFilteredByServer = !raw
   const filtered = useMemo(() => {
-    const base = staleOnly ? source.filter((i) => staleIds.has(i.id)) : source
+    const base = source.filter(
+      (i) =>
+        (!staleOnly || staleIds.has(i.id)) && (!readyOnly || readyFilteredByServer || i.ready),
+    )
     // In raw mode bd has already answered; a substring filter on top would be
     // a second, invisible predicate.
     return raw ? base : quickFilter(base, query)
-  }, [source, raw, query, staleOnly, staleIds])
+  }, [source, raw, query, staleOnly, staleIds, readyOnly, readyFilteredByServer])
   const scoped = useMemo(
     () => filterByHierarchy(filtered, hierarchy),
     [filtered, hierarchy],
   )
+  const readyHidesEpicAncestors = readyOnly && readyFilteredByServer && groupMode === 'epic'
+  const backlogWithoutReady = useIssues(projectName, {
+    includeClosed: showClosed,
+    epic: epicId || undefined,
+    filter: noReceipt ? { noReceipt: true } : {},
+    enabled: reachable && readyHidesEpicAncestors,
+  })
+  const loadedAncestry = useMemo(
+    () => (readyHidesEpicAncestors ? [...backlogWithoutReady.issues, ...source] : source),
+    [readyHidesEpicAncestors, backlogWithoutReady.issues, source],
+  )
+  const qc = useQueryClient()
+  const loadedById = useMemo(() => new Map(loadedAncestry.map((i) => [i.id, i])), [loadedAncestry])
+  const walking = readyHidesEpicAncestors && !backlogWithoutReady.isLoading
+  const askedKey = walking
+    ? walkAncestors(source, loadedById, (id) => qc.getQueryState<Detail, ApiError>(qk.issue(projectName, id)))
+        .asked.join('\n')
+    : ''
+  const asked = useMemo(() => (askedKey ? askedKey.split('\n') : []), [askedKey])
+  const details = useIssueDetails(projectName, asked, reachable && walking)
+  const beyondPages = useMemo(() => {
+    const read = new Map(asked.map((id, n) => [id, details[n]]))
+    return asked.length > 0 ? walkAncestors(source, loadedById, (id) => read.get(id)) : NO_WALK
+  }, [asked, details, source, loadedById])
+  const ancestry = useMemo(
+    () => (beyondPages.found.length > 0 ? [...beyondPages.found, ...loadedAncestry] : loadedAncestry),
+    [beyondPages, loadedAncestry],
+  )
+  const ancestorError = beyondPages.failed[0]?.error as ApiError | undefined
+  const retryAncestors = () => {
+    for (const { id } of beyondPages.failed) void qc.refetchQueries({ queryKey: qk.issue(projectName, id), exact: true })
+  }
   const rows: Row[] = useMemo(
-    // `source`, not `scoped`, is the second argument: epic grouping resolves each
+    // `ancestry`, not `scoped`, is the second argument: epic grouping resolves each
     // row's epic from the whole page, and every filter above this line can remove
     // the epic rows while leaving their children on screen — "Leaves" removes
-    // every epic by definition.
-    () => toRows(groupIssues(scoped, groupMode, source), collapsed),
-    [scoped, source, groupMode, collapsed],
+    // every epic by definition, and the server's Ready drops every epic under way.
+    () => toRows(groupIssues(scoped, groupMode, ancestry), collapsed),
+    [scoped, ancestry, groupMode, collapsed],
   )
   /**
    * The three numbers the status line reconciles.
@@ -195,10 +238,11 @@ export function BacklogView({ projects }: { projects: Project[] }) {
     readOnly: !reachable,
   })
 
+  const scale = useTextScale()
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: (i) => (rows[i]?.kind === 'group' ? GROUP_H : ROW_H),
+    estimateSize: (i) => (rows[i]?.kind === 'group' ? GROUP_H : ROW_H) * scale,
     overscan: 14,
     getItemKey: (i) => rows[i]?.key ?? i,
   })
@@ -301,6 +345,7 @@ export function BacklogView({ projects }: { projects: Project[] }) {
       setGroupMode(view.group)
       setShowClosed(view.includeClosed)
       setStaleOnly(view.staleOnly)
+      setReadyOnly(view.readyOnly ?? false)
       setHierarchy(view.hierarchy ?? 'all')
     }
     const next = new URLSearchParams(urlParams)
@@ -415,7 +460,6 @@ export function BacklogView({ projects }: { projects: Project[] }) {
         aria-pressed={staleOnly}
         onClick={() => setStaleOnly((v) => !v)}
         title={`Only issues untouched for ${stale.data?.days ?? 14}+ days`}
-        style={staleOnly ? { color: 'var(--warn)' } : undefined}
       >
         Stale
       </button>
@@ -439,6 +483,7 @@ export function BacklogView({ projects }: { projects: Project[] }) {
           group: groupMode,
           includeClosed: showClosed,
           staleOnly,
+          readyOnly,
           hierarchy,
         }}
       />
@@ -567,7 +612,7 @@ export function BacklogView({ projects }: { projects: Project[] }) {
       )
     }
 
-    if (rows.length === 0 && raw) {
+    if (rows.length === 0 && raw && source.length === 0) {
       return (
         <EmptyState
           title="No issues match that query"
@@ -579,6 +624,50 @@ export function BacklogView({ projects }: { projects: Project[] }) {
           action={
             <button type="button" className="btn" onClick={() => setQuery('')}>
               Back to the backlog
+            </button>
+          }
+        />
+      )
+    }
+
+    const narrowedTo = [readyOnly && 'ready', staleOnly && 'stale'].filter(Boolean).join(' and ')
+
+    if (rows.length === 0 && raw) {
+      return (
+        <EmptyState
+          title={`No ${narrowedTo} results`}
+          detail={
+            <>
+              <span className="mono">bd query {expression}</span>{' '}
+              {source.length === 1
+                ? `matched 1 issue, and it is not ${narrowedTo}.`
+                : `matched ${source.length} issues, and none of them is ${narrowedTo}.`}
+            </>
+          }
+          action={
+            <button
+              type="button"
+              className="btn"
+              onClick={() => {
+                setReadyOnly(false)
+                setStaleOnly(false)
+              }}
+            >
+              Show every result
+            </button>
+          }
+        />
+      )
+    }
+
+    if (rows.length === 0 && readyOnly && issues.length === 0) {
+      return (
+        <EmptyState
+          title="Nothing ready"
+          detail={<>No issue in this backlog can start now: each is waiting on something, deferred or already under way.</>}
+          action={
+            <button type="button" className="btn" onClick={() => setReadyOnly(false)}>
+              Show every issue
             </button>
           }
         />
@@ -602,14 +691,26 @@ export function BacklogView({ projects }: { projects: Project[] }) {
         />
       ) : (
         <EmptyState
-          title="No issues match"
+          title={readyOnly ? 'No ready issues match' : 'No issues match'}
           detail={
-            <>
-              Nothing in this backlog matches <span className="mono">{query}</span>.
-            </>
+            query ? (
+              <>
+                No {narrowedTo && `${narrowedTo} `}issue in this backlog matches{' '}
+                <span className="mono">{query}</span>.
+              </>
+            ) : (
+              <>No {readyOnly && 'ready '}issue in this backlog is stale.</>
+            )
           }
           action={
-            <button type="button" className="btn" onClick={() => setQuery('')}>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => {
+                setQuery('')
+                setStaleOnly(false)
+              }}
+            >
               Clear filter
             </button>
           }
@@ -671,7 +772,7 @@ export function BacklogView({ projects }: { projects: Project[] }) {
 
   return (
     <div className="flex h-full min-w-0 flex-1 flex-col">
-      <TopBar project={project}>{controls}</TopBar>
+      <TopBar project={project} current="backlog">{controls}</TopBar>
 
       {staleProject && project && <StaleBanner project={project.name} reason={project.reason} />}
 
@@ -683,6 +784,15 @@ export function BacklogView({ projects }: { projects: Project[] }) {
         loom-9st names (loom-rz0).
       */}
       {!raw && refetchError && <RefetchNotice error={refetchError} onRetry={refetch} />}
+      {ancestorError && (
+        <RefetchNotice
+          error={ancestorError}
+          onRetry={retryAncestors}
+          kind="ancestors"
+          label="Epic lookup failed"
+          hint="some ready beads may sit under No epic"
+        />
+      )}
 
       {reachable && (
         <StatsStrip
@@ -692,7 +802,8 @@ export function BacklogView({ projects }: { projects: Project[] }) {
           onRetry={() => void stats.refetch()}
           staleCount={stale.data?.issues.length}
           onFilterStale={() => setStaleOnly((v) => !v)}
-          onFilterReady={() => setQuery('')}
+          onFilterReady={() => setReadyOnly((v) => !v)}
+          readyOnly={readyOnly}
         />
       )}
 
@@ -749,24 +860,36 @@ export function BacklogView({ projects }: { projects: Project[] }) {
  * still true; the failure cost the reader nothing, and neither should the
  * report of it.
  */
-function RefetchNotice({ error, onRetry }: { error: ApiError; onRetry: () => void }) {
+function RefetchNotice({
+  error,
+  onRetry,
+  kind = 'refetch',
+  label = 'Refresh failed',
+  hint = 'showing the rows we already had',
+}: {
+  error: ApiError
+  onRetry: () => void
+  kind?: string
+  label?: string
+  hint?: string
+}) {
   return (
     <div
       className="flex shrink-0 items-center gap-2.5 border-b border-line px-4 py-1.5"
       data-tone="danger"
-      data-error="refetch"
+      data-error={kind}
       style={{ background: 'color-mix(in oklab, var(--danger) 12%, transparent)' }}
       role="status"
     >
       <span className="dot" data-status="blocked" data-filled="true" aria-hidden="true" />
 
-      <span className="text-[11.5px] font-medium text-ink">Refresh failed</span>
+      <span className="text-[11.5px] font-medium text-ink">{label}</span>
 
       <span className="mono min-w-0 flex-1 truncate text-[10.5px] text-muted" title={error.message}>
         {error.message}
       </span>
 
-      <span className="shrink-0 text-[10.5px] text-faint">showing the rows we already had</span>
+      <span className="shrink-0 text-[10.5px] text-faint">{hint}</span>
 
       <button
         type="button"

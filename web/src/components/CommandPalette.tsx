@@ -1,17 +1,26 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import clsx from 'clsx'
-import { useIssueSearch } from '@/api/hooks'
+import { useIdLookup, useIssueSearch, useProjectPrefixes } from '@/api/hooks'
+import type { Project } from '@/api/types'
 import { useDebounced } from '@/lib/debounce'
 import {
   describeScope,
   groupActions,
+  idLookupProjects,
   issueActions,
+  issueScope,
+  namesBead,
+  scopeLabel,
   searchActions,
+  textSearchProject,
   type PaletteAction,
 } from '@/lib/palette'
 import { useRecentIssues } from '@/lib/recent'
 import { useInteractionLock } from './Live'
 import { isSubmitEnter } from '@/lib/enter'
+import { useTextScale } from '@/lib/text-size'
+import { PriorityBadge, StatusDot } from './primitives'
+import { statusLabel } from '@/lib/beads'
 
 /**
  * `Cmd+K`.
@@ -30,9 +39,14 @@ import { isSubmitEnter } from '@/lib/enter'
  * not a bigger sample — it is not sampling. The footer states the size of the
  * match set, which is the only number here that can honestly be bounded.
  *
- * The list is flat for keyboard purposes and grouped only for the eye: the
- * cursor walks every result in rank order regardless of which heading it sits
- * under, because "press down twice" should not depend on invisible grouping.
+ * A query that is a bead id — it starts with a reachable project's id prefix,
+ * or is shaped like an id and might be one exactly — is looked up in whichever
+ * reachable projects could hold it, from Now as from any project, so pasting an
+ * id from another project finds it. Any other text searches the current
+ * project. The input states which of those it is doing.
+ *
+ * The cursor walks the rows in the order they are drawn, top to bottom across
+ * the group headings, so the highlighted row is the one Enter opens.
  */
 const ROW_H = 30
 const MAX_HEIGHT = 380
@@ -40,43 +54,68 @@ const MAX_HEIGHT = 380
 export function CommandPalette({
   actions,
   project,
+  projects = [],
   goIssue,
   onClose,
 }: {
   /** Projects, views, actions, saved views — everything that is not an issue. */
   actions: PaletteAction[]
-  /** The project whose issues the search covers. */
+  /** The project whose issues a text search covers; "" on Now. */
   project: string
-  goIssue: (id: string) => void
+  /** Every known project: the reachable ones are where a bead id is looked up. */
+  projects?: Project[]
+  /** Open a bead; `beadProject` is the project holding it, the current one when absent. */
+  goIssue: (id: string, beadProject?: string) => void
   onClose: () => void
 }) {
   const [query, setQuery] = useState('')
   const [cursor, setCursor] = useState(0)
+  const scale = useTextScale()
   const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
 
   // The palette is an interaction: nothing should refetch under it.
   useInteractionLock(true)
 
-  // One request per pause in typing, not one per key.
-  const search = useIssueSearch(project, useDebounced(query))
+  const reachable = useMemo(() => projects.filter((p) => p.reachable).map((p) => p.name), [projects])
+  const prefixes = useProjectPrefixes(reachable)
+
+  // One request per pause in typing, not one per key. The input's scope label
+  // follows the keystroke; the requests follow the pause.
+  const debounced = useDebounced(query)
+  const shownScope = issueScope(query, project, prefixes)
+  const scope = issueScope(debounced, project, prefixes)
+  const search = useIssueSearch(textSearchProject(scope), debounced)
+  const lookup = useIdLookup(idLookupProjects(scope), debounced)
+  const stale = debounced !== query || search.stale
+  const found = debounced === query ? lookup.hits.filter((h) => namesBead(scope, query, h.issue.id)) : []
+  const idTyped = shownScope.kind === 'prefix' || shownScope.kind === 'exact'
   const recent = useRecentIssues(project)
 
-  const all = useMemo(
-    () => [...actions, ...issueActions({ issues: search.issues, recent, goIssue })],
-    [actions, goIssue, recent, search.issues],
-  )
+  const all = [
+    ...actions,
+    ...issueActions({
+      issues: stale && idTyped ? [] : search.issues,
+      stale,
+      recent: idTyped ? [] : recent,
+      found,
+      currentProject: project,
+      goIssue,
+    }),
+  ]
 
   // Ranked against the *live* query, not the debounced one, so the static rows
   // respond to the keystroke immediately; server rows the local matcher would
   // reject are kept regardless (see `searchActions`).
-  const results = useMemo(() => searchActions(query, all), [query, all])
-  const grouped = useMemo(() => groupActions(results), [results])
+  const grouped = groupActions(searchActions(query, all))
+  // The drawn order, which is the order the cursor walks and Enter runs.
+  const results = grouped.flatMap(([, items]) => items)
   // Server-matched rows drawn, counted by what they are rather than by which
   // heading they landed under: a hit the recency dedup moved into Recent is
   // still one of `search.total`, and counting only the Issues group made the
   // footer say "Showing 0 of 1" with the match on screen.
-  const shownIssues = results.filter((a) => a.preMatched).length
+  const shownIssues = results.filter((a) => a.preMatched && !a.meta).length
+  const foundShown = results.filter((a) => a.preMatched && a.meta).length
 
   useEffect(() => setCursor(0), [query])
   useEffect(() => inputRef.current?.focus(), [])
@@ -124,23 +163,33 @@ export function CommandPalette({
         role="dialog"
         aria-modal="true"
         aria-label="Command palette"
-        className="panel-in w-full max-w-[560px] overflow-hidden rounded-lg bg-overlay"
+        className="panel-in flex max-h-full w-full max-w-[560px] flex-col overflow-hidden rounded-lg bg-overlay"
         style={{ boxShadow: 'var(--shadow-overlay)' }}
         onKeyDown={onKeyDown}
       >
-        <div className="flex items-center gap-2 border-b border-line px-3">
+        <div className="flex shrink-0 items-center gap-2 border-b border-line px-3">
           <SearchGlyph />
           <input
             ref={inputRef}
             className="h-11 flex-1 bg-transparent text-[13.5px] text-ink outline-none placeholder:text-faint"
             value={query}
-            placeholder="Jump to a project or an issue…"
+            placeholder={
+              project ? 'Jump to a project, an issue or a bead id…' : 'Jump to a project, a command or a bead id…'
+            }
             onChange={(e) => setQuery(e.target.value)}
             aria-label="Search"
+            aria-describedby="palette-input-scope"
             role="combobox"
             aria-expanded="true"
             aria-controls="palette-results"
           />
+          <span
+            id="palette-input-scope"
+            data-testid="palette-input-scope"
+            className="max-w-[45%] shrink-0 truncate rounded-xs bg-sunken px-1.5 py-0.5 text-[10.5px] text-faint ring-1 ring-line"
+          >
+            {scopeLabel(shownScope)}
+          </span>
           <kbd className="kbd">esc</kbd>
         </div>
 
@@ -148,8 +197,8 @@ export function CommandPalette({
           ref={listRef}
           id="palette-results"
           role="listbox"
-          className="overflow-y-auto py-1"
-          style={{ maxHeight: MAX_HEIGHT }}
+          className="min-h-0 overflow-y-auto py-1"
+          style={{ maxHeight: MAX_HEIGHT * scale }}
         >
           {grouped.map(([group, items]) => (
             <section key={group}>
@@ -170,9 +219,16 @@ export function CommandPalette({
                       'flex w-full items-center gap-3 px-3 text-left',
                       index === cursor ? 'bg-hover text-ink' : 'text-muted',
                     )}
-                    style={{ height: ROW_H }}
+                    style={{ height: ROW_H * scale }}
                   >
+                    {action.status && <StatusDot status={action.status} />}
                     <span className="min-w-0 flex-1 truncate text-[12.5px]">{action.label}</span>
+                    {action.status && (
+                      <span className="shrink-0 text-[10.5px] text-faint" data-testid="palette-row-status">
+                        {statusLabel(action.status)}
+                      </span>
+                    )}
+                    {action.priority !== undefined && <PriorityBadge priority={action.priority} />}
                     {action.meta && (
                       <span className="shrink-0 text-[10px] uppercase tracking-wide text-faint">
                         {action.meta}
@@ -189,17 +245,21 @@ export function CommandPalette({
 
           {results.length === 0 &&
             !search.isSearching &&
+            !lookup.searching &&
             // A failed search has not established that nothing matches, and
             // saying so would be the confident wrong answer this bead's
             // sibling (loom-jhd) was filed about. Say what happened, and
             // offer the one control that can change it.
-            (search.error ? (
+            (search.error || lookup.failed.length > 0 ? (
               <div className="px-3 py-6 text-center text-[12px] text-faint">
                 <p>Issue search failed — issue results are missing.</p>
                 <button
                   type="button"
                   className="mt-2 underline underline-offset-2 hover:text-ink"
-                  onClick={() => search.retry()}
+                  onClick={() => {
+                    if (search.error) search.retry()
+                    lookup.retry()
+                  }}
                 >
                   Search again
                 </button>
@@ -211,7 +271,7 @@ export function CommandPalette({
             ))}
         </div>
 
-        <footer className="flex items-center gap-3 border-t border-line px-3 py-2 text-[10.5px] text-faint">
+        <footer className="flex shrink-0 items-center gap-3 border-t border-line px-3 py-2 text-[10.5px] text-faint">
           <span>
             <kbd className="kbd">↑</kbd> <kbd className="kbd">↓</kbd> move
           </span>
@@ -221,12 +281,23 @@ export function CommandPalette({
           <span className="ml-auto text-right" data-testid="palette-scope">
             {describeScope({
               query,
-              project,
+              project: textSearchProject(shownScope),
               shownIssues,
               total: search.total,
               active: search.active,
               searching: search.isSearching,
               failed: Boolean(search.error),
+              lookup:
+                shownScope.kind === 'prefix' || shownScope.kind === 'exact'
+                  ? {
+                      kind: shownScope.kind,
+                      projects: shownScope.projects,
+                      found: shownScope.kind === 'prefix' ? shownIssues + foundShown : foundShown,
+                      foundIn: found.map((f) => f.project),
+                      searching: lookup.searching || debounced !== query,
+                      failed: lookup.failed,
+                    }
+                  : undefined,
             })}
           </span>
         </footer>

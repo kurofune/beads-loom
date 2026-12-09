@@ -759,7 +759,7 @@ func TestInitiativesSubtreeRollups(t *testing.T) {
 	issues := make(map[string]queries.Issue, len(list.Issues))
 	children := make(map[string][]string)
 	for _, issue := range list.Issues {
-		issues[issue.ID] = issue
+		issues[issue.ID] = issue.Issue
 		if issue.Parent != nil {
 			children[issue.Parent.ID] = append(children[issue.Parent.ID], issue.ID)
 		}

@@ -1,0 +1,54 @@
+name: demo
+
+# The static demo: the UI in mock mode on sample data, published to GitHub
+# Pages at https://kurofune.github.io/beads-loom/.
+on:
+  push:
+    branches: [main]
+
+# Each job is granted only what its own steps use.
+permissions: {}
+
+# One deployment at a time; a newer push supersedes a queued one but never
+# cancels a deployment already under way.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read # checkout
+      pages: read # configure-pages reads the site's settings
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - run: npm ci --prefix web
+
+      - run: make demo
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web/dist-demo
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write # deploy-pages publishes the artifact
+      id-token: write # and proves where it came from with an OIDC token
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

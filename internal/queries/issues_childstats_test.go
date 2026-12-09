@@ -34,6 +34,12 @@ func (childStatsConn) Close() error { return nil }
 func (childStatsConn) Begin() (driver.Tx, error) {
 	return nil, errors.New("transactions are not supported")
 }
+func (childStatsConn) BeginTx(_ context.Context, opts driver.TxOptions) (driver.Tx, error) {
+	if !opts.ReadOnly {
+		return nil, errors.New("only read-only transactions are supported")
+	}
+	return readOnlyTx{}, nil
+}
 
 var _ driver.QueryerContext = childStatsConn{}
 
@@ -159,8 +165,11 @@ func (childStatsConn) QueryContext(_ context.Context, query string, args []drive
 	case strings.HasPrefix(query, "SELECT issue_id, label"):
 		return &scriptedRows{columns: []string{"issue_id", "label"}}, nil
 
+	case strings.HasPrefix(query, blockersQueryPrefix):
+		return &scriptedRows{columns: []string{"issue_id", "id", "title"}}, nil
+
 	case strings.Contains(query, "SELECT kind, t.id"):
-		return &scriptedRows{columns: []string{"kind", "id", "title", "status", "priority", "ready"}}, nil
+		return &scriptedRows{columns: []string{"kind", "id", "title", "status", "priority", "ready", "assignee", "close_reason"}}, nil
 
 	case strings.HasPrefix(query, "SELECT label FROM labels"):
 		return &scriptedRows{columns: []string{"label"}}, nil
@@ -170,8 +179,13 @@ func (childStatsConn) QueryContext(_ context.Context, query string, args []drive
 
 	case strings.Contains(query, "FROM events"):
 		return &scriptedRows{columns: []string{"event_type", "actor", "old_value", "new_value", "comment", "created_at"}}, nil
+	case strings.Contains(query, "FROM config"):
+		return &scriptedRows{columns: []string{"key", "value"}}, nil
 
 	default:
+		if rows, ok := livenessReads(query); ok {
+			return rows, nil
+		}
 		return nil, errors.New("unexpected query: " + query)
 	}
 }

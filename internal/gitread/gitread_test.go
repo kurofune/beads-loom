@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -69,6 +70,18 @@ func TestClientRejectsForbiddenSubcommandBeforeSpawning(t *testing.T) {
 			t.Errorf("run(%q) error = %v, want ErrForbiddenSubcommand", subcommand, err)
 		}
 	}
+	for _, args := range [][]string{
+		{"--shallow-file", "", "log"},
+		{"--shallow-file", "", "push"},
+		{"--shallow-file", "", "--shallow-file", "", "log"},
+		{"--shallow-file", "/tmp/shallow", "log"},
+		{"--shallow-file", ""},
+		{"-c", "core.pager=sh", "log"},
+	} {
+		if _, _, err := client.run(t.Context(), "/project", args...); !errors.Is(err, ErrForbiddenSubcommand) {
+			t.Errorf("run(%q) error = %v, want ErrForbiddenSubcommand", args, err)
+		}
+	}
 	if len(runner.calls) != 0 {
 		t.Fatalf("forbidden commands reached runner: %v", runner.calls)
 	}
@@ -120,5 +133,70 @@ func TestLogRejectsFlagShapedBranchBeforeSpawning(t *testing.T) {
 	}
 	if len(runner.calls) != 0 {
 		t.Fatalf("flag-shaped branch reached git: %v", runner.calls)
+	}
+}
+
+func TestExecRunnerLetsOnlyTheWorkdirSelectTheRepositoryWhenAsked(t *testing.T) {
+	dir := t.TempDir()
+	script := filepath.Join(dir, "print-env")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nenv\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range repositorySelectionEnv {
+		t.Setenv(name, "/elsewhere")
+	}
+	t.Setenv("LOOM_TEST_KEPT", "yes")
+	runner := &ExecRunner{Path: script}
+
+	inherited, _, err := runner.Run(t.Context(), dir, "log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	isolated, _, err := runner.RunInWorkdirRepository(t.Context(), dir, "log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inherited, isolated = "\n"+inherited, "\n"+isolated
+	for _, name := range repositorySelectionEnv {
+		if !strings.Contains(inherited, "\n"+name+"=/elsewhere\n") {
+			t.Errorf("Run dropped %s; the sweep's reads must keep the environment they had", name)
+		}
+		if strings.Contains(isolated, "\n"+name+"=") {
+			t.Errorf("RunInWorkdirRepository passed %s to git", name)
+		}
+	}
+	if !strings.Contains(isolated, "\nLOOM_TEST_KEPT=yes\n") || !strings.Contains(isolated, "\nLC_ALL=C\n") {
+		t.Errorf("RunInWorkdirRepository dropped unrelated variables:\n%s", isolated)
+	}
+}
+
+type workdirRecordingRunner struct {
+	recordingRunner
+	isolated [][]string
+}
+
+func (r *workdirRecordingRunner) RunInWorkdirRepository(_ context.Context, _ string, args ...string) (string, string, error) {
+	r.isolated = append(r.isolated, append([]string(nil), args...))
+	return "", "", nil
+}
+
+func TestOnlyCommitsNamingLetsTheWorkdirAloneSelectTheRepository(t *testing.T) {
+	runner := &workdirRecordingRunner{}
+	client := New(runner)
+	if _, _, err := client.DefaultBranch(t.Context(), "/project"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Log(t.Context(), "/project", "main", 10); err != nil {
+		t.Fatal(err)
+	}
+	if len(runner.isolated) != 0 || len(runner.calls) != 2 {
+		t.Fatalf("sweep reads: Run %v, RunInWorkdirRepository %v; want both through Run", runner.calls, runner.isolated)
+	}
+	if _, err := client.CommitsNaming(t.Context(), "/project", "demo-1", 50); err != nil {
+		t.Fatal(err)
+	}
+	if len(runner.calls) != 2 || len(runner.isolated) != 2 ||
+		runner.isolated[0][0] != "rev-parse" || runner.isolated[1][0] != "log" {
+		t.Fatalf("commits reads: Run %v, RunInWorkdirRepository %v; want rev-parse and log through RunInWorkdirRepository", runner.calls[2:], runner.isolated)
 	}
 }

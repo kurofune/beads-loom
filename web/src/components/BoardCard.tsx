@@ -2,6 +2,9 @@ import clsx from 'clsx'
 import { useDraggable } from '@dnd-kit/core'
 import type { Issue } from '@/api/types'
 import { notReadyReason, sortLabels } from '@/lib/beads'
+import { blockerChip } from '@/lib/board'
+import { containerCount, containerWords, lastActivityAgo, type ContainerCount } from '@/lib/activity'
+import { ActivityMark } from './ActivityMark'
 import { relativeTime, absoluteTime } from '@/lib/time'
 import {
   Assignee,
@@ -22,8 +25,8 @@ import { TypeGlyph, typeColor } from './TypeGlyph'
  * violet before its title is read.
  *
  * Readiness stays distinct: a dependency-blocked `open` card gets a red wash
- * over the whole card and a red "blocked by" chip; a ready one keeps its
- * chartreuse `ready` chip.
+ * over the whole card and a red chip naming what it waits on; a ready one keeps
+ * its chartreuse `ready` chip.
  */
 export function BoardCard({
   issue,
@@ -35,6 +38,7 @@ export function BoardCard({
   onFocus,
   onToggleSelect,
   onOpenMenu,
+  containerCount: count,
 }: {
   issue: Issue
   focused?: boolean
@@ -47,6 +51,9 @@ export function BoardCard({
   onFocus?: () => void
   onToggleSelect?: (shift: boolean) => void
   onOpenMenu?: (kind: 'status' | 'priority' | 'assignee' | 'labels', anchor: DOMRect) => void
+  /** A container's 'N of M in work', counted from the board's rows; without
+   *  it the card reads the server's child counts alone. */
+  containerCount?: ContainerCount
 }) {
   const labelRules = useLabelRules()
   const { attributes, listeners, setNodeRef } = useDraggable({
@@ -61,6 +68,10 @@ export function BoardCard({
   const reason = open && !issue.ready ? notReadyReason(issue) : null
   const blocked = reason === 'deps'
   const deferred = reason === 'deferred'
+  const chip = blocked ? blockerChip(issue) : null
+  const now = Date.now()
+  const inStatus = timeInStatus(issue, now)
+  const showsLastActivity = lastActivityLine(issue, now) !== null
 
   return (
     <article
@@ -142,14 +153,15 @@ export function BoardCard({
 
         <p className="line-clamp-2 text-[12.5px] leading-[1.35] text-ink">{issue.title}</p>
 
-        {blocked && (
+        {chip && (
           <span
-            className="chip self-start"
+            className="chip max-w-full self-start truncate"
             data-tone="danger"
             data-solid="true"
-            title="Dependencies are unmet — stored status is still open"
+            data-chip="blocked-by"
+            title={chip.title}
           >
-            blocked by {issue.depCounts.blockedBy || '?'}
+            {chip.text}
           </span>
         )}
 
@@ -158,6 +170,8 @@ export function BoardCard({
             <DeferredChip issue={issue} />
           </span>
         )}
+
+        <Liveness issue={issue} count={count} />
 
         {(issue.labels.length > 0 || issue.childStats) && (
           <div className="flex flex-wrap items-center gap-1">
@@ -209,14 +223,67 @@ export function BoardCard({
               ready
             </span>
           )}
-          <span
-            className={clsx('mono text-[10px]', ready || staged ? '' : 'ml-auto')}
-            title={`Updated ${absoluteTime(issue.updated)}`}
-          >
-            {relativeTime(issue.updated)}
-          </span>
+          {inStatus && (
+            <span
+              className={clsx('mono text-[10px]', ready || staged ? '' : 'ml-auto')}
+              title={`In ${issue.status} since ${absoluteTime(issue.statusSince)}`}
+            >
+              {inStatus} in status
+            </span>
+          )}
+          {!showsLastActivity && (
+            <span
+              className={clsx('mono text-[10px]', ready || staged || inStatus ? '' : 'ml-auto')}
+              title={`Updated ${absoluteTime(issue.updated)}`}
+            >
+              {relativeTime(issue.updated)}
+            </span>
+          )}
         </div>
       </div>
     </article>
   )
+}
+
+const NO_STATUSES: ReadonlySet<string> = new Set()
+
+/**
+ * How recently a working card was worked on: its activity dot, 'last activity
+ * 13h ago' and 'lease held' while it holds its lease. A container reads 'N of
+ * M in work' instead, since its work is its children's. Nothing for other
+ * cards.
+ */
+function Liveness({ issue, count }: { issue: Issue; count?: ContainerCount }) {
+  const now = Date.now()
+  if (issue.isContainer) {
+    return (
+      <span className="mono self-start text-[10.5px] text-muted" data-container-count="">
+        {containerWords(count ?? containerCount(issue, [], NO_STATUSES))}
+      </span>
+    )
+  }
+  if (!issue.activity) return null
+  const ago = lastActivityLine(issue, now)
+  return (
+    <span className="flex flex-wrap items-center gap-x-1.5 text-[10.5px] text-muted" data-liveness="">
+      <ActivityMark activity={issue.activity} lastActivity={issue.lastActivity} lease={issue.lease} now={now} dot>
+        <span className="mono whitespace-nowrap" data-last-activity="">
+          {ago ? `last activity ${ago}` : 'no activity recorded'}
+        </span>
+      </ActivityMark>
+    </span>
+  )
+}
+
+function lastActivityLine(issue: Issue, now: number): string | null {
+  if (issue.isContainer || !issue.activity) return null
+  return lastActivityAgo(issue.lastActivity, now)
+}
+
+function timeInStatus(issue: Issue, now: number): string | null {
+  if (issue.status === 'closed' || issue.statusSince === null) return null
+  const since = Date.parse(issue.statusSince)
+  if (Number.isNaN(since) || since > now) return null
+  const age = relativeTime(issue.statusSince, now)
+  return age === 'now' ? '<1m' : age
 }

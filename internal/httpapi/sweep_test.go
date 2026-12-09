@@ -6,11 +6,15 @@ import (
 	"database/sql/driver"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"reflect"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -27,20 +31,49 @@ func init() { sql.Register(sweepHTTPDriverName, sweepHTTPDriver{}) }
 
 type sweepHTTPDriver struct{}
 
-func (sweepHTTPDriver) Open(string) (driver.Conn, error) { return sweepHTTPConn{}, nil }
+// sweepHTTPKV holds the bd kv pairs the fake database keeps in its `config`
+// table, one per DSN.
+var sweepHTTPKV sync.Map
 
-type sweepHTTPConn struct{}
+func (sweepHTTPDriver) Open(dsn string) (driver.Conn, error) {
+	kv, _ := sweepHTTPKV.Load(dsn)
+	rows, _ := kv.(*atomic.Value)
+	return sweepHTTPConn{kv: rows}, nil
+}
+
+type sweepHTTPConn struct{ kv *atomic.Value }
 
 func (sweepHTTPConn) Prepare(string) (driver.Stmt, error) {
 	return nil, errors.New("prepare not supported")
 }
 func (sweepHTTPConn) Close() error              { return nil }
 func (sweepHTTPConn) Begin() (driver.Tx, error) { return nil, errors.New("transactions not supported") }
+func (sweepHTTPConn) BeginTx(_ context.Context, opts driver.TxOptions) (driver.Tx, error) {
+	if !opts.ReadOnly {
+		return nil, errors.New("only read-only transactions are supported")
+	}
+	return sweepHTTPTx{}, nil
+}
 
-func (sweepHTTPConn) QueryContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Rows, error) {
+type sweepHTTPTx struct{}
+
+func (sweepHTTPTx) Commit() error   { return nil }
+func (sweepHTTPTx) Rollback() error { return nil }
+
+func (c sweepHTTPConn) QueryContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Rows, error) {
 	switch {
-	case strings.Contains(query, "AS in_status_since"):
-		return &sweepHTTPRows{columns: []string{"id", "title", "status", "priority", "assignee", "started_at", "in_status_since", "updated_at", "ready"}}, nil
+	case strings.Contains(query, "FROM config WHERE `key` LIKE"):
+		rows := &sweepHTTPRows{columns: []string{"key", "value"}}
+		if c.kv != nil {
+			for key, value := range c.kv.Load().(map[string]string) {
+				rows.values = append(rows.values, []driver.Value{"kv." + key, value})
+			}
+		}
+		return rows, nil
+	case strings.Contains(query, "FROM config"):
+		return &sweepHTTPRows{columns: []string{"key", "value"}}, nil
+	case strings.Contains(query, "AS status_changed_at"):
+		return &sweepHTTPRows{columns: []string{"id", "title", "status", "priority", "assignee", "started_at", "status_changed_at", "updated_at", "ready", "asks_human"}}, nil
 	case strings.Contains(query, "SELECT COUNT(*)"):
 		return &sweepHTTPRows{columns: []string{"count"}, values: [][]driver.Value{{int64(0)}}}, nil
 	case strings.Contains(query, "SELECT\n  i.id"):
@@ -90,7 +123,7 @@ func newProductionSweepServer(t *testing.T, git internalsweep.GitReader, bdRunne
 	workdir := t.TempDir()
 	reg := registry.New(&config.Config{Projects: []config.Project{{Name: "loom", Workdir: workdir}}})
 	t.Cleanup(func() { reg.Close() })
-	db, err := sql.Open(sweepHTTPDriverName, "")
+	db, err := sql.Open(sweepHTTPDriverName, t.Name())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -408,16 +441,15 @@ func TestApplyDerivesBdCallFromTypedFieldsNotArgvIndices(t *testing.T) {
 }
 
 func TestApplyUntrackedCommitResolvesFindingAndCannotDuplicateBead(t *testing.T) {
-	values := map[string]string{}
+	kv := sweepKVFor(t)
 	createCalls := 0
 	bdRunner := bdexec.NewMockRunner()
 	bdRunner.Handler = func(call bdexec.Call) (string, string, error) {
 		switch {
-		case reflect.DeepEqual(call.Args, []string{"kv", "list", "--json"}):
-			encoded, err := json.Marshal(values)
-			return string(encoded), "", err
 		case len(call.Args) == 4 && reflect.DeepEqual(call.Args[:2], []string{"kv", "set"}):
+			values := maps.Clone(kv.Load().(map[string]string))
 			values[call.Args[2]] = call.Args[3]
+			kv.Store(values)
 			return "", "", nil
 		case len(call.Args) > 0 && call.Args[0] == "create":
 			createCalls++
@@ -450,7 +482,7 @@ func TestApplyUntrackedCommitResolvesFindingAndCannotDuplicateBead(t *testing.T)
 	if applied.Code != http.StatusOK {
 		t.Fatalf("apply status = %d, want 200 (body: %s)", applied.Code, applied.Body.String())
 	}
-	storedValue, ok := values[internalsweep.DismissalKey(finding.Fingerprint)]
+	storedValue, ok := kv.Load().(map[string]string)[internalsweep.DismissalKey(finding.Fingerprint)]
 	if !ok {
 		t.Fatal("apply did not persist resolution in the finding dismissal record")
 	}
@@ -603,7 +635,7 @@ func TestSweepPathReachesWriteVerbOnlyAfterApply(t *testing.T) {
 	}
 }
 
-func TestSweepProductionPathInvokesOnlyBdKVRead(t *testing.T) {
+func TestSweepProductionPathInvokesNoBd(t *testing.T) {
 	bdRunner := bdexec.NewMockRunner()
 	bdRunner.Stdout = `{}`
 	s, _ := newProductionSweepServer(t, sweepHTTPGit{}, bdRunner)
@@ -612,9 +644,8 @@ func TestSweepProductionPathInvokesOnlyBdKVRead(t *testing.T) {
 	if read.Code != http.StatusOK {
 		t.Fatalf("sweep status = %d, want 200 (body: %s)", read.Code, read.Body.String())
 	}
-	calls := bdRunner.Calls()
-	if len(calls) != 1 || !reflect.DeepEqual(calls[0].Args, []string{"kv", "list", "--json"}) {
-		t.Fatalf("production sweep reached non-read bd argv: %#v", calls)
+	if calls := bdRunner.Calls(); len(calls) != 0 {
+		t.Fatalf("production sweep reached bd: %#v", calls)
 	}
 }
 
@@ -671,5 +702,127 @@ func TestApplyFindingRejectsChangedUnknownAndNonApplicable(t *testing.T) {
 				t.Fatalf("rejected apply reached bd: %#v", calls)
 			}
 		})
+	}
+}
+
+// sweepKVFor gives the fake database newProductionSweepServer opens for t a
+// `config` table of bd kv pairs; store a map[string]string to change them.
+func sweepKVFor(t *testing.T) *atomic.Value {
+	t.Helper()
+	kv := &atomic.Value{}
+	kv.Store(map[string]string{})
+	sweepHTTPKV.Store(t.Name(), kv)
+	t.Cleanup(func() { sweepHTTPKV.Delete(t.Name()) })
+	return kv
+}
+
+// deadlineGit records the deadline each git read runs under.
+type deadlineGit struct {
+	sweepHTTPGit
+	deadlines chan time.Time
+}
+
+func (g deadlineGit) Log(ctx context.Context, workdir, branch string, limit int) ([]gitread.Commit, error) {
+	deadline, _ := ctx.Deadline()
+	g.deadlines <- deadline
+	return g.sweepHTTPGit.Log(ctx, workdir, branch, limit)
+}
+
+// An embedded project's bd waits for the store lock Loom holds while its SQL
+// read runs, so a bd call made inside that read never returns (lm-wsu). The fake
+// refuses any bd call made while the database is held; the sweep must still
+// answer, with the dismissals bd keeps in the database applied to its findings,
+// and the open, the SQL and the git reads all run under one sweep deadline.
+func TestSweepMakesNoBdCallWhileTheDatabaseIsHeld(t *testing.T) {
+	var held atomic.Bool
+	bdRunner := bdexec.NewMockRunner()
+	bdRunner.Handler = func(call bdexec.Call) (string, string, error) {
+		if held.Load() {
+			return "", "bd waited for the store lock Loom holds", errors.New("bd kv list --json timed out")
+		}
+		return "{}", "", nil
+	}
+	kv := sweepKVFor(t)
+	git := deadlineGit{
+		sweepHTTPGit: sweepHTTPGit{commits: []gitread.Commit{
+			{SHA: "abc1234", Subject: "Ship something without a bead", AuthoredAt: time.Date(2026, 8, 4, 0, 0, 0, 0, time.UTC)},
+		}},
+		deadlines: make(chan time.Time, 4),
+	}
+	s, _ := newProductionSweepServer(t, git, bdRunner)
+	query := s.queryDB
+	openDeadlines := make(chan time.Time, 4)
+	s.queryDB = func(ctx context.Context, project string, fn func(context.Context, *sql.DB) error) error {
+		deadline, _ := ctx.Deadline()
+		openDeadlines <- deadline
+		held.Store(true)
+		defer held.Store(false)
+		return query(ctx, project, fn)
+	}
+
+	sweepReport := func() internalsweep.Report {
+		t.Helper()
+		rec := do(t, s, http.MethodGet, "/api/projects/loom/sweep?branch=main&includeDismissed=true", "")
+		answered := time.Now()
+		if rec.Code != http.StatusOK {
+			t.Fatalf("sweep status = %d, want 200 (body: %s)", rec.Code, rec.Body.String())
+		}
+		openDeadline, gitDeadline := <-openDeadlines, <-git.deadlines
+		if openDeadline.IsZero() || openDeadline.After(answered.Add(internalsweep.SweepTimeout)) {
+			t.Fatalf("database open ran under deadline %v, want the sweep's %s deadline", openDeadline, internalsweep.SweepTimeout)
+		}
+		if !gitDeadline.Equal(openDeadline) {
+			t.Fatalf("git read ran under deadline %v, want the sweep's %v", gitDeadline, openDeadline)
+		}
+		var report internalsweep.Report
+		if err := json.Unmarshal(rec.Body.Bytes(), &report); err != nil {
+			t.Fatal(err)
+		}
+		return report
+	}
+
+	first := sweepReport()
+	if len(first.Findings) != 1 || first.Findings[0].Kind != "untracked-commit" || first.Findings[0].Dismissed {
+		t.Fatalf("findings = %#v, want one live untracked-commit finding", first.Findings)
+	}
+	finding := first.Findings[0]
+	dismissal, err := json.Marshal(internalsweep.Dismissal{
+		MaterialDigest: finding.MaterialDigest, Kind: finding.Kind,
+		DismissedAt: time.Date(2026, 8, 5, 0, 0, 0, 0, time.UTC), Note: "known",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kv.Store(map[string]string{internalsweep.DismissalKey(finding.Fingerprint): string(dismissal)})
+
+	second := sweepReport()
+	if len(second.Findings) != 1 || !second.Findings[0].Dismissed {
+		t.Fatalf("findings = %#v, want the finding marked dismissed from the database's kv rows", second.Findings)
+	}
+	if calls := bdRunner.Calls(); len(calls) != 0 {
+		t.Fatalf("bd calls = %#v, want none: the sweep reads dismissals over SQL", calls)
+	}
+}
+
+// When another bd holds an embedded store past the registry's open budget, the
+// sweep answers 503 with Retry-After from that bounded open, and runs no bd
+// command that would wait on the same lock first.
+func TestSweepOnABusyStoreAnswersBusyWithoutBd(t *testing.T) {
+	bdRunner := bdexec.NewMockRunner()
+	bdRunner.Handler = func(call bdexec.Call) (string, string, error) {
+		return "", "", errors.New("bd waited on the store lock and timed out")
+	}
+	s, _ := newProductionSweepServer(t, sweepHTTPGit{}, bdRunner)
+	s.queryDB = func(context.Context, string, func(context.Context, *sql.DB) error) error {
+		return fmt.Errorf("%w: loom", registry.ErrStoreBusy)
+	}
+
+	rec := do(t, s, http.MethodGet, "/api/projects/loom/sweep", "")
+	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") == "" {
+		t.Fatalf("sweep = %d (Retry-After %q), want 503 with Retry-After (body: %s)",
+			rec.Code, rec.Header().Get("Retry-After"), rec.Body.String())
+	}
+	if calls := bdRunner.Calls(); len(calls) != 0 {
+		t.Fatalf("bd calls = %#v, want none", calls)
 	}
 }

@@ -93,8 +93,8 @@ func TestPollerHashTimeoutIsNotAnOutage(t *testing.T) {
 	if got := drain(ch); len(got) != 0 {
 		t.Errorf("a slow hash read published %v", types(got))
 	}
-	if _, ok := p.cachedHealth(); !ok {
-		t.Error("a slow hash read dropped the cached counts")
+	if p.current().counts == nil {
+		t.Error("a slow hash read dropped the counts")
 	}
 }
 

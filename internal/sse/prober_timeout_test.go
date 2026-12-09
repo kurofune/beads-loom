@@ -57,8 +57,9 @@ func TestRegistryProberHealthWaiterDeadlineIsAQueryTimeout(t *testing.T) {
 	t.Cleanup(hub.Close)
 	ch, unsubscribe := hub.Subscribe()
 	t.Cleanup(unsubscribe)
-	p := &poller{project: "a", prober: failingHealth{prober, err}, hub: hub, started: true, reachable: true}
-	p.publishHealth(context.Background(), false)
+	p := &poller{project: "a", prober: failingHealth{prober, err}, hub: hub, state: pollState{probe: probeAnswered}}
+	p.readCounts(context.Background(), nil)
+	p.announce(false)
 	for _, ev := range drain(ch) {
 		if h, ok := ev.Data.(ProjectHealth); ok && !h.Reachable {
 			t.Fatalf("published an outage for counts still computing: %+v", h)

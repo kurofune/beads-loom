@@ -78,13 +78,19 @@ func sweepParams(r *http.Request) (window int, branch string, includeDismissed b
 	return window, branch, includeDismissed, nil
 }
 
+// assembleSweepReport runs the whole sweep, the database open included, under
+// one deadline. It reads dismissals over SQL inside the read: on an embedded
+// project the open holds the store lock and bd waits for it, so a bd call made
+// inside queryDB never returns.
 func (s *Server) assembleSweepReport(ctx context.Context, project, workdir, branch string, window int, includeDismissed bool) (sweep.Report, error) {
+	ctx, cancel := context.WithTimeout(ctx, sweep.SweepTimeout)
+	defer cancel()
 	var report sweep.Report
 	err := s.queryDB(ctx, project, func(ctx context.Context, db *sql.DB) error {
 		var err error
 		report, err = sweep.Run(ctx, sweep.Input{
 			DB: db, Project: project, Workdir: workdir, Branch: branch, Window: window,
-			IncludeDismissed: includeDismissed, Git: s.git, KV: s.bd,
+			IncludeDismissed: includeDismissed, Git: s.git, KV: sweep.DBDismissals{DB: db},
 		})
 		return err
 	})

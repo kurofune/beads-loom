@@ -71,6 +71,7 @@ export function SaveViewButton({
   const isDefault =
     !current.query &&
     !current.staleOnly &&
+    !current.readyOnly &&
     !current.includeClosed &&
     current.group === 'status' &&
     (current.hierarchy ?? 'all') === 'all'
