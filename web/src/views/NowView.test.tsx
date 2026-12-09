@@ -87,7 +87,7 @@ const sectionTitled = (name: string) =>
 const askedSection = () => sectionTitled('Asked of you')
 const staleSection = () => sectionTitled('Stale claims')
 const groupSection = sectionTitled
-const inWorkSection = () => sectionTitled('In work')
+const inWorkSection = () => sectionTitled('In progress')
 const countsLine = () => view?.container.querySelector<HTMLElement>('nav[aria-label="Sections on Now"]') ?? null
 /** Every row on the page that shows the ticket, across all sections. */
 const rowsShowing = (id: string) =>
@@ -269,7 +269,7 @@ describe('NowView', () => {
     expect(staleSection()!.querySelector('[data-count]')?.textContent).toBe('2')
   })
 
-  it('says Nothing is in work when every working ticket is stale', async () => {
+  it('says Nothing is in progress when every working ticket is stale', async () => {
     openEveryStaleGroup()
     await renderNow({
       entries: [entry('loom', 'loom-1', 'in_progress', true)],
@@ -277,7 +277,7 @@ describe('NowView', () => {
       skipped: [],
     })
     const inWork = inWorkSection()!
-    expect(inWork.textContent).toContain('Nothing is in work')
+    expect(inWork.textContent).toContain('Nothing is in progress')
     expect(inWork.querySelector('[data-count]')?.textContent).toBe('0')
     expect(inWork.querySelectorAll('li')).toHaveLength(0)
     expect(staleSection()!.textContent).toContain('loom-1')
@@ -299,7 +299,7 @@ describe('NowView', () => {
     })
     await until(() => countsLine()?.querySelector('[data-section-link="shipped"] [data-count]')?.textContent === '0')
     const line = countsLine()!
-    expect(line.textContent).toBe('1 asked of you · 0 shipped · 1 in work · 2 stale claims')
+    expect(line.textContent).toBe('1 asked of you · 0 shipped · 1 in progress · 2 stale claims')
 
     const sections = [...view!.container.querySelectorAll('section')]
     const links = [...line.querySelectorAll('a')]
@@ -307,7 +307,7 @@ describe('NowView', () => {
     expect(targets.map((t) => t?.querySelector('h2')?.textContent)).toEqual([
       'Asked of you',
       'Shipped',
-      'In work',
+      'In progress',
       'Stale claims',
     ])
     const order = targets.map((t) => sections.indexOf(t as HTMLElement))
@@ -1000,7 +1000,7 @@ describe('NowView: stale claims folded by project', () => {
 
     expect(staleSection()!.querySelector('[data-count]')?.textContent).toBe('5')
     await until(() => countsLine()?.querySelector('[data-section-link="shipped"] [data-count]')?.textContent === '0')
-    expect(countsLine()!.textContent).toBe('0 asked of you · 0 shipped · 0 in work · 5 stale claims')
+    expect(countsLine()!.textContent).toBe('0 asked of you · 0 shipped · 0 in progress · 5 stale claims')
     expect(buttonIn(staleSection()!.querySelector('header'), 'Release all')).toBeTruthy()
   })
 

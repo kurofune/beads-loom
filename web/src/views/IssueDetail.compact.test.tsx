@@ -41,7 +41,7 @@ const ref = (id: string, status: IssueRef['status']): IssueRef => ({ id, title: 
 
 function bead(over: Partial<Detail> = {}): Detail {
   return {
-    id: 'bp-dbw.2.34.7',
+    id: 'bp-kzt.2.34.7',
     title: 'Compact fixture',
     type: 'task',
     status: 'in_progress',
@@ -201,10 +201,10 @@ it('copies the id from the header', async () => {
   const writeText = vi.fn().mockResolvedValue(undefined)
   Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
   render(bead())
-  const copy = document.querySelector<HTMLButtonElement>('header button[aria-label="Copy id bp-dbw.2.34.7"]')
+  const copy = document.querySelector<HTMLButtonElement>('header button[aria-label="Copy id bp-kzt.2.34.7"]')
   expect(copy?.textContent).toBe('copy')
   await act(async () => copy!.click())
-  expect(writeText).toHaveBeenCalledWith('bp-dbw.2.34.7')
+  expect(writeText).toHaveBeenCalledWith('bp-kzt.2.34.7')
   expect(copy?.textContent).toBe('copied')
 })
 
@@ -352,7 +352,7 @@ it('counts one event in the singular', () => {
 })
 
 it('shows related-bead ids in full', () => {
-  const long = 'bp-dbw.2.34.7'
+  const long = 'bp-kzt.2.34.7'
   render(bead({ id: 'bp-x', deps: { blocks: [ref(long, 'open')], blockedBy: [], children: [ref(`${long}.1`, 'open')], discoveredFrom: [], followUps: [], parent: null } }))
   const ids = [...document.querySelectorAll('section li button span.mono')].filter((el) =>
     el.textContent?.startsWith(long),

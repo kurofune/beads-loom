@@ -4,7 +4,15 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { api, ApiError } from '@/api/client'
-import { BUILTIN_SCHEMA, type Issue, type IssueDetail, type Project, type ShippedResponse, type ShippedTicket } from '@/api/types'
+import {
+  BUILTIN_SCHEMA,
+  type Issue,
+  type IssueDetail,
+  type Project,
+  type ProjectSchema,
+  type ShippedResponse,
+  type ShippedTicket,
+} from '@/api/types'
 import { ToastProvider } from '@/components/Toast'
 import { IntegrationRoots } from '@/integrations'
 import { OverlayOpen } from '@/keyboard/overlay'
@@ -194,10 +202,11 @@ async function render(
     withNow = false,
     issues = ISSUES,
     projects = [project],
-  }: { withNow?: boolean; issues?: Issue[]; projects?: Project[] } = {},
+    schema = () => Promise.resolve(BUILTIN_SCHEMA),
+  }: { withNow?: boolean; issues?: Issue[]; projects?: Project[]; schema?: () => Promise<ProjectSchema> } = {},
 ): Promise<HTMLElement> {
   vi.spyOn(api, 'issues').mockResolvedValue({ issues, total: issues.length })
-  vi.spyOn(api, 'schema').mockResolvedValue(BUILTIN_SCHEMA)
+  vi.spyOn(api, 'schema').mockImplementation(schema)
   vi.spyOn(api, 'issueCommits').mockResolvedValue({ available: true, commits: [] })
   vi.spyOn(api, 'shipped').mockImplementation(
     typeof shipped === 'function' ? shipped : () => Promise.resolve(answer(shipped)),
@@ -263,6 +272,8 @@ const blockKeys = (container: HTMLElement) =>
   [...container.querySelectorAll('section[data-block]')].map((s) => s.getAttribute('data-block'))
 const shippedIds = (el: HTMLElement) =>
   [...el.querySelectorAll('[data-part="Shipped"] li[data-shipped-ticket]')].map((r) => r.getAttribute('data-shipped-ticket'))
+const tabOf = (block: HTMLElement, tab: string) =>
+  block.querySelector<HTMLElement>(`[role="tab"][data-tab="${tab}"]`) as HTMLElement
 const parts = (el: HTMLElement) => [...el.querySelectorAll('[data-part]')].map((p) => p.getAttribute('data-part'))
 const summary = (container: HTMLElement) => work(container).querySelector('[data-shipped-summary]')?.textContent
 const buttonIn = (el: Element, text: string) => {
@@ -289,14 +300,96 @@ describe('Work: Shipped', () => {
     expect(api.shipped).toHaveBeenCalledWith(hoursAgo(3), 'kas', true)
   })
 
-  it('starts each block with its Shipped part, above In work, newest first', async () => {
+  it('opens a block with unreviewed shipped work on its Shipped tab, newest first', async () => {
     const container = await render()
     const pilot = blockEl(container, 'kas-p')
-    expect(parts(pilot)).toEqual(['Shipped', 'In work', 'Ready next'])
+    expect(parts(pilot)).toEqual(['Shipped'])
     expect(shippedIds(pilot)).toEqual(['kas-p.9', 'kas-p.8', 'kas-p.7'])
     expect(shippedIds(blockEl(container, 'kas-d'))).toEqual(['kas-d.0'])
     expect(shippedIds(blockEl(container, 'kas-i'))).toEqual([])
-    expect(pilot.querySelector('header [data-count="shipped"]')?.textContent).toBe('3 shipped')
+    expect(tabOf(pilot, 'shipped').getAttribute('aria-selected')).toBe('true')
+    expect(tabOf(pilot, 'shipped').textContent).toBe('3Shipped')
+
+    await click(tabOf(pilot, 'work'))
+    expect(parts(blockEl(container, 'kas-p'))).toEqual(['In progress'])
+    expect(shippedIds(blockEl(container, 'kas-p'))).toEqual([])
+  })
+
+  it('opens on In progress, not Shipped, when everything shipped closed before the review mark', async () => {
+    const container = await render(() =>
+      Promise.resolve(answer(SHIPPED, { reviewedAt: { kas: hoursAgo(0.75) } })),
+    )
+    expect(blockEl(container, 'kas-d').getAttribute('data-tab')).toBe('shipped')
+    expect(blockEl(container, 'kas-p').getAttribute('data-tab')).toBe('work')
+    expect(tabOf(blockEl(container, 'kas-p'), 'shipped').getAttribute('data-count')).toBe('3')
+  })
+
+  it('keeps a block on the tab it opened on when a refetch brings a new closure', async () => {
+    let tickets: ShippedTicket[] = []
+    const container = await render(() => Promise.resolve(answer(tickets)))
+    expect(blockEl(container, 'kas-p').getAttribute('data-tab')).toBe('work')
+    tickets = [ticket('kas-p.9', 0.1, 'kas-p')]
+    await act(async () => {
+      await client?.invalidateQueries()
+    })
+    await settle()
+    expect(tabOf(blockEl(container, 'kas-p'), 'shipped').getAttribute('data-count')).toBe('1')
+    expect(blockEl(container, 'kas-p').getAttribute('data-tab')).toBe('work')
+  })
+
+  it('opens on Shipped once a failed first read of what shipped succeeds on Retry', async () => {
+    let fail = true
+    const container = await render(() => (fail ? Promise.reject(new Error('boom')) : Promise.resolve(answer(SHIPPED))))
+    expect(blockEl(container, 'kas-p').getAttribute('data-tab')).toBe('work')
+    fail = false
+    await click(buttonIn(work(container), 'Retry') as HTMLElement)
+    expect(blockEl(container, 'kas-p').getAttribute('data-tab')).toBe('shipped')
+    expect(blockEl(container, 'kas-d').getAttribute('data-tab')).toBe('shipped')
+  })
+
+  it('keeps no opening tab while the server skipped what shipped here, and opens on Shipped once it reads', async () => {
+    let skipped = ['kas']
+    const container = await render(() => Promise.resolve(answer(skipped.length ? [] : SHIPPED, { skipped })))
+    expect(blockEl(container, 'kas-p').getAttribute('data-tab')).toBe('work')
+    skipped = []
+    await act(async () => {
+      await client?.invalidateQueries()
+    })
+    await settle()
+    expect(blockEl(container, 'kas-p').getAttribute('data-tab')).toBe('shipped')
+  })
+
+  it('keeps no opening tab while the schema read has failed, and opens on In progress once it reveals a custom working status', async () => {
+    const issues = [
+      issue({ id: 'kas-p', title: 'Pilot', type: 'epic', priority: 1 }),
+      issue({ id: 'kas-p.1', ...under('kas-p'), status: 'reviewing', ready: false }),
+      issue({ id: 'kas-p.2', ...under('kas-p') }),
+    ]
+    let fail = true
+    const custom: ProjectSchema = {
+      ...BUILTIN_SCHEMA,
+      statuses: [...BUILTIN_SCHEMA.statuses, { name: 'reviewing', category: 'wip' }],
+    }
+    const container = await render([], {
+      issues,
+      schema: () => (fail ? Promise.reject(new Error('boom')) : Promise.resolve(custom)),
+    })
+    expect(client?.getQueryState(['schema', 'kas'])?.status).toBe('error')
+    expect(blockEl(container, 'kas-p').getAttribute('data-tab')).toBe('ready')
+    fail = false
+    await act(async () => {
+      await client?.refetchQueries({ queryKey: ['schema', 'kas'] })
+    })
+    await settle()
+    expect(tabOf(blockEl(container, 'kas-p'), 'work').getAttribute('data-count')).toBe('1')
+    expect(blockEl(container, 'kas-p').getAttribute('data-tab')).toBe('work')
+  })
+
+  it('keeps the owner’s pick of a tab over the Shipped rule', async () => {
+    sessionStorage.setItem('loom:work:tabs:kas', JSON.stringify({ 'kas-p': 'ready' }))
+    const container = await render()
+    expect(blockEl(container, 'kas-p').getAttribute('data-tab')).toBe('ready')
+    expect(blockEl(container, 'kas-d').getAttribute('data-tab')).toBe('shipped')
   })
 
   it('draws Now’s Shipped row: close reason, commits, no-commits warning, follow-ups, and it expands', async () => {
@@ -324,9 +417,9 @@ describe('Work: Shipped', () => {
     const seven = [1, 2, 3, 4, 5, 6, 7].map((n) => ticket(`kas-p.s${n}`, n, 'kas-p'))
     const container = await render(seven)
     expect(shippedIds(blockEl(container, 'kas-p'))).toEqual(['kas-p.s1', 'kas-p.s2', 'kas-p.s3', 'kas-p.s4', 'kas-p.s5'])
-    await click(buttonIn(blockEl(container, 'kas-p'), 'show all 7'))
+    await click(buttonIn(blockEl(container, 'kas-p'), 'Show all 7'))
     expect(shippedIds(blockEl(container, 'kas-p'))).toHaveLength(7)
-    await click(buttonIn(blockEl(container, 'kas-p'), 'show fewer'))
+    await click(buttonIn(blockEl(container, 'kas-p'), 'Show fewer'))
     expect(shippedIds(blockEl(container, 'kas-p'))).toHaveLength(5)
   })
 
@@ -588,12 +681,15 @@ describe('Work: Shipped', () => {
     expect(shippedIds(blockEl(container, 'kas-d'))).toEqual(['kas-d.0'])
     expect(parts(blockEl(container, 'kas-p'))).toEqual(['Shipped'])
     expect(container.querySelectorAll('[data-row]')).toHaveLength(0)
+    expect(tabOf(blockEl(container, 'kas-p'), 'work').getAttribute('aria-disabled')).toBe('true')
+    await click(tabOf(blockEl(container, 'kas-p'), 'work'))
+    expect(parts(blockEl(container, 'kas-p'))).toEqual(['Shipped'])
 
     await click(toggle())
     expect(toggle().getAttribute('aria-pressed')).toBe('false')
     expect(blockKeys(container)).toEqual(['kas-d', 'kas-p', 'kas-i', ''])
     expect(shippedIds(blockEl(container, 'kas-p'))).toEqual(['kas-p.9', 'kas-p.8', 'kas-p.7'])
-    expect(parts(blockEl(container, 'kas-p'))).toEqual(['Shipped', 'In work', 'Ready next'])
+    expect(parts(blockEl(container, 'kas-p'))).toEqual(['Shipped'])
   })
 
   it('Mark reviewed moves only this project’s mark, to the newest closure loaded, not to now', async () => {
@@ -830,6 +926,79 @@ describe('Work: stepping through Shipped in the sheet', () => {
     await pressOn('j')
     expect(location).toBe('/kas/work/issue/kas-p.8')
     expect(focusedShipped(container)).toBe('kas-p.8')
+  })
+
+  it('steps a sheet opened from In progress or Ready next through that list, with its place', async () => {
+    const issues = [
+      issue({ id: 'kas-p', title: 'Pilot', type: 'epic', priority: 1 }),
+      issue({ id: 'kas-p.1', ...under('kas-p'), status: 'in_progress', ready: false, priority: 0 }),
+      issue({ id: 'kas-p.3', ...under('kas-p'), status: 'in_progress', ready: false, priority: 1 }),
+      issue({ id: 'kas-p.2', ...under('kas-p'), priority: 0 }),
+      issue({ id: 'kas-p.4', ...under('kas-p'), priority: 1 }),
+    ]
+    const container = await render([], { issues })
+    await click(work(container).querySelector<HTMLElement>('[data-row="kas-p.1"]')!)
+    expect(position(container)).toBe('1 of 2')
+    expect(stepButton(container, 'Previous shipped bead')?.disabled).toBe(true)
+    await pressOn('j')
+    expect(location).toBe('/kas/work/issue/kas-p.3')
+    expect(position(container)).toBe('2 of 2')
+    await pressOn('k')
+    expect(location).toBe('/kas/work/issue/kas-p.1')
+
+    await click(tabOf(blockEl(container, 'kas-p'), 'ready'))
+    await click(work(container).querySelector<HTMLElement>('[data-row="kas-p.2"]')!)
+    expect(position(container)).toBe('1 of 2')
+    await click(stepButton(container, 'Next shipped bead')!)
+    expect(location).toBe('/kas/work/issue/kas-p.4')
+  })
+
+  it('steps a blocker two blocks wait on from the block it was opened in', async () => {
+    const waits = { ready: false, notReady: 'deps' as const, blockedBy: [{ id: 'kas-gate', title: 'Gate' }] }
+    const issues = [
+      issue({ id: 'kas-a', title: 'Alpha', type: 'epic', priority: 1 }),
+      issue({ id: 'kas-a.1', ...under('kas-a'), ...waits }),
+      issue({ id: 'kas-b', title: 'Beta', type: 'epic', priority: 2 }),
+      issue({ id: 'kas-b.1', ...under('kas-b'), ...waits }),
+      issue({ id: 'kas-gate', title: 'Gate', status: 'blocked', ready: false }),
+    ]
+    const container = await render([], { issues })
+    expect(blockEl(container, 'kas-b').getAttribute('data-tab')).toBe('waiting')
+    await click(blockEl(container, 'kas-b').querySelector<HTMLElement>('[data-row="kas-gate"]')!)
+    expect(position(container)).toBe('2 of 2')
+    expect(stepButton(container, 'Next shipped bead')?.disabled).toBe(true)
+    expect(work(container).querySelector('[data-focused]')?.closest('section')?.getAttribute('data-block')).toBe('kas-b')
+    await pressOn('k')
+    expect(position(container)).toBe('1 of 2')
+    expect(work(container).querySelector('[data-focused]')?.closest('section')?.getAttribute('data-block')).toBe('kas-a')
+    await pressOn('j')
+    expect(position(container)).toBe('2 of 2')
+  })
+
+  it('steps through a claimed container none of whose children started, as one of the In progress list', async () => {
+    const issues = [
+      issue({ id: 'kas-p', title: 'Pilot', type: 'epic', priority: 1 }),
+      issue({ id: 'kas-p.1', ...under('kas-p'), status: 'in_progress', ready: false }),
+      issue({
+        id: 'kas-p.2',
+        type: 'feature',
+        ...under('kas-p'),
+        status: 'in_progress',
+        ready: false,
+        isContainer: true,
+        childStats: { total: 1, closed: 0, started: 0 },
+      }),
+      issue({ id: 'kas-p.2.1', ...under('kas-p.2'), ready: false }),
+    ]
+    const container = await render([], { issues })
+    await click(work(container).querySelector<HTMLElement>('[data-container="kas-p.2"] button')!)
+    expect(location).toBe('/kas/work/issue/kas-p.2')
+    expect(position(container)).toBe('2 of 2')
+    await click(stepButton(container, 'Previous shipped bead')!)
+    expect(location).toBe('/kas/work/issue/kas-p.1')
+    expect(position(container)).toBe('1 of 2')
+    await pressOn('j')
+    expect(location).toBe('/kas/work/issue/kas-p.2')
   })
 
   it('shows no place and no buttons, and j does not step, on a sheet opened from elsewhere', async () => {

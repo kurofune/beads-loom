@@ -282,7 +282,7 @@ export function NowView({ projects }: { projects: Project[] }) {
           counts={[
             { key: 'asked', count: String(askedOfYou.length), label: 'asked of you' },
             { key: 'shipped', count: shippedCount, label: 'shipped' },
-            { key: 'inWork', count: String(working.length), label: 'in work' },
+            { key: 'inWork', count: String(working.length), label: 'in progress' },
             { key: 'stale', count: String(staleClaims.length), label: 'stale claims' },
           ]}
         />
@@ -308,9 +308,9 @@ export function NowView({ projects }: { projects: Project[] }) {
             issueHref={nowIssuePath}
           />
           <section id={NOW_SECTION.inWork} tabIndex={-1} className="mb-5 outline-none" aria-labelledby="now-in-work">
-            <SectionHeading id="now-in-work" title="In work" count={working.length} />
+            <SectionHeading id="now-in-work" title="In progress" count={working.length} />
             {working.length === 0 ? (
-              <p className="px-2 py-1 text-[12px] text-faint">Nothing is in work</p>
+              <p className="px-2 py-1 text-[12px] text-faint">Nothing is in progress</p>
             ) : (
               byProject.map(([project, entries]) => (
                 <ProjectGroup
@@ -373,7 +373,7 @@ function notCounted(projects: Project[], nowSkipped: string[], shippedSkipped: s
       return { name, reason: `Unreachable — ${project?.reason || 'its server did not answer'}` }
     }
     const missing = !fromShipped.has(name)
-      ? 'Asked of you, In work and Stale claims'
+      ? 'Asked of you, In progress and Stale claims'
       : !fromNow.has(name)
         ? 'Shipped'
         : 'every list on Now'

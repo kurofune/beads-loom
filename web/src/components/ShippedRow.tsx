@@ -29,6 +29,7 @@ export function ShippedRow({
   focused = false,
   onFocus,
   issueHref = issuePath,
+  height = 'var(--row-h)',
 }: {
   ticket: ShippedTicket
   commitsFailed: boolean
@@ -41,6 +42,8 @@ export function ShippedRow({
   onFocus?: () => void
   /** Where a follow-up link goes; the backlog's sheet unless the view has its own. */
   issueHref?: (project: string, id: string) => string
+  /** The row's height; the shared row height unless the view sets its own. */
+  height?: string
 }) {
   const panelId = useId()
   const reason = ticket.closeReason.trim()
@@ -67,7 +70,7 @@ export function ShippedRow({
             'flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors duration-[--dur-fast]',
             focused ? 'bg-hover outline-none' : 'hover:bg-hover',
           )}
-          style={{ height: 'var(--row-h)', boxShadow: focused ? 'inset 0 0 0 1px var(--accent)' : undefined }}
+          style={{ height, boxShadow: focused ? 'inset 0 0 0 1px var(--accent)' : undefined }}
           data-shipped-row=""
           data-row-key={rowKey}
           data-focused={focused || undefined}

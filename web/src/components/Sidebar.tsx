@@ -1,5 +1,5 @@
 import clsx from 'clsx'
-import { useId, useMemo, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
   DndContext,
   PointerSensor,
@@ -63,15 +63,29 @@ function HealthBar({ health }: { health: ProjectHealth }) {
  * The browser fires a click on the row under the pointer after a drop, and
  * that click reaches the link as a plain navigation — a full page load. It is
  * swallowed at the window, ahead of the link; the timer retires the trap when
- * the drop ended off any row and no click comes.
+ * the drop ended off any row and no click comes. The trap belongs to the list
+ * that set it: unmounting the list retires it, so no timer outlives the list.
  */
-function swallowNextClick() {
-  const swallow = (e: MouseEvent) => {
-    e.preventDefault()
-    e.stopPropagation()
-  }
-  window.addEventListener('click', swallow, { capture: true, once: true })
-  setTimeout(() => window.removeEventListener('click', swallow, { capture: true }), 100)
+function useSwallowNextClick(): () => void {
+  const retire = useRef<(() => void) | null>(null)
+  useEffect(() => () => retire.current?.(), [])
+  return useCallback(() => {
+    retire.current?.()
+    const target = window
+    const done = () => {
+      clearTimeout(timer)
+      target.removeEventListener('click', swallow, { capture: true })
+      if (retire.current === done) retire.current = null
+    }
+    const swallow = (e: MouseEvent) => {
+      e.preventDefault()
+      e.stopPropagation()
+      done()
+    }
+    target.addEventListener('click', swallow, { capture: true })
+    const timer = setTimeout(done, 100)
+    retire.current = done
+  }, [])
 }
 
 function ProjectRow({
@@ -141,7 +155,7 @@ function ProjectRow({
             {reachable && health ? (
               <span
                 className="mono text-[10.5px] text-faint"
-                title={`${health.notClosed} not closed — open, in work or blocked`}
+                title={`${health.notClosed} not closed — open, in progress or blocked`}
               >
                 {health.notClosed}
               </span>
@@ -173,7 +187,7 @@ function ProjectRow({
               <HealthBar health={health} />
               <span
                 className="mono flex shrink-0 items-center gap-1.5 text-[10px]"
-                title={`${health.ready} ready · ${health.inProgress} in work · ${health.blocked} blocked`}
+                title={`${health.ready} ready · ${health.inProgress} in progress · ${health.blocked} blocked`}
               >
                 <span style={{ color: 'var(--accent)' }}>{health.ready}</span>
                 <span style={{ color: 'var(--status-in-progress)' }}>{health.inProgress}</span>
@@ -215,6 +229,7 @@ function ProjectGroupSection({
   const open = pinned || !collapsed
   const names = group.projects.map((p) => p.name)
   const lower = group.label.toLowerCase()
+  const swallowNextClick = useSwallowNextClick()
   const onDragEnd = ({ active, over }: DragEndEvent) => {
     swallowNextClick()
     if (!over || active.id === over.id || !names.includes(String(over.id))) return

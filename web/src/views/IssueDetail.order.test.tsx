@@ -368,12 +368,12 @@ it('leads a bead with children with progress and its children, then blockers, th
   ])
 })
 
-it('shows N of M closed with the bar and the counts in work, blocked and ready', () => {
+it('shows N of M closed with the bar and the counts in progress, blocked and ready', () => {
   render(epic())
   const progress = sectionOf('Progress')
   expect(progress.querySelector('[data-progress]')!.textContent).toBe('6 of 10 closed')
   expect(progress.querySelector<HTMLElement>('[data-segment="closed"]')!.style.width).toBe('60%')
-  expect(progress.querySelector('[data-progress-counts]')!.textContent).toBe('1 in work · 2 blocked · 1 ready')
+  expect(progress.querySelector('[data-progress-counts]')!.textContent).toBe('1 in progress · 2 blocked · 1 ready')
 })
 
 it('groups the children in work, blocked, ready and closed, with each row status and a closed child reason on one line', () => {
@@ -386,6 +386,8 @@ it('groups the children in work, blocked, ready and closed, with each row status
   expect(ids(groups[1]!)).toEqual(['lm-epic.b1', 'lm-epic.b2'])
   expect(ids(groups[2]!)).toEqual(['lm-epic.r1'])
   expect(groups[0]!.querySelector('[data-ref-status]')!.textContent).toBe('in progress')
+  expect(groups[0]!.textContent).toContain('in progress · 1')
+  expect(groups[0]!.textContent).not.toContain('in work')
 
   const closedGroup = groups[3]!
   const toggle = closedGroup.querySelector<HTMLButtonElement>('button[aria-expanded]')!
@@ -425,7 +427,7 @@ it('groups an open child held only by a defer date as deferred, not blocked', ()
   expect(groups[2]!.textContent).toContain('lm-epic.held')
   expect(groups[0]!.textContent).not.toContain('lm-epic.held')
   expect(sectionOf('Progress').querySelector('[data-progress-counts]')!.textContent).toBe(
-    '0 in work · 1 blocked · 1 ready · 1 deferred',
+    '0 in progress · 1 blocked · 1 ready · 1 deferred',
   )
 })
 

@@ -157,10 +157,12 @@ export function IssueDetail({
   )
 }
 
-/** Where a sheet opened from a Shipped list sits in it; a null step is an end. */
+/** Where a sheet opened from a list sits in it; a null step is an end. */
 export interface SheetStep {
   at: number
   total: number
+  /** The list's name; Shipped when absent. */
+  list?: string
   onPrev: (() => void) | null
   onNext: (() => void) | null
 }
@@ -212,16 +214,18 @@ function SheetHeader({
 }
 
 function ShippedStepper({ step }: { step: SheetStep }) {
+  const list = step.list ?? 'Shipped'
+  const shipped = list === 'Shipped'
   return (
-    <span className="flex shrink-0 items-center gap-0.5" data-shipped-step="">
-      <span className="mono mr-1 text-[11px] whitespace-nowrap text-faint" title="Place in the Shipped list">
+    <span className="flex shrink-0 items-center gap-0.5" data-shipped-step="" data-step-list={list}>
+      <span className="mono mr-1 text-[11px] whitespace-nowrap text-faint" title={`Place in the ${list} list`}>
         {step.at} of {step.total}
       </span>
       <button
         type="button"
         className="icon-btn disabled:cursor-default disabled:opacity-40"
-        aria-label="Previous shipped bead"
-        title="Previous shipped (k)"
+        aria-label={shipped ? 'Previous shipped bead' : `Previous bead in ${list}`}
+        title={shipped ? 'Previous shipped (k)' : `Previous in ${list} (k)`}
         disabled={!step.onPrev}
         onClick={step.onPrev ?? undefined}
       >
@@ -230,8 +234,8 @@ function ShippedStepper({ step }: { step: SheetStep }) {
       <button
         type="button"
         className="icon-btn disabled:cursor-default disabled:opacity-40"
-        aria-label="Next shipped bead"
-        title="Next shipped (j)"
+        aria-label={shipped ? 'Next shipped bead' : `Next bead in ${list}`}
+        title={shipped ? 'Next shipped (j)' : `Next in ${list} (j)`}
         disabled={!step.onNext}
         onClick={step.onNext ?? undefined}
       >
@@ -1093,7 +1097,7 @@ function ChildrenProgress({ issue }: { issue: Detail }) {
         <span className="block h-full" style={{ width: pct(started), background: 'var(--status-in-progress)' }} data-segment="started" />
       </div>
       <p className="mt-1.5 text-[11.5px] text-muted" data-progress-counts="">
-        {groups.working.length} in work · {groups.blocked.length} blocked · {groups.ready.length} ready
+        {groups.working.length} in progress · {groups.blocked.length} blocked · {groups.ready.length} ready
         {groups.deferred.length > 0 && ` · ${groups.deferred.length} deferred`}
       </p>
       {issue.due && issue.health && (

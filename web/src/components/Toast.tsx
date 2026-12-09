@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ApiError } from '@/api/client'
 import { CloseGlyph } from './CheatSheet'
 
@@ -46,13 +46,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     (toast: Omit<Toast, 'id'>) => {
       const id = nextId.current++
       setToasts((list) => [...list.slice(-3), { ...toast, id }])
-      // Errors persist: a failed write the user did not notice is worse than
-      // a toast that outstays its welcome.
-      if (toast.tone !== 'error') {
-        window.setTimeout(() => dismiss(id), AUTO_DISMISS_MS)
-      }
     },
-    [dismiss],
+    [],
   )
 
   const error = useCallback(
@@ -79,15 +74,23 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         aria-live="polite"
       >
         {toasts.map((toast) => (
-          <ToastCard key={toast.id} toast={toast} onDismiss={() => dismiss(toast.id)} />
+          <ToastCard key={toast.id} toast={toast} onDismiss={dismiss} />
         ))}
       </div>
     </ToastContext.Provider>
   )
 }
 
-function ToastCard({ toast, onDismiss }: { toast: Toast; onDismiss: () => void }) {
+function ToastCard({ toast, onDismiss }: { toast: Toast; onDismiss: (id: number) => void }) {
   const tone = toast.tone === 'error' ? 'danger' : toast.tone === 'ok' ? 'accent' : 'neutral'
+  const { id, tone: kind } = toast
+  // Errors persist: a failed write the user did not notice is worse than a
+  // toast that outstays its welcome. The timer lives as long as the card.
+  useEffect(() => {
+    if (kind === 'error') return
+    const timer = window.setTimeout(() => onDismiss(id), AUTO_DISMISS_MS)
+    return () => window.clearTimeout(timer)
+  }, [id, kind, onDismiss])
   return (
     <div
       data-tone={tone}
@@ -113,14 +116,14 @@ function ToastCard({ toast, onDismiss }: { toast: Toast; onDismiss: () => void }
               className="btn btn-quiet mt-2 h-6 px-2 text-[11.5px]"
               onClick={() => {
                 toast.action?.run()
-                onDismiss()
+                onDismiss(id)
               }}
             >
               {toast.action.label}
             </button>
           )}
         </div>
-        <button type="button" className="icon-btn shrink-0" onClick={onDismiss} aria-label="Dismiss">
+        <button type="button" className="icon-btn shrink-0" onClick={() => onDismiss(id)} aria-label="Dismiss">
           <CloseGlyph />
         </button>
       </div>

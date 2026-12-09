@@ -139,6 +139,12 @@ export function useProjectSchema(project: string): ProjectSchema {
   return data ?? BUILTIN_SCHEMA
 }
 
+/** Whether the project's own schema has been read: until then, and while
+ *  the read has failed, `useProjectSchema` stands in the built-ins. */
+export function useProjectSchemaRead(project: string): boolean {
+  return useQuery<ProjectSchema, ApiError>(schemaQuery(project)).status === 'success'
+}
+
 const schemaQuery = (project: string) => ({
   queryKey: qk.schema(project),
   queryFn: () => api.schema(project),

@@ -238,7 +238,7 @@ export const SHORTCUTS: Shortcut[] = [
   {
     id: 'view.work',
     keys: ['g', 'w'],
-    label: "Go to the project's work: in work, ready next, waiting on",
+    label: "Go to the project's work: shipped, in progress, ready next, waiting on",
     group: 'View',
     alsoBy: 'Click the Work tab',
   },

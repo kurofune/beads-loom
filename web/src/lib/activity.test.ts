@@ -5,7 +5,7 @@ import {
   activityTitle,
   byActivity,
   containerCount,
-  containerWords,
+  containerProgressWords,
   idleFor,
   lastActivityAgo,
   leaseHeld,
@@ -95,7 +95,7 @@ describe('activity', () => {
       issue({ id: 'box.2', ...under, status: 'hooked' }),
       issue({ id: 'box.3', ...under, status: 'open' }),
     ]
-    expect(containerWords(containerCount(box, listed, working))).toBe('2 of 7 in work')
+    expect(containerProgressWords(containerCount(box, listed, working))).toBe('2 of 7 in progress')
     const page = issue({ id: 'box', isContainer: true, childStats: null })
     expect(containerCount(page, [...listed, issue({ id: 'box.4', ...under, status: 'closed' })], working)).toEqual({
       inWork: 2,
@@ -108,8 +108,8 @@ describe('activity', () => {
     const box = issue({ id: 'box', isContainer: true, childStats: { total: 2, closed: 0, started: 1 } })
     const under = { parent: { id: 'box', title: 'box' } }
     const listed = [box, issue({ id: 'box.1', ...under, status: 'implementing' })]
-    expect(containerWords(containerCount(box, listed, working))).toBe('2 of 2 in work')
+    expect(containerProgressWords(containerCount(box, listed, working))).toBe('2 of 2 in progress')
     const both = [...listed, issue({ id: 'box.2', ...under, status: 'in_progress' })]
-    expect(containerWords(containerCount(box, both, working))).toBe('2 of 2 in work')
+    expect(containerProgressWords(containerCount(box, both, working))).toBe('2 of 2 in progress')
   })
 })

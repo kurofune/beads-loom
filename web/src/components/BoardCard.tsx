@@ -3,7 +3,7 @@ import { useDraggable } from '@dnd-kit/core'
 import type { Issue } from '@/api/types'
 import { notReadyReason, sortLabels } from '@/lib/beads'
 import { blockerChip } from '@/lib/board'
-import { containerCount, containerWords, lastActivityAgo, type ContainerCount } from '@/lib/activity'
+import { containerCount, containerProgressWords, lastActivityAgo, type ContainerCount } from '@/lib/activity'
 import { ActivityMark } from './ActivityMark'
 import { relativeTime, absoluteTime } from '@/lib/time'
 import {
@@ -51,7 +51,7 @@ export function BoardCard({
   onFocus?: () => void
   onToggleSelect?: (shift: boolean) => void
   onOpenMenu?: (kind: 'status' | 'priority' | 'assignee' | 'labels', anchor: DOMRect) => void
-  /** A container's 'N of M in work', counted from the board's rows; without
+  /** A container's 'N of M in progress', counted from the board's rows; without
    *  it the card reads the server's child counts alone. */
   containerCount?: ContainerCount
 }) {
@@ -250,7 +250,7 @@ const NO_STATUSES: ReadonlySet<string> = new Set()
 /**
  * How recently a working card was worked on: its activity dot, 'last activity
  * 13h ago' and 'lease held' while it holds its lease. A container reads 'N of
- * M in work' instead, since its work is its children's. Nothing for other
+ * M in progress' instead, since its work is its children's. Nothing for other
  * cards.
  */
 function Liveness({ issue, count }: { issue: Issue; count?: ContainerCount }) {
@@ -258,7 +258,7 @@ function Liveness({ issue, count }: { issue: Issue; count?: ContainerCount }) {
   if (issue.isContainer) {
     return (
       <span className="mono self-start text-[10.5px] text-muted" data-container-count="">
-        {containerWords(count ?? containerCount(issue, [], NO_STATUSES))}
+        {containerProgressWords(count ?? containerCount(issue, [], NO_STATUSES))}
       </span>
     )
   }

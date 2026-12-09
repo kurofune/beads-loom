@@ -46,7 +46,7 @@ describe('fuzzyMatch', () => {
   })
 
   it('ranks a parent id typed exactly above its child, whatever the word starts add (lm-2zwi)', () => {
-    expect(fuzzyMatch('bp-dbw.2', 'bp-dbw.2')!.score).toBeGreaterThan(fuzzyMatch('bp-dbw.2', 'bp-dbw.2.29')!.score)
+    expect(fuzzyMatch('bp-kzt.2', 'bp-kzt.2')!.score).toBeGreaterThan(fuzzyMatch('bp-kzt.2', 'bp-kzt.2.29')!.score)
   })
 
   it('rewards word starts, so "bw" finds "Board writes"', () => {
@@ -620,7 +620,7 @@ describe('issueScope (lm-z64)', () => {
 
   it('looks a bead id up in the project its prefix names, from Now and from any project', () => {
     for (const current of ['', 'loom']) {
-      const scope = issueScope('bp-dbw.2.29', current, prefixes)
+      const scope = issueScope('bp-kzt.2.29', current, prefixes)
       expect(scope).toEqual({ kind: 'prefix', projects: ['beads-plan'] })
       expect(textSearchProject(scope)).toBe('')
       expect(idLookupProjects(scope)).toEqual(['beads-plan'])
@@ -628,7 +628,7 @@ describe('issueScope (lm-z64)', () => {
   })
 
   it('matches the prefix whatever the case, and ignores surrounding space', () => {
-    expect(issueScope('  BP-DBW ', 'loom', prefixes).kind).toBe('prefix')
+    expect(issueScope('  BP-KZT ', 'loom', prefixes).kind).toBe('prefix')
   })
 
   it('searches the current project for other text', () => {
@@ -665,9 +665,9 @@ describe('issueScope (lm-z64)', () => {
   })
 
   it('keeps only the beads a lookup names', () => {
-    const prefix = issueScope('bp-dbw', '', prefixes)
-    expect(namesBead(prefix, 'bp-dbw', 'bp-dbw.2.29')).toBe(true)
-    expect(namesBead(prefix, 'bp-dbw', 'bp-xyz')).toBe(false)
+    const prefix = issueScope('bp-kzt', '', prefixes)
+    expect(namesBead(prefix, 'bp-kzt', 'bp-kzt.2.29')).toBe(true)
+    expect(namesBead(prefix, 'bp-kzt', 'bp-xyz')).toBe(false)
     const exact = issueScope('zz-abc', '', prefixes)
     expect(namesBead(exact, 'zz-abc', 'zz-abc')).toBe(true)
     expect(namesBead(exact, 'zz-abc', 'zz-abc.1')).toBe(false)
@@ -676,18 +676,18 @@ describe('issueScope (lm-z64)', () => {
   it('says in the input which scope is searched', () => {
     expect(scopeLabel(issueScope('', '', prefixes))).toBe('Projects and commands')
     expect(scopeLabel(issueScope('kanban', 'loom', prefixes))).toBe('Issues in loom')
-    expect(scopeLabel(issueScope('bp-dbw', 'loom', prefixes))).toBe('Bead id in beads-plan')
+    expect(scopeLabel(issueScope('bp-kzt', 'loom', prefixes))).toBe('Bead id in beads-plan')
     expect(scopeLabel(issueScope('zz-abc', '', prefixes))).toBe('Bead id in every project')
     expect(scopeLabel(issueScope('zz-abc', 'loom', prefixes))).toBe('Issues in loom, bead id in every project')
   })
 })
 
 describe('beads found in another project (lm-z64)', () => {
-  const found = [{ project: 'beads-plan', issue: issue('bp-dbw.2.29', 'Pasted', { status: 'blocked', priority: 0 }) }]
+  const found = [{ project: 'beads-plan', issue: issue('bp-kzt.2.29', 'Pasted', { status: 'blocked', priority: 0 }) }]
 
   it('draws the bead tagged with its project, with its status and priority', () => {
     const [row] = issueActions({ issues: [], recent: [], found, currentProject: 'loom', goIssue: vi.fn() })
-    expect(row!.hint).toBe('bp-dbw.2.29')
+    expect(row!.hint).toBe('bp-kzt.2.29')
     expect(row!.meta).toBe('beads-plan')
     expect(row!.status).toBe('blocked')
     expect(row!.priority).toBe(0)
@@ -697,7 +697,7 @@ describe('beads found in another project (lm-z64)', () => {
   it('opens the bead in the project that holds it', () => {
     const goIssue = vi.fn()
     issueActions({ issues: [], recent: [], found, currentProject: 'loom', goIssue })[0]!.run()
-    expect(goIssue).toHaveBeenCalledWith('bp-dbw.2.29', 'beads-plan')
+    expect(goIssue).toHaveBeenCalledWith('bp-kzt.2.29', 'beads-plan')
   })
 
   it('draws a hit in the current project as an ordinary result', () => {
@@ -705,19 +705,19 @@ describe('beads found in another project (lm-z64)', () => {
     const [row] = issueActions({ issues: [], recent: [], found, currentProject: 'beads-plan', goIssue })
     expect(row!.meta).toBeUndefined()
     row!.run()
-    expect(goIssue).toHaveBeenCalledWith('bp-dbw.2.29')
+    expect(goIssue).toHaveBeenCalledWith('bp-kzt.2.29')
   })
 
   it('survives the local matcher', () => {
     const rows = issueActions({ issues: [], recent: [], found, currentProject: '', goIssue: vi.fn() })
-    expect(searchActions('bp-dbw.2.29', [...buildActions(ctx({ currentProject: '' })), ...rows])[0]!.hint).toBe(
-      'bp-dbw.2.29',
+    expect(searchActions('bp-kzt.2.29', [...buildActions(ctx({ currentProject: '' })), ...rows])[0]!.hint).toBe(
+      'bp-kzt.2.29',
     )
   })
 
   it('reports the lookup in the footer', () => {
     const base: ScopeState = {
-      query: 'bp-dbw',
+      query: 'bp-kzt',
       project: '',
       shownIssues: 0,
       total: 0,
@@ -726,13 +726,13 @@ describe('beads found in another project (lm-z64)', () => {
       failed: false,
     }
     const lookup = { kind: 'prefix' as const, projects: ['beads-plan'], found: 0, foundIn: [], searching: false, failed: [] }
-    expect(describeScope({ ...base, lookup: { ...lookup, searching: true } })).toBe('Looking up bp-dbw in beads-plan…')
-    expect(describeScope({ ...base, lookup })).toBe('No bead in beads-plan has an id starting bp-dbw')
+    expect(describeScope({ ...base, lookup: { ...lookup, searching: true } })).toBe('Looking up bp-kzt in beads-plan…')
+    expect(describeScope({ ...base, lookup })).toBe('No bead in beads-plan has an id starting bp-kzt')
     expect(describeScope({ ...base, lookup: { ...lookup, failed: ['beads-plan'] } })).toBe(
       'Bead lookup failed in beads-plan',
     )
     expect(describeScope({ ...base, lookup: { ...lookup, found: 2, foundIn: ['beads-plan', 'beads-plan'] } })).toBe(
-      '2 beads with an id starting bp-dbw in beads-plan',
+      '2 beads with an id starting bp-kzt in beads-plan',
     )
     const exact = { ...lookup, kind: 'exact' as const, projects: ['a', 'b'] }
     expect(describeScope({ ...base, query: 'zz-abc', lookup: { ...exact, found: 1, foundIn: ['b'] } })).toBe(

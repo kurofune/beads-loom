@@ -1176,19 +1176,19 @@ describe('In progress by activity (lm-gqp)', () => {
     expect(landed).toEqual(['active-2', 'active-1', 'quiet-1', 'quiet-2', 'stale-1', 'stale-2'])
   })
 
-  it('leaves a container out by default, and under All shows it as N of M in work, not among the worked beads', async () => {
+  it('leaves a container out by default, and under All shows it as N of M in progress, not among the worked beads', async () => {
     const parent = working('box', 'stale', 50, {
-      title: 'Secondary-motion solver',
+      title: 'Cloth solver',
       isContainer: true,
       childStats: { total: 7, closed: 0, started: 2 },
     })
-    const container = await renderBoard([parent, ...mixed().map((i) => (i.status === 'in_progress' ? { ...i, parent: { id: 'box', title: 'Secondary-motion solver' } } : i))])
+    const container = await renderBoard([parent, ...mixed().map((i) => (i.status === 'in_progress' ? { ...i, parent: { id: 'box', title: 'Cloth solver' } } : i))])
     expect(container.querySelector('[data-card="box"]')).toBeNull()
 
     act(() => buttonByText(container, 'All').click())
     expect(progressRows(container).slice(-2)).toEqual(['-- Containers 1 --', 'box'])
     expect(columnHeader(container, 'in_progress')).toBe('In progress 7 · 2 active')
-    expect(card(container, 'box').querySelector('[data-container-count]')?.textContent).toBe('6 of 7 in work')
+    expect(card(container, 'box').querySelector('[data-container-count]')?.textContent).toBe('6 of 7 in progress')
     expect(card(container, 'box').querySelector('[data-activity]')).toBeNull()
     expect(container.querySelector('[data-divider="stale"]')?.textContent).toBe('Stale 2')
   })
@@ -1199,18 +1199,18 @@ describe('In progress by activity (lm-gqp)', () => {
       statuses: [...BUILTIN_SCHEMA.statuses, { name: 'implementing', category: 'wip' }],
     }
     const parent = working('box', 'quiet', 5, {
-      title: 'Secondary-motion solver',
+      title: 'Cloth solver',
       isContainer: true,
       childStats: { total: 1, closed: 0, started: 0 },
     })
     const child = working('box.1', 'active', 0.5, {
       status: 'implementing',
-      parent: { id: 'box', title: 'Secondary-motion solver' },
+      parent: { id: 'box', title: 'Cloth solver' },
     })
     const container = await renderBoard([parent, child], [], undefined, steps)
     act(() => buttonByText(container, 'All').click())
     expect(container.querySelector('div[data-status="implementing"] [data-card="box.1"]')).not.toBeNull()
-    expect(card(container, 'box').querySelector('[data-container-count]')?.textContent).toBe('1 of 1 in work')
+    expect(card(container, 'box').querySelector('[data-container-count]')?.textContent).toBe('1 of 1 in progress')
   })
 
   it('counts no active ones in an empty In progress column', async () => {
