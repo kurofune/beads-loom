@@ -243,8 +243,9 @@ describe('WorkView', () => {
     expect([...pilot.querySelectorAll('[data-part]')].map((p) => p.getAttribute('data-part'))).toEqual(['In progress'])
     expect(tabEl(pilot, 'shipped').style.flex).toBe('0 1 0px')
     expect(tabEl(pilot, 'ready').style.flex).toBe('7 1 0px')
-    expect(tabEl(pilot, 'shipped').style.minWidth).toBe('7rem')
-    expect(tabEl(pilot, 'work').style.minWidth).toBe('11.5rem')
+    // A floor never wider than the block, so a narrow window does not scroll sideways.
+    expect(tabEl(pilot, 'shipped').style.minWidth).toBe('min(7rem, 100%)')
+    expect(tabEl(pilot, 'work').style.minWidth).toBe('min(11.5rem, 100%)')
     expect((pilot.querySelector('[role="tablist"]') as HTMLElement).className).toContain('flex-wrap')
   })
 
@@ -690,10 +691,10 @@ describe('WorkView in work by activity (lm-gqp)', () => {
   it('lists active rows first, then quiet, then stale, each naming its value', async () => {
     const container = await renderWork({ issues: BUSY })
     expect(inWorkRows(blockEl(container, 'kas-e'))).toEqual([
-      'kas-e.4 active',
-      'kas-e.3 active',
-      'kas-e.2 quiet',
-      'kas-e.1 stale',
+      'kas-e.4 Active',
+      'kas-e.3 Active',
+      'kas-e.2 Quiet',
+      'kas-e.1 Stale',
     ])
   })
 
@@ -722,7 +723,7 @@ describe('WorkView in work by activity (lm-gqp)', () => {
     expect(row('kas-e.5').querySelector('[data-lease]')?.textContent).toBe('lease held')
     expect(row('kas-e.5').querySelector('[data-last-activity]')?.textContent).toBe('6m ago')
     expect(row('kas-e.6').querySelector('[data-lease]')).toBeNull()
-    expect(row('kas-e.6').querySelector('[data-activity]')?.textContent).toBe('active')
+    expect(row('kas-e.6').querySelector('[data-activity]')?.textContent).toBe('Active')
     expect(row('kas-e.6').querySelector('[data-activity]')?.getAttribute('title')).toBe(
       'Active: no bead write or heartbeat for 6m',
     )
@@ -791,13 +792,13 @@ describe('WorkView in work by activity (lm-gqp)', () => {
     const block = blockEl(container, 'kas-e')
     expect(inWorkRows(block)).toEqual([
       '== kas-e.7 Solver · 2 of 7 in progress ==',
-      'kas-e.7.2 active',
-      'kas-e.4 active',
-      'kas-e.3 active',
-      'kas-e.2 quiet',
+      'kas-e.7.2 Active',
+      'kas-e.4 Active',
+      'kas-e.3 Active',
+      'kas-e.2 Quiet',
       '== kas-e.7 Solver · 2 of 7 in progress ==',
-      'kas-e.7.1 quiet',
-      'kas-e.1 stale',
+      'kas-e.7.1 Quiet',
+      'kas-e.1 Stale',
     ])
     expect(rowIds(block, 'In progress')).not.toContain('kas-e.7')
     expect(block.querySelector('[data-container="kas-e.7"]')?.hasAttribute('data-container-listed')).toBe(true)
@@ -851,7 +852,7 @@ describe('WorkView in work by activity (lm-gqp)', () => {
     expect(lines.slice(0, 3)).toEqual([
       '== kas-e.6 Outer · 1 of 1 in progress ==',
       '== kas-e.6.1 Inner · 1 of 1 in progress ==',
-      'kas-e.6.1.1 active',
+      'kas-e.6.1.1 Active',
     ])
     expect(lines.filter((l) => l.startsWith('=='))).toHaveLength(2)
     expect(block.querySelector('[data-container="kas-e.6.1"]')?.getAttribute('data-depth')).toBe('1')
@@ -873,11 +874,11 @@ describe('WorkView in work by activity (lm-gqp)', () => {
     const block = blockEl(container, 'kas-e')
     expect(inWorkRows(block)).toEqual([
       '== kas-e.8 Open feature · 2 of 2 in progress ==',
-      'kas-e.8.1 active',
-      'kas-e.8.2 active',
+      'kas-e.8.1 Active',
+      'kas-e.8.2 Active',
       '== kas-e.9 Busy feature · 0 of 1 in progress ==',
       '== kas-e.9.1 Inner epic · 1 of 1 in progress ==',
-      'kas-e.9.1.1 active',
+      'kas-e.9.1.1 Active',
     ])
     const lines = [...block.querySelectorAll<HTMLElement>('[data-part="In progress"] li')]
     expect(lines.map((li) => li.querySelector('svg title')?.textContent)).toEqual([
@@ -893,5 +894,173 @@ describe('WorkView in work by activity (lm-gqp)', () => {
     expect(lines.map((li) => li.querySelectorAll('[data-rails] > span:not([data-elbow])').length)).toEqual([0, 1, 1, 0, 1, 2])
     expect(lines.map((li) => li.querySelectorAll('[data-elbow]').length)).toEqual([0, 1, 1, 0, 1, 1])
     expect(block.querySelector('[data-container="kas-e"]')).toBeNull()
+  })
+})
+
+describe('Work tree columns (lm-tpe2)', () => {
+  const hoursAgo = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString()
+  const working = (id: string, activity: 'active' | 'quiet' | 'stale', hours: number, values: Partial<Issue> = {}) =>
+    issue({ id, status: 'in_progress', ready: false, assignee: 'worker-1', activity, lastActivity: hoursAgo(hours), ...values })
+
+  const NESTED: Issue[] = [
+    issue({ id: 'kas-e', title: 'Engine', type: 'epic', childStats: { total: 6, closed: 0, started: 4 } }),
+    working('kas-e.1', 'stale', 26, { ...under('kas-e'), priority: 0 }),
+    issue({ id: 'kas-e.9', title: 'Busy feature', type: 'feature', ...under('kas-e'), status: 'in_progress', ready: false, isContainer: true }),
+    issue({ id: 'kas-e.9.1', title: 'Inner epic', type: 'epic', ...under('kas-e.9'), ready: false }),
+    working('kas-e.9.1.1', 'active', 0.5, { ...under('kas-e.9.1'), priority: 1 }),
+    working('kas-e.9.2', 'quiet', 5, { ...under('kas-e.9'), priority: 3 }),
+  ]
+
+  /** The row element of every line of a list: the link of a bead, the button of a parent. */
+  const lineEls = (block: HTMLElement, part: string) =>
+    [...block.querySelectorAll<HTMLElement>(`[data-part="${part}"] li`)].map(
+      (li) => (li.querySelector('[data-row], [data-shipped-row]') ?? li.querySelector('button')) as HTMLElement,
+    )
+  const lastCells = (row: HTMLElement) =>
+    [...row.children].slice(-3).map((c) => c.getAttribute('data-col') ?? (c.hasAttribute('data-container-count') ? 'count' : '?'))
+  const col = (row: Element, name: string) => row.querySelector<HTMLElement>(`[data-col="${name}"]`)
+  const visible = (el: Element | null) => {
+    const copy = el?.cloneNode(true) as HTMLElement | undefined
+    copy?.querySelectorAll('.sr-only').forEach((s) => s.remove())
+    return copy?.textContent ?? null
+  }
+
+  it('heads each list with one quiet line of column names: Bead, Status, Pri, Updated', async () => {
+    const container = await renderWork({ issues: NESTED })
+    const part = blockEl(container, 'kas-e').querySelector('[data-part="In progress"]') as HTMLElement
+    const heads = part.querySelectorAll('[data-column-heads]')
+    expect(heads).toHaveLength(1)
+    const names = heads[0] as HTMLElement
+    expect([...names.children].map((c) => c.textContent)).toEqual(['Bead', 'Status', 'Pri', 'Updated'])
+    expect(names.className).toContain('text-faint')
+    expect(names.className).not.toMatch(/\b(bg-|border)/)
+    // Each cell names itself to a screen reader, so the visual line is hidden from it.
+    expect(names.getAttribute('aria-hidden')).toBe('true')
+    expect(part.firstElementChild?.firstElementChild).toBe(names)
+  })
+
+  it('ends every line, at every depth, with Status, Pri and Updated, the same widths down the list', async () => {
+    const container = await renderWork({ issues: NESTED })
+    const block = blockEl(container, 'kas-e')
+    const lis = [...block.querySelectorAll<HTMLElement>('[data-part="In progress"] li')]
+    expect(new Set(lis.map((li) => li.getAttribute('data-depth')))).toEqual(new Set([null, '1', '2']))
+    const rows = lineEls(block, 'In progress')
+    for (const row of rows) {
+      const cells = lastCells(row)
+      if (row.closest('[data-parent-line]')) expect(cells.slice(1)).toEqual(['count', '?'])
+      else expect(cells).toEqual(['status', 'priority', 'updated'])
+    }
+    // Every cell takes its column's width from the list and never gives any of it up.
+    for (const name of ['status', 'priority', 'updated']) {
+      for (const row of rows.filter((r) => !r.closest('[data-parent-line]'))) {
+        expect(col(row, name)?.className, name).toContain(`w-[var(--col-${name === 'priority' ? 'pri' : name})]`)
+        expect(col(row, name)?.className, name).toMatch(/\bshrink-0\b/)
+      }
+    }
+    const widths = (name: string) => new Set(rows.map((r) => col(r, name)?.className.match(/\bw-\[[^\]]+\]/)?.[0]).filter(Boolean))
+    // The parent's spacer under Updated is the Updated cell's width.
+    const spacer = block.querySelector('[data-container="kas-e.9"] button')?.lastElementChild
+    expect(spacer?.className).toContain([...widths('updated')][0])
+  })
+
+  it('stays a tree: no border round the list, no rule under a bead, no shaded header band, the same row height', async () => {
+    const container = await renderWork({ issues: NESTED })
+    const part = blockEl(container, 'kas-e').querySelector('[data-part="In progress"]') as HTMLElement
+    for (const el of part.querySelectorAll<HTMLElement>('ul, li, [data-column-heads]')) {
+      expect(el.className, el.tagName).not.toMatch(/\b(border|divide|bg-)/)
+    }
+    for (const row of lineEls(blockEl(container, 'kas-e'), 'In progress')) expect(row.style.height).toBe('2.25rem')
+  })
+
+  it('reads Active, Quiet or Stale under Status on In progress, and a parent’s count there', async () => {
+    const container = await renderWork({ issues: NESTED })
+    const block = blockEl(container, 'kas-e')
+    const status = (id: string) => visible(col(rowEl(container, `kas-e work ${id}`), 'status'))
+    expect(status('kas-e.9.1.1')).toBe('Active')
+    expect(status('kas-e.9.2')).toBe('Quiet')
+    expect(status('kas-e.1')).toBe('Stale')
+    const count = block.querySelector('[data-container="kas-e.9"] [data-container-count]') as HTMLElement
+    expect(count.textContent).toBe('1 of 2 in progress')
+    // The count starts at the Status column: it is as wide as Status, the gap and Pri
+    // (index.css), and gives none of it up.
+    expect(count.className).toContain('w-[var(--col-count)]')
+    expect(count.className).toMatch(/\bshrink-0\b/)
+  })
+
+  it('puts the priority chip in its own column, so the title follows the id on every line', async () => {
+    const container = await renderWork({ issues: NESTED })
+    for (const row of lineEls(blockEl(container, 'kas-e'), 'In progress')) {
+      expect(row.children[0]?.tagName.toLowerCase()).toBe('svg')
+      expect(row.children[1]?.textContent).toMatch(/^kas-e/)
+      expect(row.children[2]?.className).toContain('truncate')
+      expect([...row.children].slice(0, 3).some((c) => c.querySelector('[data-priority]'))).toBe(false)
+    }
+    const row = rowEl(container, 'kas-e work kas-e.9.1.1')
+    expect(col(row, 'priority')?.querySelector('[data-priority]')?.textContent).toBe('P1')
+  })
+
+  it('shows the last activity under Updated, and a dash when none is recorded', async () => {
+    const container = await renderWork({ issues: [...NESTED, working('kas-e.2', 'quiet', 0, { ...under('kas-e'), lastActivity: null })] })
+    expect(visible(col(rowEl(container, 'kas-e work kas-e.1'), 'updated'))).toBe('26h ago')
+    expect(visible(col(rowEl(container, 'kas-e work kas-e.9.2'), 'updated'))).toBe('5h ago')
+    expect(visible(col(rowEl(container, 'kas-e work kas-e.2'), 'updated'))).toBe('—')
+  })
+
+  it('says to a screen reader which value is the status, the priority and the update time', async () => {
+    const container = await renderWork({ issues: NESTED })
+    const row = rowEl(container, 'kas-e work kas-e.9.1.1')
+    expect(row.textContent).toContain('Status: Active')
+    expect(row.textContent).toContain('Priority: P1')
+    expect(row.textContent).toContain('Updated: 30m ago')
+    for (const name of ['status', 'priority', 'updated']) {
+      expect(col(row, name)?.querySelector('.sr-only')).not.toBeNull()
+    }
+  })
+
+  it('reads Ready under Status on Ready next, with the bead’s last update under Updated', async () => {
+    const container = await renderWork()
+    await pickTab(container, 'kas-p', 'ready')
+    const row = rowEl(container, 'kas-p ready kas-p.1')
+    expect(visible(col(row, 'status'))).toBe('Ready')
+    expect(col(row, 'priority')?.querySelector('[data-priority]')?.textContent).toBe('P0')
+    expect(col(row, 'updated')?.getAttribute('title')).toMatch(/^Last updated /)
+    expect(lastCells(row as HTMLElement)).toEqual(['status', 'priority', 'updated'])
+  })
+
+  it('reads the blocker’s own status on Waiting on, and leaves the cells empty for a blocker outside the page', async () => {
+    const container = await renderWork()
+    await pickTab(container, 'kas-p', 'waiting')
+    const inside = rowEl(container, 'kas-p waiting kas-p.1')
+    expect(visible(col(inside, 'status'))).toBe('Open')
+    expect(col(inside, 'priority')?.querySelector('[data-priority]')?.textContent).toBe('P0')
+    expect(visible(col(inside, 'updated'))).toMatch(/ago$/)
+    const outside = rowEl(container, 'kas-p waiting kas-w')
+    for (const name of ['status', 'priority', 'updated']) expect(col(outside, name)?.textContent).toBe('')
+    expect(lastCells(outside as HTMLElement)).toEqual(['status', 'priority', 'updated'])
+  })
+
+  it('lets Updated give way under 768px of window, before anything else', async () => {
+    const container = await renderWork({ issues: NESTED })
+    const block = blockEl(container, 'kas-e')
+    const heads = block.querySelector('[data-column-heads]') as HTMLElement
+    expect(heads.lastElementChild?.className).toContain('max-md:hidden')
+    for (const row of lineEls(block, 'In progress')) expect(row.lastElementChild?.className).toContain('max-md:hidden')
+  })
+
+  it('still opens the sheet from a line by click and by keyboard, and a stale line’s release does not', async () => {
+    vi.spyOn(api, 'projects').mockResolvedValue([project])
+    const container = await renderWork({ issues: NESTED })
+    await act(async () => (rowEl(container, 'kas-e work kas-e.9.2') as HTMLElement).click())
+    expect(location).toBe('/kas/work/issue/kas-e.9.2')
+    await press('Escape')
+    expect(location).toBe('/kas/work')
+    await press('j')
+    await press('Enter')
+    expect(location).toMatch(/^\/kas\/work\/issue\//)
+    await press('Escape')
+    const stale = rowEl(container, 'kas-e work kas-e.1')
+    await act(async () => button(stale.closest('li') as HTMLElement, 'release').click())
+    expect(location).toBe('/kas/work')
+    expect(document.querySelector('[role="dialog"][aria-label="Release kas-e.1?"]')).not.toBeNull()
   })
 })

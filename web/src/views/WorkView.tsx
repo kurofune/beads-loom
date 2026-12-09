@@ -5,6 +5,7 @@ import {
   useLayoutEffect,
   useMemo,
   useState,
+  type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from 'react'
@@ -12,21 +13,21 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { api, ApiError } from '@/api/client'
-import type { Issue, Project, ShippedResponse } from '@/api/types'
+import type { Issue, IssueStatus, Priority, Project, ShippedResponse, ShippedTicket } from '@/api/types'
 import { qk, useIssues, useProjectSchema, useProjectSchemaRead } from '@/api/hooks'
 import { useMarkReviewed } from '@/api/mutations'
-import { ActivityMark } from '@/components/ActivityMark'
+import { ActivityMark, LeaseMark } from '@/components/ActivityMark'
 import { MarkReviewedButton } from '@/components/MarkReviewedButton'
 import { CloseDialog } from '@/components/CloseDialog'
 import { useInteractionLock } from '@/components/Live'
 import { ReleaseDialog, type StaleClaim } from '@/components/ReleaseDialog'
-import { ShippedRow } from '@/components/ShippedRow'
+import { closeOutcome, ShippedChips, ShippedDetail, ShippedToggle } from '@/components/ShippedRow'
 import { StaleClaimActions } from '@/components/StaleClaimActions'
 import { TopBar } from '@/components/TopBar'
 import { SampleNotice } from '@/components/SampleNotice'
 import { StaleBanner } from '@/components/StaleBanner'
 import { BacklogSkeleton, EmptyState, ErrorState, UnreachableState } from '@/components/states'
-import { Assignee, PriorityBadge, StatusDot } from '@/components/primitives'
+import { Assignee, PriorityBadge } from '@/components/primitives'
 import { TypeGlyph } from '@/components/TypeGlyph'
 import { IssueDetail } from '@/views/IssueDetail'
 import { useOverlayOpen } from '@/keyboard/overlay'
@@ -344,7 +345,7 @@ function WorkScreen({ projects, projectName }: { projects: Project[]; projectNam
       )
     }
     return (
-      <div className="h-full overflow-y-auto px-4 py-3" data-scroll="work">
+      <div className="h-full overflow-y-auto px-4 py-3 max-md:px-2" data-scroll="work">
         {noCommitsOnly && (
           <p className="mb-3 flex items-center gap-2 px-2 text-[12px] text-muted" data-filter-note="">
             {blocks.length > 0
@@ -360,6 +361,7 @@ function WorkScreen({ projects, projectName }: { projects: Project[]; projectNam
             key={block.key}
             project={projectName}
             block={block}
+            page={pageById}
             folded={display.folded(block)}
             foldable={!noCommitsOnly}
             tab={display.tab(block)}
@@ -584,7 +586,7 @@ function ShippedBar({
       className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1.5 border-b border-line px-4 py-2"
       data-shipped-bar=""
     >
-      <p className="min-w-0 flex-1 text-[12px] text-muted" data-shipped-summary="">
+      <p className="min-w-0 flex-1 text-[12px] text-muted max-md:basis-full" data-shipped-summary="">
         {lead}: {counts()}
       </p>
       <div className="flex shrink-0 items-center gap-1.5" role="group" aria-label="Shipped window">
@@ -695,15 +697,17 @@ const EMPTY_TAB: Record<WorkTab, string> = {
 }
 
 /** A tab's size: it grows by its share of the beads from its floor, which it
- *  never shrinks below; tabs that do not fit beside each other wrap. */
+ *  never shrinks below unless the block is narrower; tabs that do not fit
+ *  beside each other wrap. */
 function tabFlex(tab: WorkTab, counts: Record<WorkTab, number>) {
   const none = WORK_TABS.every((t) => counts[t.id] === 0)
-  return { flex: `${none ? 1 : counts[tab]} 1 0`, minWidth: TAB_FLOOR[tab] }
+  return { flex: `${none ? 1 : counts[tab]} 1 0`, minWidth: `min(${TAB_FLOOR[tab]}, 100%)` }
 }
 
 function BlockSection({
   project,
   block,
+  page,
   folded,
   foldable,
   tab,
@@ -726,6 +730,8 @@ function BlockSection({
 }: {
   project: string
   block: WorkBlock
+  /** The list page by id: where a blocker's priority and last update come from. */
+  page: ReadonlyMap<string, Issue>
   folded: boolean
   /** False under the no-commits filter, which holds every block open. */
   foldable: boolean
@@ -765,7 +771,6 @@ function BlockSection({
   }
   const label = block.epic ? block.epic.title : 'No epic'
   const listed = listedShipped(block, display)
-  const anyStale = block.inWorkLines.some((l) => l.kind === 'row' && l.issue.activity === 'stale')
   const tabName = WORK_TABS.find((t) => t.id === tab)?.name ?? ''
   const more = (all: boolean, n: number) => (all ? 'Show fewer' : `Show all ${n}`)
 
@@ -782,14 +787,13 @@ function BlockSection({
         return (
           <ul>
             {shown.shipped.map((ticket) => (
-              <ShippedRow
+              <ShippedLine
                 key={ticket.id}
                 ticket={ticket}
                 commitsFailed={commitsFailed}
                 now={now}
                 open={expanded.has(ticket.id)}
                 onToggle={() => onToggleShipped(ticket.id)}
-                height={ROW_H}
                 {...rowProps('shipped', ticket.id)}
               />
             ))}
@@ -816,29 +820,34 @@ function BlockSection({
                   key={line.issue.id}
                   issue={line.issue}
                   depth={line.depth}
+                  now={now}
+                  updated={{ at: line.issue.lastActivity, what: 'activity' }}
+                  status={
+                    line.issue.activity ? (
+                      <ActivityMark
+                        activity={line.issue.activity}
+                        lastActivity={line.issue.lastActivity}
+                        lease={line.issue.lease}
+                        now={now}
+                        cell
+                      />
+                    ) : (
+                      <StatusWord status={line.issue.status}>{statusLabel(line.issue.status)}</StatusWord>
+                    )
+                  }
                   actions={
-                    anyStale && (
-                      <span className="flex w-[124px] shrink-0 justify-end gap-1">
-                        {line.issue.activity === 'stale' && (
-                          <StaleClaimActions
-                            project={project}
-                            id={line.issue.id}
-                            onRelease={() => onRelease(line.issue)}
-                            onClose={() => onCloseIssue(line.issue)}
-                          />
-                        )}
-                      </span>
+                    line.issue.activity === 'stale' && (
+                      <StaleClaimActions
+                        project={project}
+                        id={line.issue.id}
+                        onRelease={() => onRelease(line.issue)}
+                        onClose={() => onCloseIssue(line.issue)}
+                      />
                     )
                   }
                   {...rowProps('work', line.issue.id)}
                 >
-                  <ActivityMark
-                    activity={line.issue.activity}
-                    lastActivity={line.issue.lastActivity}
-                    lease={line.issue.lease}
-                    now={now}
-                  />
-                  <LastActivity at={line.issue.lastActivity} now={now} />
+                  <LeaseMark lease={line.issue.lease} now={now} />
                   <Assignee name={line.issue.assignee} />
                 </TicketRow>
               ),
@@ -849,7 +858,14 @@ function BlockSection({
         return (
           <ul>
             {shown.ready.map((issue) => (
-              <TicketRow key={issue.id} issue={issue} {...rowProps('ready', issue.id)}>
+              <TicketRow
+                key={issue.id}
+                issue={issue}
+                now={now}
+                updated={updatedOf(issue)}
+                status={<StatusWord tone="var(--accent)">Ready</StatusWord>}
+                {...rowProps('ready', issue.id)}
+              >
                 {issue.depCounts.blocks > 0 && (
                   <span
                     className="chip shrink-0"
@@ -871,7 +887,13 @@ function BlockSection({
         return (
           <ul>
             {shown.waitingOn.map((blocker) => (
-              <BlockerRow key={blocker.id} blocker={blocker} {...rowProps('waiting', blocker.id)} />
+              <BlockerRow
+                key={blocker.id}
+                blocker={blocker}
+                issue={page.get(blocker.id)}
+                now={now}
+                {...rowProps('waiting', blocker.id)}
+              />
             ))}
             {block.waitingOn.length > WAITING_SHOWN && (
               <MoreButton onClick={onShowAllWaiting}>
@@ -885,7 +907,7 @@ function BlockSection({
 
   return (
     <section
-      className="mb-4 rounded-lg border border-line px-4 pt-3.5 pb-4"
+      className="mb-4 rounded-lg border border-line px-4 pt-3.5 pb-4 max-md:px-3"
       data-block={block.key}
       data-folded={folded || undefined}
       data-tab={folded ? undefined : tab}
@@ -957,10 +979,14 @@ function BlockSection({
           id={panelId}
           aria-labelledby={tabId(tab)}
           tabIndex={0}
-          className="mt-3 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          className="work-fit-box mt-3 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          style={fitOf(shown, tab)}
           data-part={tabName}
         >
-          {list()}
+          <div className="work-fit" data-fit-stale={(tab === 'work' && shown.inWorkLines.some(staleLine)) || undefined}>
+            {counts[tab] > 0 && <ColumnHeads />}
+            {list()}
+          </div>
         </div>
       )}
     </section>
@@ -1127,6 +1153,188 @@ const INDENT = 1.75
 const RAIL_X = 1.0625
 
 /**
+ * Each column's cell, as wide as its list says (.work-fit in index.css sets
+ * the widths, and which cells give way, by how wide the list is), so Status,
+ * Pri and Updated (and a parent's count, which runs from Status across Pri)
+ * sit at the same place on every line at every depth. Under 768px of window
+ * Updated is gone whatever the list's width.
+ */
+const COL = {
+  status: 'w-[var(--col-status)] shrink-0 overflow-hidden',
+  pri: 'w-[var(--col-pri)] shrink-0',
+  updated: 'w-[var(--col-updated)] shrink-0 max-md:hidden',
+  count: 'w-[var(--col-count)] shrink-0',
+} as const
+
+/** A line's padding and the gap between its parts, the column names' line too. */
+const LINE = 'gap-[var(--line-gap)] px-[var(--line-pad)]'
+
+/**
+ * A line that holds its columns at the right end whatever it holds: should
+ * even its id run out of room, what is left over spills off the line's left,
+ * out of sight, never the columns off its right or the list sideways.
+ */
+const HOLDS_COLUMNS = 'justify-end overflow-hidden'
+
+/**
+ * A part of a line that may give way to nothing carries the gap before it
+ * inside its own clip, so once it has given way it leaves no gap behind for
+ * the title to lose.
+ */
+const OWN_GAP = {
+  outer: '-ml-[var(--line-gap)]',
+  inner: 'pl-[var(--line-gap)]',
+} as const
+
+/**
+ * How readily each part of a line gives way within what its list's stage
+ * (see COL) leaves it, as flex-shrink factors; flexbox weighs each by the
+ * part's length, and these lie so far apart that a part gives up less than a
+ * hundredth of a pixel until the readier ones are spent. The title goes
+ * first, then what else the line says (Extras, which its list never lets
+ * take a title under about 22 characters), and the id only once its title is
+ * down to its last letters, so every title at one depth starts at the same
+ * place. Neither title nor id ever goes to nothing. The columns never give
+ * way.
+ */
+const GIVES_WAY = {
+  extras: 'shrink-[100000]',
+  title: 'min-w-[1.75rem] shrink-[1000000]',
+  id: 'min-w-[3ch] shrink',
+} as const
+
+/** A line's title: as long as it is, filling what the line leaves. */
+const TITLE = clsx('grow basis-auto truncate text-[13px]', GIVES_WAY.title)
+
+/**
+ * The quiet line of column names over a list: Bead at the left; Status, Pri
+ * and Updated over the cells at the right end of every line. Hidden from a
+ * screen reader, which hears each cell's name with its value instead.
+ */
+function ColumnHeads() {
+  return (
+    <div
+      className={clsx('flex items-center pb-1.5 text-[12px] text-faint', LINE, HOLDS_COLUMNS)}
+      aria-hidden="true"
+      data-column-heads=""
+    >
+      <span className="min-w-0 flex-1 truncate">Bead</span>
+      <span className={clsx('truncate', COL.status)} data-head="status">
+        Status
+      </span>
+      <span className={COL.pri} data-head="priority">
+        Pri
+      </span>
+      <span className={clsx('text-right', COL.updated)} data-head="updated">
+        Updated
+      </span>
+    </div>
+  )
+}
+
+/** What a line's Updated cell shows: when it was last active, last updated, or closed. */
+interface UpdatedAt {
+  at: string | null
+  what: 'activity' | 'updated' | 'closed'
+}
+
+const UPDATED_TITLE: Record<UpdatedAt['what'], string> = {
+  activity: 'Last bead write or heartbeat',
+  updated: 'Last updated',
+  closed: 'Closed',
+}
+
+/** A bead's last activity while it is in a working status, else when it was last updated. */
+const updatedOf = (issue: Issue): UpdatedAt =>
+  issue.lastActivity ? { at: issue.lastActivity, what: 'activity' } : { at: issue.updated, what: 'updated' }
+
+/**
+ * The three cells every line ends with, so they line up down a list at every
+ * depth: Status, Pri and Updated. Each says its name to a screen reader. A
+ * cell with nothing in it stays, empty, to hold its column.
+ */
+function Columns({
+  status,
+  priority,
+  updated,
+  now,
+}: {
+  status: ReactNode
+  priority: Priority | null
+  updated: UpdatedAt | null
+  now: number
+}) {
+  const ago = updated && lastActivityAgo(updated.at, now)
+  return (
+    <>
+      <span className={clsx('flex min-w-0 items-center', COL.status)} data-col="status">
+        {status && <span className="sr-only">Status: </span>}
+        {status}
+      </span>
+      <span className={clsx('flex items-center', COL.pri)} data-col="priority">
+        {priority !== null && (
+          <>
+            <span className="sr-only">Priority: </span>
+            <PriorityBadge priority={priority} />
+          </>
+        )}
+      </span>
+      <span
+        className={clsx('truncate text-right text-[12px] text-faint tabular-nums', COL.updated)}
+        title={
+          updated
+            ? updated.at
+              ? `${UPDATED_TITLE[updated.what]} ${absoluteTime(updated.at)}`
+              : 'No activity recorded'
+            : undefined
+        }
+        data-col="updated"
+      >
+        {updated && (
+          <>
+            <span className="sr-only">Updated: </span>
+            <span data-last-activity={updated.what === 'closed' ? undefined : ''} data-closed={updated.what === 'closed' ? '' : undefined}>
+              {ago ?? '—'}
+            </span>
+          </>
+        )}
+      </span>
+    </>
+  )
+}
+
+/** A Status cell's word beside its dot: the dot in `status`'s colour, or in `tone`. */
+function StatusWord({
+  status,
+  tone,
+  children,
+}: {
+  status?: IssueStatus
+  tone?: string
+  children: ReactNode
+}) {
+  return (
+    <span className="inline-flex min-w-0 items-center gap-1.5 text-[12px] text-muted" data-status-word={status}>
+      <span
+        className="dot"
+        data-status={status}
+        data-filled="true"
+        style={tone ? { ['--c' as string]: tone } : undefined}
+        aria-hidden="true"
+      />
+      <span className="truncate">{children}</span>
+    </span>
+  )
+}
+
+interface RowProps {
+  rowKey: string
+  focused: boolean
+  onOpen: () => void
+  onFocus: () => void
+}
+
+/**
  * The rails beside a line `depth` parent lines deep: one vertical rail for
  * each parent above it, the full height of the line so the rails of a
  * parent's children join into one, and an elbow from the nearest to the line.
@@ -1143,8 +1351,12 @@ function Rails({ depth }: { depth: number }) {
         />
       ))}
       <span
-        className="absolute top-1/2 border-t border-line-strong"
-        style={{ left: `${(depth - 1) * INDENT + RAIL_X}rem`, width: `${INDENT - RAIL_X - 0.125}rem` }}
+        className="absolute border-t border-line-strong"
+        style={{
+          top: `calc(${ROW_H} / 2)`,
+          left: `${(depth - 1) * INDENT + RAIL_X}rem`,
+          width: `${INDENT - RAIL_X - 0.125}rem`,
+        }}
         data-elbow=""
       />
     </span>
@@ -1158,13 +1370,12 @@ function TicketLine({
   onFocus,
   id,
   depth = 0,
-  actions,
   children,
-}: RowProps & { id: string; depth?: number; actions?: ReactNode; children: ReactNode }) {
+}: RowProps & { id: string; depth?: number; children: ReactNode }) {
   return (
     <li
-      className="relative flex items-center gap-1"
-      style={depth > 0 ? { paddingLeft: `${depth * INDENT}rem` } : undefined}
+      className="relative flex items-center"
+      style={{ paddingLeft: depth > 0 ? `${depth * INDENT}rem` : undefined, ['--line-depth' as string]: depth }}
       data-nested={depth > 0 || undefined}
       data-depth={depth > 0 ? depth : undefined}
     >
@@ -1178,69 +1389,287 @@ function TicketLine({
         onClick={onOpen}
         onMouseEnter={onFocus}
         className={clsx(
-          'relative flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-left outline-none transition-colors duration-[--dur-fast]',
+          'relative flex min-w-0 flex-1 cursor-pointer items-center rounded-md text-left outline-none transition-colors duration-[--dur-fast]',
+          LINE,
+          HOLDS_COLUMNS,
           focused ? 'bg-hover' : 'hover:bg-hover',
         )}
         style={{ height: ROW_H, boxShadow: focused ? 'inset 0 0 0 1px var(--accent)' : undefined }}
       >
         {children}
       </div>
-      {actions}
     </li>
   )
 }
 
+/**
+ * What else a line says of its bead, after the title: chips, the lease, the
+ * assignee. One line tall and clipped, its items wrap out of sight one by
+ * one, last first, as it narrows, so each shows whole or not at all; what
+ * matters most goes first. It never takes the deepest line's title under
+ * about 22 characters (132px) beside the columns and, on a stale line
+ * (`beside`), its controls, so it is gone before that title would narrow.
+ * The bead's sheet still says all of it.
+ */
+function Extras({ children, className, beside }: { children: ReactNode; className?: string; beside?: boolean }) {
+  return (
+    <span
+      className={clsx(
+        'min-w-0 overflow-hidden',
+        beside
+          ? 'max-w-[calc(100cqw-var(--fit-lead)-132px-var(--fit-cols)-var(--fit-actions))]'
+          : 'max-w-[calc(100cqw-var(--fit-lead)-132px-var(--fit-cols))]',
+        OWN_GAP.outer,
+        GIVES_WAY.extras,
+        className,
+      )}
+      data-extras=""
+    >
+      <span
+        className={clsx(
+          'flex h-[18px] flex-wrap content-start items-center gap-x-1.5 gap-y-1 overflow-hidden',
+          OWN_GAP.inner,
+        )}
+      >
+        {children}
+      </span>
+    </span>
+  )
+}
+
+/** The longest id among the lines on show, in characters: every id on the list is that wide. */
+const idChars = (shown: ReturnType<typeof shownRows>) =>
+  Math.max(
+    0,
+    ...[
+      ...shown.shipped,
+      ...shown.inWorkLines.map((line) => line.issue),
+      ...shown.ready,
+      ...shown.waitingOn,
+    ].map((bead) => bead.id.length),
+  )
+
+/** An In progress line with a stale claim, which draws release and close. */
+const staleLine = (line: InWorkLine) => line.kind !== 'container' && line.issue.activity === 'stale'
+
+/**
+ * What a tab's list tells .work-fit-box (index.css) of its lines: the
+ * longest id in characters, the deepest indent, and whether each line opens
+ * with Shipped's expander.
+ */
+const fitOf = (shown: ReturnType<typeof shownRows>, tab: WorkTab): CSSProperties =>
+  ({
+    '--id-ch': idChars(shown),
+    '--fit-depth': tab === 'work' ? Math.max(0, ...shown.inWorkLines.map((line) => line.depth)) : 0,
+    '--fit-toggle': tab === 'shipped' ? 1 : 0,
+  }) as CSSProperties
+
+/**
+ * A bead's id on a line, as wide as the list's longest id, so every title at
+ * one depth starts at the same place; cut only once its title has given way.
+ */
+function LineId({ id, className }: { id: string; className?: string }) {
+  return (
+    <span
+      className={clsx(
+        'mono w-[calc(var(--id-ch)*1ch)] truncate text-[11.5px]',
+        GIVES_WAY.id,
+        className ?? 'text-faint',
+      )}
+    >
+      {id}
+    </span>
+  )
+}
+
+/**
+ * A bead's line: its type icon, id and title, then `children` (what else the
+ * line says of it), then `actions` (a stale claim's release and close, always
+ * whole: on a narrow list they move to a line of their own under the title,
+ * after a spacer as wide as what comes before the title), then its Status,
+ * Pri and Updated. An In progress line's Updated is its last activity alone,
+ * a dash when none is recorded.
+ */
 function TicketRow({
   issue,
+  status,
+  updated,
+  now,
+  actions,
   children,
   ...row
-}: RowProps & { issue: Issue; depth?: number; actions?: ReactNode; children?: ReactNode }) {
+}: RowProps & {
+  issue: Issue
+  depth?: number
+  status: ReactNode
+  updated: UpdatedAt
+  now: number
+  actions?: ReactNode
+  children?: ReactNode
+}) {
   return (
     <TicketLine {...row} id={issue.id}>
       <TypeGlyph type={issue.type} className="h-3.5 w-3.5" />
-      <span className="mono shrink-0 text-[11.5px] text-faint">{issue.id}</span>
-      <span className="min-w-0 flex-1 truncate text-[13px] text-ink" title={issue.title}>
+      <LineId id={issue.id} />
+      <span className={clsx(TITLE, 'text-ink')} title={issue.title}>
         {issue.title}
       </span>
-      <PriorityBadge priority={issue.priority} />
-      {children}
+      <Extras beside={!!actions}>{children}</Extras>
+      {actions && (
+        <span className="flex shrink-0 gap-1" onClick={(event) => event.stopPropagation()} data-stale-actions="">
+          <span
+            className="mono min-w-0 shrink text-[11.5px] w-[calc(var(--line-depth)*1.75rem+var(--line-pad)+14px+var(--line-gap)*2+var(--id-ch)*1ch-4px)]"
+            aria-hidden="true"
+            data-stale-lead=""
+          />
+          {actions}
+        </span>
+      )}
+      <Columns status={status} priority={issue.priority} updated={updated} now={now} />
     </TicketLine>
   )
 }
 
-function BlockerRow({ blocker, ...row }: RowProps & { blocker: Blocker }) {
+/**
+ * A bead the block waits on. Its status, priority and last update come from
+ * the list page; a blocker outside the page is named by id and title alone.
+ */
+function BlockerRow({
+  blocker,
+  issue,
+  now,
+  ...row
+}: RowProps & { blocker: Blocker; issue: Issue | undefined; now: number }) {
   return (
     <TicketLine {...row} id={blocker.id}>
       <TypeGlyph type={blocker.type ?? ''} className="h-3.5 w-3.5" />
-      <span className="mono shrink-0 text-[11.5px] text-ink">{blocker.id}</span>
-      <span className="min-w-0 flex-1 truncate text-[13px] text-ink" title={blocker.title}>
+      <LineId id={blocker.id} className="text-ink" />
+      <span className={clsx(TITLE, 'text-ink')} title={blocker.title}>
         {blocker.title}
       </span>
       {blocker.status !== null && (
-        <span className="flex shrink-0 items-center gap-1 text-[12px] text-muted" data-blocker-status={blocker.status}>
-          <StatusDot status={blocker.status} />
-          {statusLabel(blocker.status)}
-        </span>
+        <Extras>
+          <span className="mono truncate text-[11.5px] text-muted" data-waiting={blocker.waiting}>
+            {blocker.waiting} wait{blocker.waiting === 1 ? 's' : ''} on it
+          </span>
+        </Extras>
       )}
-      {blocker.status !== null && (
-        <span className="mono shrink-0 text-[11.5px] text-muted" data-waiting={blocker.waiting}>
-          {blocker.waiting} wait{blocker.waiting === 1 ? 's' : ''} on it
-        </span>
-      )}
+      <Columns
+        status={
+          blocker.status !== null && (
+            <span className="contents" data-blocker-status={blocker.status}>
+              <StatusWord status={blocker.status}>{statusLabel(blocker.status)}</StatusWord>
+            </span>
+          )
+        }
+        priority={issue?.priority ?? null}
+        updated={issue ? updatedOf(issue) : null}
+        now={now}
+      />
     </TicketLine>
+  )
+}
+
+/**
+ * A shipped ticket's line: the expander for its full reason, follow-ups and
+ * commits, then its type icon, id and title (at most 60% of the line, or
+ * about 22 characters where that is less), the outcome (the close reason's
+ * first line, muted, in what the line leaves, so the first to give way, cut
+ * with an ellipsis, and not drawn in a sliver too thin to read), its commit
+ * and follow-up chips (under 768px of window they leave the line to the
+ * title; the expander still lists them, and the bar above counts what
+ * shipped with no commits), and its Status (Shipped), Pri and Updated (when
+ * it closed).
+ */
+function ShippedLine({
+  ticket,
+  commitsFailed,
+  now,
+  open,
+  onToggle,
+  rowKey: key,
+  focused,
+  onOpen,
+  onFocus,
+}: RowProps & {
+  ticket: ShippedTicket
+  commitsFailed: boolean
+  now: number
+  open: boolean
+  onToggle: () => void
+}) {
+  const panelId = useId()
+  const { reason, firstLine } = closeOutcome(ticket)
+  return (
+    <li data-shipped-ticket={ticket.id}>
+      <div className="flex items-center gap-1">
+        <ShippedToggle ticket={ticket} open={open} panelId={panelId} onToggle={onToggle} />
+        <button
+          type="button"
+          onClick={onOpen}
+          onMouseEnter={onFocus}
+          className={clsx(
+            'flex min-w-0 flex-1 items-center rounded-md text-left transition-colors duration-[--dur-fast]',
+            LINE,
+            HOLDS_COLUMNS,
+            focused ? 'bg-hover outline-none' : 'hover:bg-hover',
+          )}
+          style={{ height: ROW_H, boxShadow: focused ? 'inset 0 0 0 1px var(--accent)' : undefined }}
+          data-shipped-row=""
+          data-row-key={key}
+          data-focused={focused || undefined}
+        >
+          <TypeGlyph type={ticket.type} className="h-3.5 w-3.5" />
+          <LineId id={ticket.id} />
+          <span className={clsx(TITLE, 'max-w-[max(60%,132px)] grow-0 text-ink')} title={ticket.title}>
+            {ticket.title}
+          </span>
+          <span
+            className={clsx(
+              '@container min-w-0 flex-[1_1_0%] truncate text-[12px] text-muted max-sm:hidden',
+              OWN_GAP.outer,
+            )}
+            title={reason || 'Closed with no reason given'}
+            data-close-reason=""
+          >
+            <span className={clsx('block truncate pl-[calc(var(--line-gap)+4px)] @max-[54px]:invisible')}>
+              {firstLine || <span className="text-faint italic">no close reason</span>}
+            </span>
+          </span>
+          <Extras className="max-md:hidden">
+            <ShippedChips ticket={ticket} commitsFailed={commitsFailed} fit />
+          </Extras>
+          <Columns
+            status={<StatusWord status="closed">Shipped</StatusWord>}
+            priority={ticket.priority}
+            updated={{ at: ticket.closedAt, what: 'closed' }}
+            now={now}
+          />
+        </button>
+      </div>
+      {open && <ShippedDetail ticket={ticket} id={panelId} />}
+    </li>
   )
 }
 
 /** A parent's 'N of M in progress': its open children in a working status, of its open children. */
 const parentWords = ({ inWork, of }: ContainerCount) => `${inWork} of ${of} in progress`
 
+/** A parent's count on its line, whose 'in progress' gives way with Pri on a narrow list. */
+const ParentCount = ({ inWork, of }: ContainerCount) => (
+  <>
+    {inWork} of {of}
+    <span data-count-words=""> in progress</span>
+  </>
+)
+
 /**
  * A parent in a block's In progress list: its type icon, id, title and how
- * many of its open children are in progress. Over its children, which sit on
- * its rail, when any is a row here; else, for a working container, muted.
- * A muted line is one of the tab's beads (`row`): the keyboard walks it and
- * its sheet steps through the list. A parent line over rows opens its bead
- * on its own.
+ * many of its open children are in progress, that count starting at the
+ * Status column. Over its children, which sit on its rail, when any is a row
+ * here; else, for a working container, muted. A muted line is one of the
+ * tab's beads (`row`): the keyboard walks it and its sheet steps through the
+ * list. A parent line over rows opens its bead on its own.
  */
 function ParentLine({
   line,
@@ -1273,7 +1702,9 @@ function ParentLine({
         onMouseEnter={row?.onFocus}
         title={`Open ${issue.id}: ${statusLabel(issue.status)}, with ${parentWords(count)}`}
         className={clsx(
-          'flex w-full min-w-0 items-center gap-2.5 rounded-md px-2.5 text-left',
+          'flex w-full min-w-0 items-center rounded-md text-left',
+          LINE,
+          HOLDS_COLUMNS,
           row && 'outline-none',
           focused ? 'bg-hover' : 'hover:bg-hover',
           listed ? 'text-ink' : 'text-faint',
@@ -1281,27 +1712,17 @@ function ParentLine({
         style={{ height: ROW_H, boxShadow: focused ? 'inset 0 0 0 1px var(--accent)' : undefined }}
       >
         <TypeGlyph type={issue.type} className="h-3.5 w-3.5" />
-        <span className="mono shrink-0 text-[11.5px] text-faint">{issue.id}</span>
-        <span className={clsx('min-w-0 flex-1 truncate text-[13px]', listed && 'font-semibold')}>{issue.title}</span>
-        <span className="shrink-0 text-[12px] text-faint" data-container-count="">
-          {parentWords(count)}
+        <LineId id={issue.id} />
+        <span className={clsx(TITLE, listed && 'font-semibold')}>{issue.title}</span>
+        <span
+          className={clsx('truncate text-[12px] text-faint', COL.count)}
+          data-container-count=""
+        >
+          <ParentCount {...count} />
         </span>
+        <span className={COL.updated} aria-hidden="true" data-col-slot="updated" />
       </button>
     </li>
-  )
-}
-
-/** When a bead was last written or heartbeated, counting up with the view's ticker. */
-function LastActivity({ at, now }: { at: string | null; now: number }) {
-  const ago = lastActivityAgo(at, now)
-  return (
-    <span
-      className="mono w-[68px] shrink-0 text-right text-[10.5px] text-faint"
-      title={at ? `Last bead write or heartbeat ${absoluteTime(at)}` : 'No activity recorded'}
-      data-last-activity=""
-    >
-      {ago ?? '—'}
-    </span>
   )
 }
 
