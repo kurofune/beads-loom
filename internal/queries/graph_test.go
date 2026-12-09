@@ -4,6 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -12,20 +15,86 @@ import (
 	"github.com/kurofune/beads-loom/internal/queries"
 )
 
-// TestGraphWholeProject checks the unscoped graph against the seeded db.
+// TestGraphWholeProject holds the unscoped graph, with and without closed
+// work, to the tables: its nodes are the visible beads under the same filter,
+// each with the type, labels and readiness the tables give it, and its edges
+// are the dependency rows between them.
+//
+// The fixture is this repo's own live backlog, and its open work can close down
+// to a bead or two with no dependency between them, or to nothing (loom-392).
+// So the open graph is not asked for a node or an edge; it is compared with the
+// tables, which is right when they hold none and fails the moment GraphFor
+// drops one they hold. The claim that the backlog wires dependencies at all
+// rides on the graph over all work, because closed work stays closed.
+//
+// The backlog also grows: once the beads under a filter are more than
+// MaxGraphNodes, GraphFor refuses the whole project, so the test holds that
+// refusal to the tables and then compares the graph of every epic's subtree.
 func TestGraphWholeProject(t *testing.T) {
 	db := openSeeded(t)
 	ctx := context.Background()
 
-	g, err := queries.GraphFor(ctx, db, "", false)
-	if err != nil {
-		t.Fatalf("GraphFor: %v", err)
+	open := graphAgreesWithTables(t, ctx, db, false)
+	all := graphAgreesWithTables(t, ctx, db, true)
+
+	if all.beads == 0 {
+		t.Error("fixture: the backlog holds no visible bead, open or closed; run `make seed`")
 	}
-	if len(g.Nodes) == 0 {
-		t.Fatal("no nodes")
+	for _, want := range []string{queries.DepParentChild, queries.DepBlocks} {
+		if all.kinds[want] == 0 {
+			t.Errorf("fixture: no %s pair between visible beads reached a graph held to the tables (%s); kinds = %v; run `make seed`",
+				want, all.scope, all.kinds)
+		}
 	}
+
+	t.Logf("open work: %s, %d nodes, %d edges; all work: %s, %d nodes, %d edges, kinds=%v",
+		open.scope, open.nodes, open.edges, all.scope, all.nodes, all.edges, all.kinds)
+}
+
+// graphCheck sums up the graphs one filter was held to the tables with.
+type graphCheck struct {
+	// scope says which graphs: the whole project, or epic subtrees.
+	scope string
+	// beads counts the visible beads under the filter, scratch included.
+	beads        int
+	nodes, edges int
+	// kinds counts the table's dependency pairs the graphs were held to.
+	kinds map[string]int
+}
+
+// graphAgreesWithTables holds the whole-project graph under one filter to the
+// tables, or, when it is too large to draw, the graph of every epic's subtree.
+func graphAgreesWithTables(t *testing.T, ctx context.Context, db *sql.DB, includeClosed bool) graphCheck {
+	t.Helper()
+	g, edges, beads := wholeGraphAgreesWithTables(t, ctx, db, includeClosed)
+	if g == nil {
+		check := epicGraphsAgreeWithTables(t, ctx, db, includeClosed)
+		check.beads = beads
+		return check
+	}
+	return graphCheck{
+		scope: "whole project",
+		beads: beads,
+		nodes: len(g.Nodes),
+		edges: len(g.Edges),
+		kinds: edgeKinds(edges),
+	}
+}
+
+func edgeKinds(edges map[string]queries.GraphEdge) map[string]int {
+	out := map[string]int{}
+	for _, e := range edges {
+		out[e.Type]++
+	}
+	return out
+}
+
+// checkWholeGraphShape holds a whole-project graph to the rules every one
+// obeys, whatever the tables hold.
+func checkWholeGraphShape(t *testing.T, g *queries.Graph, includeClosed bool) {
+	t.Helper()
 	if g.Epic != "" {
-		t.Errorf("epic = %q, want empty for a whole-project graph", g.Epic)
+		t.Errorf("includeClosed=%v: epic = %q, want empty for a whole-project graph", includeClosed, g.Epic)
 	}
 
 	ids := map[string]bool{}
@@ -39,7 +108,7 @@ func TestGraphWholeProject(t *testing.T) {
 		if n.External {
 			t.Errorf("%s: nothing is external in a whole-project graph", n.ID)
 		}
-		if n.Status == queries.StatusClosed {
+		if !includeClosed && n.Status == queries.StatusClosed {
 			t.Errorf("%s: closed node in a graph that excluded closed", n.ID)
 		}
 		// Infra beads must be excluded, as everywhere else.
@@ -52,7 +121,6 @@ func TestGraphWholeProject(t *testing.T) {
 	}
 
 	// Every edge endpoint must be a node — no arrows to nowhere.
-	kinds := map[string]int{}
 	for _, e := range g.Edges {
 		if !ids[e.From] {
 			t.Errorf("edge from unknown node %q", e.From)
@@ -63,85 +131,315 @@ func TestGraphWholeProject(t *testing.T) {
 		if e.From == e.To {
 			t.Errorf("self-edge on %s", e.From)
 		}
-		kinds[e.Type]++
 	}
-	if len(g.Edges) == 0 {
-		t.Fatal("the seeded backlog has dependencies; none came through")
-	}
-
-	// Which kinds the OPEN graph carries is not a constant. This is the repo's
-	// own live backlog: every blocking pair the seed created has since been
-	// closed, so an open graph with no `blocks` edge is the right answer today
-	// and the wrong one the day someone files a blocked bead. Asking the
-	// database which kinds survive the same filters keeps this an assertion
-	// about GraphFor rather than about which beads happen to be open.
-	wantKinds := openDependencyKinds(t, db)
-	for kind := range wantKinds {
-		if kinds[kind] == 0 {
-			t.Errorf("the dependencies table has an open %s pair but the graph carries no %s edge; kinds = %v",
-				kind, kind, kinds)
-		}
-	}
-	for kind := range kinds {
-		if !wantKinds[kind] {
-			t.Errorf("graph carries %s edges that no open dependency pair backs; kinds = %v", kind, kinds)
-		}
-	}
-
-	// The durable statement about the seeded backlog belongs on the graph over
-	// all of it: closing a bead never un-closes it, so the blocking pairs the
-	// seed wires stay reachable here for good. This is the assertion that goes
-	// red if GraphFor ever stops surfacing a dependency kind.
-	all, err := queries.GraphFor(ctx, db, "", true)
-	if err != nil {
-		t.Fatalf("GraphFor(includeClosed): %v", err)
-	}
-	allKinds := map[string]int{}
-	for _, e := range all.Edges {
-		allKinds[e.Type]++
-	}
-	for _, want := range []string{queries.DepParentChild, queries.DepBlocks} {
-		if allKinds[want] == 0 {
-			t.Fatalf("fixture: the whole backlog carries no %s dependency, so the graph cannot be shown to surface one; kinds = %v; run `make seed`",
-				want, allKinds)
-		}
-	}
-
-	t.Logf("whole project: %d nodes, %d edges, kinds=%v (all: %d edges, kinds=%v)",
-		len(g.Nodes), len(g.Edges), kinds, len(all.Edges), allKinds)
 }
 
-// openDependencyKinds returns the dependency types whose two endpoints are both
-// visible and both still open — exactly the edges a whole-project graph that
-// excludes closed work must carry.
-func openDependencyKinds(t *testing.T, db *sql.DB) map[string]bool {
+// wholeGraphAgreesWithTables reads the whole-project graph and what the tables
+// say it must hold, holds it to checkWholeGraphShape, and reports every node or
+// edge one side holds and the other lacks, and every node whose type, labels or
+// readiness differ. Agents write to this backlog while the test runs, so the
+// reads are retried until they agree, at most three times. It returns the last
+// graph read, the table's dependency pairs keyed by edgeKey, and the number of
+// visible beads under the filter. When GraphFor refuses a graph that size, it
+// checks the refusal against the tables and returns a nil graph.
+func wholeGraphAgreesWithTables(t *testing.T, ctx context.Context, db *sql.DB, includeClosed bool) (*queries.Graph, map[string]queries.GraphEdge, int) {
 	t.Helper()
-	rows, err := db.Query(`
-SELECT DISTINCT d.type
+
+	var (
+		g     *queries.Graph
+		edges map[string]queries.GraphEdge
+		beads int
+		diff  []string
+	)
+	for attempt := 0; attempt < 3; attempt++ {
+		var err error
+		g, err = queries.GraphFor(ctx, db, "", includeClosed)
+		beads = visibleBeadCount(t, db, includeClosed)
+		var tooLarge *queries.GraphTooLargeError
+		switch {
+		case errors.As(err, &tooLarge):
+			g, diff = nil, nil
+			if tooLarge.NodeCount != beads {
+				diff = append(diff, fmt.Sprintf("GraphFor refused %d nodes, the tables hold %d visible beads", tooLarge.NodeCount, beads))
+			}
+			if beads <= queries.MaxGraphNodes {
+				diff = append(diff, fmt.Sprintf("GraphFor refused the graph, but its %d visible beads are within the %d-node cap", beads, queries.MaxGraphNodes))
+			}
+		case err != nil:
+			t.Fatalf("GraphFor(includeClosed=%v): %v", includeClosed, err)
+		default:
+			edges = dependencyPairs(t, db, includeClosed)
+			diff = append(graphNodeDisagreements(g, backlogTableFacts(t, db, includeClosed)),
+				graphEdgeDisagreements(g, edges)...)
+			if len(g.Nodes) != beads {
+				diff = append(diff, fmt.Sprintf("graph has %d nodes, the tables hold %d visible beads", len(g.Nodes), beads))
+			}
+		}
+		if len(diff) == 0 {
+			break
+		}
+	}
+	sort.Strings(diff)
+	for _, d := range diff {
+		t.Errorf("includeClosed=%v: %s", includeClosed, d)
+	}
+	if g != nil {
+		checkWholeGraphShape(t, g, includeClosed)
+	}
+	return g, edges, beads
+}
+
+// visibleBeadCount counts the visible beads under the filter, scratch beads
+// included: the nodes a whole-project graph holds.
+func visibleBeadCount(t *testing.T, db *sql.DB, includeClosed bool) int {
+	t.Helper()
+	query := `SELECT COUNT(*) FROM issues i WHERE ` + queries.VisiblePredicate("i")
+	var args []any
+	if !includeClosed {
+		query += " AND i.status <> ?"
+		args = append(args, queries.StatusClosed)
+	}
+	var n int
+	if err := db.QueryRow(query, args...).Scan(&n); err != nil {
+		t.Fatalf("count visible beads: %v", err)
+	}
+	return n
+}
+
+// epicGraphsAgreeWithTables holds the graph of every visible epic's subtree to
+// the tables: its scope is the epic and its parent-child descendants, its edges
+// are the dependency pairs between visible beads under the filter with an end
+// in the scope, and its nodes are the visible beads in the scope plus the ends
+// of those edges, the ones outside the scope marked external. An epic whose
+// own subtree is over the cap is passed over. Reads are retried as above.
+func epicGraphsAgreeWithTables(t *testing.T, ctx context.Context, db *sql.DB, includeClosed bool) graphCheck {
+	t.Helper()
+
+	var (
+		check graphCheck
+		diff  []string
+	)
+	for attempt := 0; attempt < 3; attempt++ {
+		check, diff = graphCheck{kinds: map[string]int{}}, nil
+		facts := backlogTableFacts(t, db, includeClosed)
+		pairs := dependencyPairs(t, db, includeClosed)
+		children := parentChildChildren(t, db)
+		var compared, refused int
+		for _, epic := range visibleEpics(t, db) {
+			g, err := queries.GraphFor(ctx, db, epic, includeClosed)
+			if errors.Is(err, queries.ErrGraphTooLarge) {
+				refused++
+				continue
+			}
+			if err != nil {
+				t.Fatalf("GraphFor(%s, includeClosed=%v): %v", epic, includeClosed, err)
+			}
+			compared++
+
+			scope := subtreeOf(epic, children)
+			wantEdges := map[string]queries.GraphEdge{}
+			ends := map[string]bool{}
+			for key, e := range pairs {
+				if scope[e.From] || scope[e.To] {
+					wantEdges[key] = e
+					ends[e.From], ends[e.To] = true, true
+				}
+			}
+			wantNodes := map[string]beadFacts{}
+			for id, f := range facts {
+				if scope[id] || ends[id] {
+					wantNodes[id] = f
+				}
+			}
+
+			var epicDiff []string
+			if g.Epic != epic {
+				epicDiff = append(epicDiff, fmt.Sprintf("graph echoes epic %q", g.Epic))
+			}
+			epicDiff = append(epicDiff, graphNodeDisagreements(g, wantNodes)...)
+			epicDiff = append(epicDiff, graphEdgeDisagreements(g, wantEdges)...)
+			for _, n := range g.Nodes {
+				if n.External == scope[n.ID] {
+					epicDiff = append(epicDiff, fmt.Sprintf("node %s has external=%v, but the subtree holds it: %v", n.ID, n.External, scope[n.ID]))
+				}
+			}
+			for _, d := range epicDiff {
+				diff = append(diff, "epic "+epic+": "+d)
+			}
+
+			check.nodes += len(g.Nodes)
+			check.edges += len(g.Edges)
+			for kind, n := range edgeKinds(wantEdges) {
+				check.kinds[kind] += n
+			}
+		}
+		check.scope = fmt.Sprintf("whole project over the %d-node cap; %d epic subtrees compared, %d over the cap",
+			queries.MaxGraphNodes, compared, refused)
+		if len(diff) == 0 {
+			break
+		}
+	}
+	sort.Strings(diff)
+	for _, d := range diff {
+		t.Errorf("includeClosed=%v: %s", includeClosed, d)
+	}
+	return check
+}
+
+// visibleEpics names the visible, non-scratch epics, sorted.
+func visibleEpics(t *testing.T, db *sql.DB) []string {
+	t.Helper()
+	var out []string
+	scan(t, db, "epics", func(rows *sql.Rows) error {
+		var id, title string
+		if err := rows.Scan(&id, &title); err != nil {
+			return err
+		}
+		if !loomtest.IsScratch(title) {
+			out = append(out, id)
+		}
+		return nil
+	}, `SELECT i.id, i.title FROM issues i WHERE `+queries.VisiblePredicate("i")+` AND i.issue_type = 'epic' ORDER BY i.id`)
+	return out
+}
+
+// parentChildChildren maps every bead to its parent-child children, from the
+// whole dependencies table.
+func parentChildChildren(t *testing.T, db *sql.DB) map[string][]string {
+	t.Helper()
+	out := map[string][]string{}
+	scan(t, db, "parent-child rows", func(rows *sql.Rows) error {
+		var child, parent string
+		if err := rows.Scan(&child, &parent); err != nil {
+			return err
+		}
+		out[parent] = append(out[parent], child)
+		return nil
+	}, `SELECT issue_id, depends_on_issue_id FROM dependencies WHERE type = ? AND depends_on_issue_id IS NOT NULL`,
+		queries.DepParentChild)
+	return out
+}
+
+// subtreeOf is the epic and every bead at most 50 parent-child steps below it,
+// the depth the ready_issues view and GraphFor stop at.
+func subtreeOf(epic string, children map[string][]string) map[string]bool {
+	out := map[string]bool{epic: true}
+	level := []string{epic}
+	for depth := 0; depth < 50 && len(level) > 0; depth++ {
+		var next []string
+		for _, id := range level {
+			for _, c := range children[id] {
+				if !out[c] {
+					out[c] = true
+					next = append(next, c)
+				}
+			}
+		}
+		level = next
+	}
+	return out
+}
+
+// graphNodeDisagreements compares the graph's non-scratch nodes with the
+// visible beads the tables hold under the same filter.
+func graphNodeDisagreements(g *queries.Graph, want map[string]beadFacts) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, n := range g.Nodes {
+		if loomtest.IsScratch(n.Title) {
+			continue
+		}
+		if seen[n.ID] {
+			out = append(out, "graph carries node "+n.ID+" twice")
+			continue
+		}
+		seen[n.ID] = true
+		w, ok := want[n.ID]
+		if !ok {
+			out = append(out, "graph carries node "+n.ID+", which is no visible bead under this filter")
+			continue
+		}
+		if n.Type != w.Type {
+			out = append(out, fmt.Sprintf("node %s has type %q, the issues table says %q", n.ID, n.Type, w.Type))
+		}
+		labels := append([]string(nil), n.Labels...)
+		sort.Strings(labels)
+		if strings.Join(labels, "\x00") != strings.Join(w.Labels, "\x00") {
+			out = append(out, fmt.Sprintf("node %s carries labels %q, the labels table holds %q", n.ID, labels, w.Labels))
+		}
+		if n.Ready != w.Ready {
+			out = append(out, fmt.Sprintf("node %s has ready=%v, ready_issues says %v", n.ID, n.Ready, w.Ready))
+		}
+	}
+	for id := range want {
+		if !seen[id] {
+			out = append(out, "bead "+id+" is visible under this filter but the graph dropped its node")
+		}
+	}
+	return out
+}
+
+// graphEdgeDisagreements compares the graph's edges with the dependency pairs
+// the tables hold under the same filter.
+func graphEdgeDisagreements(g *queries.Graph, want map[string]queries.GraphEdge) []string {
+	var out []string
+	got := map[string]bool{}
+	for _, e := range g.Edges {
+		key := edgeKey(e.From, e.To, e.Type)
+		if got[key] {
+			out = append(out, "graph carries "+key+" twice")
+		}
+		got[key] = true
+		if _, ok := want[key]; !ok {
+			out = append(out, "graph carries "+key+", which no dependency row backs")
+		}
+	}
+	for key := range want {
+		if !got[key] {
+			out = append(out, "the dependencies table holds "+key+" but the graph dropped it")
+		}
+	}
+	return out
+}
+
+func edgeKey(from, to, kind string) string {
+	return from + " -" + kind + "-> " + to
+}
+
+// dependencyPairs returns the dependency rows whose two endpoints are both
+// visible beads and, unless includeClosed, both not closed: exactly the edges a
+// whole-project graph under the same filter must carry, keyed by edgeKey.
+func dependencyPairs(t *testing.T, db *sql.DB, includeClosed bool) map[string]queries.GraphEdge {
+	t.Helper()
+	query := `
+SELECT d.issue_id, d.depends_on_issue_id, d.type
 FROM dependencies d
 JOIN issues a ON a.id = d.issue_id
 JOIN issues b ON b.id = d.depends_on_issue_id
-WHERE `+queries.VisiblePredicate("a")+`
-  AND `+queries.VisiblePredicate("b")+`
-  AND a.status <> ? AND b.status <> ?`, queries.StatusClosed, queries.StatusClosed)
+WHERE ` + queries.VisiblePredicate("a") + `
+  AND ` + queries.VisiblePredicate("b")
+	var args []any
+	if !includeClosed {
+		query += `
+  AND a.status <> ? AND b.status <> ?`
+		args = append(args, queries.StatusClosed, queries.StatusClosed)
+	}
+	rows, err := db.Query(query, args...)
 	if err != nil {
-		t.Fatalf("read open dependency kinds: %v", err)
+		t.Fatalf("read dependency pairs: %v", err)
 	}
 	defer rows.Close()
 
-	out := map[string]bool{}
+	out := map[string]queries.GraphEdge{}
 	for rows.Next() {
-		var kind string
-		if err := rows.Scan(&kind); err != nil {
-			t.Fatalf("scan dependency kind: %v", err)
+		var e queries.GraphEdge
+		if err := rows.Scan(&e.From, &e.To, &e.Type); err != nil {
+			t.Fatalf("scan dependency pair: %v", err)
 		}
-		out[kind] = true
+		out[edgeKey(e.From, e.To, e.Type)] = e
 	}
 	if err := rows.Err(); err != nil {
-		t.Fatalf("read open dependency kinds: %v", err)
-	}
-	if len(out) == 0 {
-		t.Fatal("fixture: no dependency in the database has two open visible endpoints, so an open graph cannot be shown to carry edges; run `make seed`")
+		t.Fatalf("read dependency pairs: %v", err)
 	}
 	return out
 }
@@ -531,14 +829,52 @@ func TestStaleFor(t *testing.T) {
 		}
 	})
 
+	// Whether this live backlog holds open work at any moment is up to whoever
+	// is working on it (loom-392), so the subtest puts an open bead there itself
+	// and holds the rest of the list to the issues table: the candidates are one
+	// page of open and in_progress beads in StaleCandidates' order, so a
+	// backlog with more than a page of them is held to that page.
 	t.Run("everything is stale from far enough in the future", func(t *testing.T) {
+		scratch := newScratchFixture(t, db).create(ctx, "stale-for open bead", "task", "")
 		future := now.AddDate(1, 0, 0)
-		got, err := queries.StaleFor(ctx, db, 14, future)
-		if err != nil {
-			t.Fatal(err)
+
+		var (
+			got  []queries.StaleIssue
+			diff []string
+		)
+		for attempt := 0; attempt < 3; attempt++ {
+			var err error
+			got, err = queries.StaleFor(ctx, db, 14, future)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := staleCandidatePage(t, db, scratch)
+			listed := map[string]bool{}
+			diff = nil
+			for _, s := range got {
+				listed[s.ID] = true
+				if loomtest.IsScratch(s.Title) && s.ID != scratch {
+					continue
+				}
+				if !want[s.ID] {
+					diff = append(diff, s.ID+" is stale-listed but is not on the page of visible open or in_progress beads")
+				}
+			}
+			for id := range want {
+				if !listed[id] {
+					diff = append(diff, id+" is on the page of open or in_progress beads but is not stale a year later")
+				}
+			}
+			if !want[scratch] {
+				diff = append(diff, fmt.Sprintf("fixture: the open scratch bead %s is not on the first %d open or in_progress beads by update time", scratch, queries.MaxLimit))
+			}
+			if len(diff) == 0 {
+				break
+			}
 		}
-		if len(got) == 0 {
-			t.Fatal("expected every open issue to be stale a year later")
+		sort.Strings(diff)
+		for _, d := range diff {
+			t.Error(d)
 		}
 		for _, s := range got {
 			// Only open and in-progress work can be stale.
@@ -582,6 +918,28 @@ func TestStaleFor(t *testing.T) {
 			}
 		}
 	})
+}
+
+// staleCandidatePage names the beads StaleCandidates must read: the first
+// page of visible open or in_progress beads in its sort order. Other tests'
+// scratch beads take their place on the page but are left out of the result;
+// own is the caller's scratch bead, which is kept.
+func staleCandidatePage(t *testing.T, db *sql.DB, own string) map[string]bool {
+	t.Helper()
+	out := map[string]bool{}
+	scan(t, db, "open or working beads", func(rows *sql.Rows) error {
+		var id, title string
+		if err := rows.Scan(&id, &title); err != nil {
+			return err
+		}
+		if id == own || !loomtest.IsScratch(title) {
+			out[id] = true
+		}
+		return nil
+	}, `SELECT i.id, i.title FROM issues i WHERE `+queries.VisiblePredicate("i")+` AND i.status IN (?, ?)
+ORDER BY `+queries.OrderBy(queries.SortUpdated)+` LIMIT ?`,
+		queries.StatusOpen, queries.StatusInProgress, queries.MaxLimit)
+	return out
 }
 
 func TestListIssuesByID(t *testing.T) {

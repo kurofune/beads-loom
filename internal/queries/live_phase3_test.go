@@ -240,38 +240,51 @@ func TestReadEveryPageAdvancesByRowsFetched(t *testing.T) {
 	})
 }
 
-// TestNowStaleFlag checks the 24h rule against the seeded rows by evaluating
-// the same query at two different "now" values.
+// TestNowStaleFlag checks the 24h rule by evaluating the same query at
+// different "now" values.
+//
+// Whether this live backlog has a bead in a working status at any moment is up
+// to whoever is working on it, and Now never shows closed work, so the test
+// puts one there itself rather than counting on one (loom-392).
 func TestNowStaleFlag(t *testing.T) {
 	db := openSeeded(t)
 	ctx := context.Background()
 
-	freshResult, err := queries.NowFor(ctx, db, "loom", time.Now().UTC())
-	if err != nil {
-		t.Fatal(err)
+	f := newScratchFixture(t, db)
+	working := f.create(ctx, "stale-flag working bead", "task", "")
+	f.setStatus(ctx, working, queries.StatusInProgress)
+
+	entryFor := func(at time.Time) (queries.NowEntry, []queries.NowEntry) {
+		t.Helper()
+		result, err := queries.NowFor(ctx, db, "loom", at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range result.Entries {
+			if e.Issue.ID == working {
+				return e, result.Entries
+			}
+		}
+		t.Fatalf("now at %s: the in_progress scratch bead %s is missing from the entries", at, working)
+		return queries.NowEntry{}, nil
 	}
-	fresh := freshResult.Entries
-	if len(fresh) == 0 {
-		t.Fatal("missing fixture: the seeded loom database has no working bead (no issue in a working status), so the 24h stale rule has nothing to check")
+
+	// Just moved into a working status, so it is not stale now.
+	if fresh, _ := entryFor(time.Now().UTC()); fresh.Stale {
+		t.Errorf("%s: stale moments after it entered in_progress", working)
 	}
 
 	// Far in the future, everything is stale.
-	future, err := queries.NowFor(ctx, db, "loom", time.Now().UTC().Add(365*24*time.Hour))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, e := range future.Entries {
+	_, future := entryFor(time.Now().UTC().Add(365 * 24 * time.Hour))
+	for _, e := range future {
 		if !e.Stale {
 			t.Errorf("%s: should be stale when evaluated a year later", e.Issue.ID)
 		}
 	}
 
 	// Far in the past, nothing is.
-	past, err := queries.NowFor(ctx, db, "loom", time.Unix(0, 0).UTC())
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, e := range past.Entries {
+	_, past := entryFor(time.Unix(0, 0).UTC())
+	for _, e := range past {
 		if e.Stale {
 			t.Errorf("%s: should not be stale when evaluated before it was updated", e.Issue.ID)
 		}

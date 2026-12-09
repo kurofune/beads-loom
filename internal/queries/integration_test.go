@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -39,6 +41,17 @@ func openSeeded(t *testing.T) *sql.DB {
 	return db
 }
 
+// TestListIssuesAgainstSeededDB holds the default list, and the list over all
+// work, to the tables bead by bead: every visible bead is listed once, and each
+// carries the type, parent, labels and readiness the tables give it.
+//
+// The fixture is this repo's own live backlog, and its open work can close down
+// to a bead or two with none of those, or to nothing (loom-392). So neither
+// list is asked for a minimum: each is compared with the tables under the same
+// filter, which is right when the tables hold nothing and fails the moment the
+// query drops a row, an epic, a parent or a single label the tables hold. The
+// claim that the backlog has epics, parents and labels at all rides on all
+// work, because closed work stays closed.
 func TestListIssuesAgainstSeededDB(t *testing.T) {
 	db := openSeeded(t)
 	ctx := context.Background()
@@ -47,95 +60,287 @@ func TestListIssuesAgainstSeededDB(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListIssues: %v", err)
 	}
-	if len(got.Issues) == 0 {
-		t.Fatal("seeded database returned no issues")
-	}
 	if got.Total < len(got.Issues) {
 		t.Errorf("total %d < page size %d", got.Total, len(got.Issues))
 	}
 
-	var epics, withParent, withLabels, ready int
-	for _, iss := range got.Issues {
-		// Another test package may be mid-flight with a temporary bead in this
-		// same database. Those are not fixture data; skip them.
+	listAgreesWithTables(t, ctx, db, false)
+	all := listAgreesWithTables(t, ctx, db, true)
+
+	var epics, withParent, labelled, multiLabelled, ready int
+	for _, b := range all {
+		if b.Type == "epic" {
+			epics++
+		}
+		if len(b.Parents) > 0 {
+			withParent++
+		}
+		if len(b.Labels) > 0 {
+			labelled++
+		}
+		if len(b.Labels) > 1 {
+			multiLabelled++
+		}
+		if b.Ready {
+			ready++
+		}
+	}
+	for _, gap := range []struct {
+		name string
+		n    int
+	}{
+		{"epic", epics},
+		{"bead with a parent", withParent},
+		{"labelled bead", labelled},
+	} {
+		if gap.n == 0 {
+			t.Errorf("fixture: the tables hold no visible %s, open or closed, so the list cannot be shown to carry one; run `make seed`", gap.name)
+		}
+	}
+	t.Logf("all work: %d beads, %d epics, %d with a parent, %d labelled (%d with more than one label), %d ready",
+		len(all), epics, withParent, labelled, multiLabelled, ready)
+}
+
+// beadFacts is what the tables say one listed bead must carry.
+type beadFacts struct {
+	Title, Type string
+	// Parents maps each bead this one is a parent-child child of to its title.
+	Parents map[string]string
+	// Labels is sorted.
+	Labels []string
+	Ready  bool
+}
+
+// checkListedRow holds one listed bead to the rules every list row obeys,
+// whatever the tables hold.
+func checkListedRow(t *testing.T, iss queries.ListedIssue, includeClosed bool) {
+	t.Helper()
+	if !includeClosed && iss.Status == queries.StatusClosed {
+		t.Errorf("%s: closed issue leaked into the default list", iss.ID)
+	}
+	// Infra beads must never surface.
+	for _, infra := range []string{"gate", "agent", "role", "message", "event"} {
+		if iss.Type == infra {
+			t.Errorf("%s: infra type %q leaked into the list", iss.ID, infra)
+		}
+	}
+	if iss.Priority < 0 || iss.Priority > 4 {
+		t.Errorf("%s: priority %d out of the 0-4 range", iss.ID, iss.Priority)
+	}
+	if iss.Labels == nil {
+		t.Errorf("%s: Labels is nil; it must serialize as [] not null", iss.ID)
+	}
+	if iss.BlockedBy == nil {
+		t.Errorf("%s: BlockedBy is nil; it must serialize as [] not null", iss.ID)
+	}
+	if len(iss.BlockedBy) != iss.DepCounts.BlockedBy {
+		t.Errorf("%s: %d blockedBy refs but depCounts.blockedBy=%d", iss.ID, len(iss.BlockedBy), iss.DepCounts.BlockedBy)
+	}
+	for i := 1; i < len(iss.BlockedBy); i++ {
+		if iss.BlockedBy[i-1].ID > iss.BlockedBy[i].ID {
+			t.Errorf("%s: blockedBy %+v is not in id order", iss.ID, iss.BlockedBy)
+		}
+	}
+	if iss.Created.IsZero() || iss.Updated.IsZero() {
+		t.Errorf("%s: created/updated not populated", iss.ID)
+	}
+	if iss.Created.Location() != time.UTC {
+		t.Errorf("%s: created is not UTC (%v)", iss.ID, iss.Created.Location())
+	}
+	// Readiness is the ready_issues view: only active issues qualify.
+	if iss.Ready && iss.Status != queries.StatusOpen {
+		t.Errorf("%s: ready but status is %q; ready must be a subset of open", iss.ID, iss.Status)
+	}
+	if iss.Ready && iss.DepCounts.BlockedBy != 0 {
+		t.Errorf("%s: ready but blockedBy=%d", iss.ID, iss.DepCounts.BlockedBy)
+	}
+	if iss.Parent != nil && (iss.Parent.ID == "" || iss.Parent.Title == "") {
+		t.Errorf("%s: parent ref is incomplete: %+v", iss.ID, iss.Parent)
+	}
+	if iss.ChildStats != nil {
+		if iss.ChildStats.Total <= 0 {
+			t.Errorf("%s: childStats present but total=%d", iss.ID, iss.ChildStats.Total)
+		}
+		if iss.ChildStats.Closed > iss.ChildStats.Total {
+			t.Errorf("%s: childStats closed %d > total %d", iss.ID, iss.ChildStats.Closed, iss.ChildStats.Total)
+		}
+	}
+}
+
+// listDisagreements reports every way the listed rows and the tables' facts
+// differ: a bead on one side only, listed twice, or listed with another type,
+// parent, label set or readiness than the tables give it.
+func listDisagreements(listed []queries.ListedIssue, want map[string]beadFacts) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, iss := range listed {
 		if loomtest.IsScratch(iss.Title) {
 			continue
 		}
-		if iss.Status == queries.StatusClosed {
-			t.Errorf("%s: closed issue leaked into the default list", iss.ID)
+		if seen[iss.ID] {
+			out = append(out, fmt.Sprintf("%s is listed twice", iss.ID))
+			continue
 		}
-		// Infra beads must never surface.
-		for _, infra := range []string{"gate", "agent", "role", "message", "event"} {
-			if iss.Type == infra {
-				t.Errorf("%s: infra type %q leaked into the list", iss.ID, infra)
+		seen[iss.ID] = true
+		w, ok := want[iss.ID]
+		if !ok {
+			out = append(out, fmt.Sprintf("%s is listed but the tables hold no such visible bead under this filter", iss.ID))
+			continue
+		}
+		if iss.Type != w.Type {
+			out = append(out, fmt.Sprintf("%s: listed type %q, the issues table says %q", iss.ID, iss.Type, w.Type))
+		}
+		switch {
+		case iss.Parent == nil && len(w.Parents) > 0:
+			out = append(out, fmt.Sprintf("%s: listed with no parent, the dependencies table gives it %v", iss.ID, w.Parents))
+		case iss.Parent != nil && len(w.Parents) == 0:
+			out = append(out, fmt.Sprintf("%s: listed with parent %s, which no parent-child row backs", iss.ID, iss.Parent.ID))
+		case iss.Parent != nil:
+			title, ok := w.Parents[iss.Parent.ID]
+			if !ok {
+				out = append(out, fmt.Sprintf("%s: listed with parent %s, the dependencies table gives it %v", iss.ID, iss.Parent.ID, w.Parents))
+			} else if iss.Parent.Title != title {
+				out = append(out, fmt.Sprintf("%s: parent %s listed with title %q, the issues table says %q", iss.ID, iss.Parent.ID, iss.Parent.Title, title))
 			}
 		}
-		if iss.Priority < 0 || iss.Priority > 4 {
-			t.Errorf("%s: priority %d out of the 0-4 range", iss.ID, iss.Priority)
+		labels := append([]string(nil), iss.Labels...)
+		sort.Strings(labels)
+		if strings.Join(labels, "\x00") != strings.Join(w.Labels, "\x00") {
+			out = append(out, fmt.Sprintf("%s: listed labels %q, the labels table holds %q", iss.ID, labels, w.Labels))
 		}
-		if iss.Labels == nil {
-			t.Errorf("%s: Labels is nil; it must serialize as [] not null", iss.ID)
-		}
-		if iss.BlockedBy == nil {
-			t.Errorf("%s: BlockedBy is nil; it must serialize as [] not null", iss.ID)
-		}
-		if len(iss.BlockedBy) != iss.DepCounts.BlockedBy {
-			t.Errorf("%s: %d blockedBy refs but depCounts.blockedBy=%d", iss.ID, len(iss.BlockedBy), iss.DepCounts.BlockedBy)
-		}
-		for i := 1; i < len(iss.BlockedBy); i++ {
-			if iss.BlockedBy[i-1].ID > iss.BlockedBy[i].ID {
-				t.Errorf("%s: blockedBy %+v is not in id order", iss.ID, iss.BlockedBy)
-			}
-		}
-		if iss.Created.IsZero() || iss.Updated.IsZero() {
-			t.Errorf("%s: created/updated not populated", iss.ID)
-		}
-		if iss.Created.Location() != time.UTC {
-			t.Errorf("%s: created is not UTC (%v)", iss.ID, iss.Created.Location())
-		}
-		// Readiness is the ready_issues view: only active issues qualify.
-		if iss.Ready && iss.Status != queries.StatusOpen {
-			t.Errorf("%s: ready but status is %q; ready must be a subset of open", iss.ID, iss.Status)
-		}
-		if iss.Ready {
-			ready++
-			if iss.DepCounts.BlockedBy != 0 {
-				t.Errorf("%s: ready but blockedBy=%d", iss.ID, iss.DepCounts.BlockedBy)
-			}
-		}
-		if iss.Type == "epic" {
-			epics++
-		}
-		if iss.Parent != nil {
-			withParent++
-			if iss.Parent.ID == "" || iss.Parent.Title == "" {
-				t.Errorf("%s: parent ref is incomplete: %+v", iss.ID, iss.Parent)
-			}
-		}
-		if len(iss.Labels) > 0 {
-			withLabels++
-		}
-		if iss.ChildStats != nil {
-			if iss.ChildStats.Total <= 0 {
-				t.Errorf("%s: childStats present but total=%d", iss.ID, iss.ChildStats.Total)
-			}
-			if iss.ChildStats.Closed > iss.ChildStats.Total {
-				t.Errorf("%s: childStats closed %d > total %d", iss.ID, iss.ChildStats.Closed, iss.ChildStats.Total)
-			}
+		if iss.Ready != w.Ready {
+			out = append(out, fmt.Sprintf("%s: listed ready=%v, ready_issues says %v", iss.ID, iss.Ready, w.Ready))
 		}
 	}
+	for id := range want {
+		if !seen[id] {
+			out = append(out, fmt.Sprintf("%s is a visible bead under this filter but the list dropped it", id))
+		}
+	}
+	sort.Strings(out)
+	return out
+}
 
-	if epics < 1 {
-		t.Error("expected at least one epic in the seeded backlog")
+// listAgreesWithTables reads every page of the list under the default filter
+// (with or without closed work) and the same facts straight from the tables,
+// holds every listed row to checkListedRow, and reports each disagreement.
+// Agents write to this backlog while the test runs, so the two reads are
+// retried until they agree, at most three times. It returns the tables' facts.
+func listAgreesWithTables(t *testing.T, ctx context.Context, db *sql.DB, includeClosed bool) map[string]beadFacts {
+	t.Helper()
+	var (
+		listed []queries.ListedIssue
+		want   map[string]beadFacts
+		diff   []string
+	)
+	for attempt := 0; attempt < 3; attempt++ {
+		var err error
+		listed, err = listEveryPage(ctx, db, queries.Filter{IncludeClosed: includeClosed, Limit: queries.MaxLimit})
+		if err != nil {
+			t.Fatalf("ListIssues(includeClosed=%v): %v", includeClosed, err)
+		}
+		want = backlogTableFacts(t, db, includeClosed)
+		if diff = listDisagreements(listed, want); len(diff) == 0 {
+			break
+		}
 	}
-	if withParent < 1 {
-		t.Error("expected at least one issue with a parent")
+	for _, d := range diff {
+		t.Errorf("includeClosed=%v: %s", includeClosed, d)
 	}
-	if withLabels < 1 {
-		t.Error("expected at least one labelled issue")
+	for _, iss := range listed {
+		if !loomtest.IsScratch(iss.Title) {
+			checkListedRow(t, iss, includeClosed)
+		}
 	}
-	if ready < 1 {
-		t.Error("expected at least one ready issue")
+	return want
+}
+
+// backlogTableFacts reads from the tables what the list must report for every
+// visible, non-scratch bead under the same status filter: its type, the beads
+// a parent-child row makes its parent (those that exist), every labels row it
+// has, and whether bd's ready_issues view holds it.
+func backlogTableFacts(t *testing.T, db *sql.DB, includeClosed bool) map[string]beadFacts {
+	t.Helper()
+	query := `
+SELECT i.id, i.title, i.issue_type, r.id IS NOT NULL
+FROM issues i
+LEFT JOIN ready_issues r ON r.id = i.id
+WHERE ` + queries.VisiblePredicate("i")
+	var args []any
+	if !includeClosed {
+		query += " AND i.status <> ?"
+		args = append(args, queries.StatusClosed)
+	}
+	out := map[string]beadFacts{}
+	scan(t, db, "visible beads", func(rows *sql.Rows) error {
+		var b beadFacts
+		var id string
+		if err := rows.Scan(&id, &b.Title, &b.Type, &b.Ready); err != nil {
+			return err
+		}
+		if !loomtest.IsScratch(b.Title) {
+			b.Parents = map[string]string{}
+			out[id] = b
+		}
+		return nil
+	}, query, args...)
+
+	scan(t, db, "parent-child rows", func(rows *sql.Rows) error {
+		var child, parent, title string
+		if err := rows.Scan(&child, &parent, &title); err != nil {
+			return err
+		}
+		if b, ok := out[child]; ok {
+			b.Parents[parent] = title
+		}
+		return nil
+	}, `
+SELECT d.issue_id, p.id, p.title
+FROM dependencies d
+JOIN issues p ON p.id = d.depends_on_issue_id
+WHERE d.type = ?`, queries.DepParentChild)
+
+	labels := labelsByBead(t, db)
+	for id, b := range out {
+		b.Labels = labels[id]
+		out[id] = b
+	}
+	return out
+}
+
+// labelsByBead reads the labels table whole: every bead's labels, sorted.
+func labelsByBead(t *testing.T, db *sql.DB) map[string][]string {
+	t.Helper()
+	out := map[string][]string{}
+	scan(t, db, "labels", func(rows *sql.Rows) error {
+		var id, label string
+		if err := rows.Scan(&id, &label); err != nil {
+			return err
+		}
+		out[id] = append(out[id], label)
+		return nil
+	}, `SELECT issue_id, label FROM labels`)
+	for id := range out {
+		sort.Strings(out[id])
+	}
+	return out
+}
+
+// scan runs query and hands each row to each; any error fails the test.
+func scan(t *testing.T, db *sql.DB, what string, each func(*sql.Rows) error, query string, args ...any) {
+	t.Helper()
+	rows, err := db.Query(query, args...)
+	if err != nil {
+		t.Fatalf("read %s: %v", what, err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		if err := each(rows); err != nil {
+			t.Fatalf("scan %s: %v", what, err)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("read %s: %v", what, err)
 	}
 }
 
@@ -544,11 +749,12 @@ func TestStatsAgainstSeededDB(t *testing.T) {
 	if len(s.ByStatus) == 0 {
 		t.Fatal("byStatus is empty")
 	}
-	if s.ByStatus[queries.StatusOpen] == 0 {
-		t.Error("expected open issues in the seeded data")
-	}
-	if s.Ready <= 0 {
-		t.Error("expected a non-zero ready count")
+	// Open work in this live backlog can close down to nothing, so neither the
+	// open nor the ready count is asked for a minimum (loom-392). Closed work
+	// stays closed, so that is what the fixture must hold; the counts
+	// themselves are held to the list and to ready_issues further down.
+	if s.ByStatus[queries.StatusClosed] == 0 {
+		t.Error("fixture: byStatus counts no closed work; run `make seed`")
 	}
 	if s.Ready > s.ByStatus[queries.StatusOpen] {
 		t.Errorf("ready %d > open %d; ready must be a subset of open", s.Ready, s.ByStatus[queries.StatusOpen])
@@ -590,6 +796,28 @@ func TestStatsAgainstSeededDB(t *testing.T) {
 			lastStats, lastList)
 	}
 
+	// The open and ready counts must be the ones the list and bd's
+	// ready_issues view give for the same visible beads, whatever they are.
+	var countsAgreed bool
+	var st *queries.Stats
+	var listedOpen, wantReady int
+	for attempt := 0; attempt < 3 && !countsAgreed; attempt++ {
+		st, err = queries.StatsFor(ctx, db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		open, err := queries.ListIssues(ctx, db, queries.Filter{Statuses: []string{queries.StatusOpen}, Limit: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		listedOpen, wantReady = open.Total, visibleReadyCount(t, db)
+		countsAgreed = st.ByStatus[queries.StatusOpen] == listedOpen && st.Ready == wantReady
+	}
+	if !countsAgreed {
+		t.Errorf("byStatus.open = %d and ready = %d, but the open list totals %d and ready_issues holds %d visible beads, across 3 attempts",
+			st.ByStatus[queries.StatusOpen], st.Ready, listedOpen, wantReady)
+	}
+
 	h := s.Health()
 	if h.Blocked != s.DepBlocked {
 		t.Errorf("health.blocked = %d, want depBlocked %d", h.Blocked, s.DepBlocked)
@@ -597,6 +825,21 @@ func TestStatsAgainstSeededDB(t *testing.T) {
 	if h.Ready != s.Ready {
 		t.Errorf("health.ready = %d, want %d", h.Ready, s.Ready)
 	}
+}
+
+// visibleReadyCount counts the beads in bd's ready_issues view that the list
+// would show: visible and not closed.
+func visibleReadyCount(t *testing.T, db *sql.DB) int {
+	t.Helper()
+	var n int
+	if err := db.QueryRow(`
+SELECT COUNT(DISTINCT i.id)
+FROM issues i
+JOIN ready_issues r ON r.id = i.id
+WHERE `+queries.VisiblePredicate("i")+` AND i.status <> ?`, queries.StatusClosed).Scan(&n); err != nil {
+		t.Fatalf("count visible ready beads: %v", err)
+	}
+	return n
 }
 
 func contains(haystack []string, needle string) bool {
