@@ -272,8 +272,11 @@ const blockKeys = (container: HTMLElement) =>
   [...container.querySelectorAll('section[data-block]')].map((s) => s.getAttribute('data-block'))
 const shippedIds = (el: HTMLElement) =>
   [...el.querySelectorAll('[data-part="Shipped"] li[data-shipped-ticket]')].map((r) => r.getAttribute('data-shipped-ticket'))
-const tabOf = (block: HTMLElement, tab: string) =>
-  block.querySelector<HTMLElement>(`[role="tab"][data-tab="${tab}"]`) as HTMLElement
+/** The page's tab for `tab`: one tab set for the whole Work view. */
+const tabOf = (container: HTMLElement, tab: string) =>
+  work(container).querySelector<HTMLElement>(`[data-scroll="work"] [role="tab"][data-tab="${tab}"]`) as HTMLElement
+/** The tab the page lists. */
+const pageTab = (container: HTMLElement) => work(container).querySelector('[data-chosen-tab]')?.getAttribute('data-chosen-tab')
 const parts = (el: HTMLElement) => [...el.querySelectorAll('[data-part]')].map((p) => p.getAttribute('data-part'))
 const summary = (container: HTMLElement) => work(container).querySelector('[data-shipped-summary]')?.textContent
 const buttonIn = (el: Element, text: string) => {
@@ -300,63 +303,72 @@ describe('Work: Shipped', () => {
     expect(api.shipped).toHaveBeenCalledWith(hoursAgo(3), 'kas', true)
   })
 
-  it('opens a block with unreviewed shipped work on its Shipped tab, newest first', async () => {
+  it('opens the page on Shipped while anything shipped is unreviewed, each epic’s newest first', async () => {
     const container = await render()
+    expect(pageTab(container)).toBe('shipped')
+    expect(blockKeys(container)).toEqual(['kas-d', 'kas-p'])
     const pilot = blockEl(container, 'kas-p')
     expect(parts(pilot)).toEqual(['Shipped'])
     expect(shippedIds(pilot)).toEqual(['kas-p.9', 'kas-p.8', 'kas-p.7'])
     expect(shippedIds(blockEl(container, 'kas-d'))).toEqual(['kas-d.0'])
-    expect(shippedIds(blockEl(container, 'kas-i'))).toEqual([])
-    expect(tabOf(pilot, 'shipped').getAttribute('aria-selected')).toBe('true')
-    expect(tabOf(pilot, 'shipped').textContent).toBe('3Shipped')
+    expect(pilot.querySelector('[data-epic-count]')?.textContent).toBe('3 shipped')
+    expect(blockEl(container, 'kas-d').querySelector('[data-epic-count]')?.textContent).toBe('1 shipped')
+    expect(tabOf(container, 'shipped').getAttribute('aria-selected')).toBe('true')
+    expect(tabOf(container, 'shipped').textContent).toBe('4Shipped')
 
-    await click(tabOf(pilot, 'work'))
+    await click(tabOf(container, 'work'))
+    expect(blockKeys(container)).toEqual(['kas-p'])
     expect(parts(blockEl(container, 'kas-p'))).toEqual(['In progress'])
     expect(shippedIds(blockEl(container, 'kas-p'))).toEqual([])
   })
 
   it('opens on In progress, not Shipped, when everything shipped closed before the review mark', async () => {
     const container = await render(() =>
-      Promise.resolve(answer(SHIPPED, { reviewedAt: { kas: hoursAgo(0.75) } })),
+      Promise.resolve(answer(SHIPPED, { reviewedAt: { kas: hoursAgo(0.25) } })),
     )
-    expect(blockEl(container, 'kas-d').getAttribute('data-tab')).toBe('shipped')
-    expect(blockEl(container, 'kas-p').getAttribute('data-tab')).toBe('work')
-    expect(tabOf(blockEl(container, 'kas-p'), 'shipped').getAttribute('data-count')).toBe('3')
+    expect(pageTab(container)).toBe('work')
+    expect(tabOf(container, 'shipped').getAttribute('data-count')).toBe('4')
   })
 
-  it('keeps a block on the tab it opened on when a refetch brings a new closure', async () => {
+  it('opens on Shipped when one epic’s closure is unreviewed, though the rest of what shipped is', async () => {
+    const container = await render(() =>
+      Promise.resolve(answer(SHIPPED, { reviewedAt: { kas: hoursAgo(0.75) } })),
+    )
+    expect(pageTab(container)).toBe('shipped')
+  })
+
+  it('keeps the page on the tab it opened on when a refetch brings a new closure', async () => {
     let tickets: ShippedTicket[] = []
     const container = await render(() => Promise.resolve(answer(tickets)))
-    expect(blockEl(container, 'kas-p').getAttribute('data-tab')).toBe('work')
+    expect(pageTab(container)).toBe('work')
     tickets = [ticket('kas-p.9', 0.1, 'kas-p')]
     await act(async () => {
       await client?.invalidateQueries()
     })
     await settle()
-    expect(tabOf(blockEl(container, 'kas-p'), 'shipped').getAttribute('data-count')).toBe('1')
-    expect(blockEl(container, 'kas-p').getAttribute('data-tab')).toBe('work')
+    expect(tabOf(container, 'shipped').getAttribute('data-count')).toBe('1')
+    expect(pageTab(container)).toBe('work')
   })
 
   it('opens on Shipped once a failed first read of what shipped succeeds on Retry', async () => {
     let fail = true
     const container = await render(() => (fail ? Promise.reject(new Error('boom')) : Promise.resolve(answer(SHIPPED))))
-    expect(blockEl(container, 'kas-p').getAttribute('data-tab')).toBe('work')
+    expect(pageTab(container)).toBe('work')
     fail = false
     await click(buttonIn(work(container), 'Retry') as HTMLElement)
-    expect(blockEl(container, 'kas-p').getAttribute('data-tab')).toBe('shipped')
-    expect(blockEl(container, 'kas-d').getAttribute('data-tab')).toBe('shipped')
+    expect(pageTab(container)).toBe('shipped')
   })
 
   it('keeps no opening tab while the server skipped what shipped here, and opens on Shipped once it reads', async () => {
     let skipped = ['kas']
     const container = await render(() => Promise.resolve(answer(skipped.length ? [] : SHIPPED, { skipped })))
-    expect(blockEl(container, 'kas-p').getAttribute('data-tab')).toBe('work')
+    expect(pageTab(container)).toBe('work')
     skipped = []
     await act(async () => {
       await client?.invalidateQueries()
     })
     await settle()
-    expect(blockEl(container, 'kas-p').getAttribute('data-tab')).toBe('shipped')
+    expect(pageTab(container)).toBe('shipped')
   })
 
   it('keeps no opening tab while the schema read has failed, and opens on In progress once it reveals a custom working status', async () => {
@@ -375,21 +387,28 @@ describe('Work: Shipped', () => {
       schema: () => (fail ? Promise.reject(new Error('boom')) : Promise.resolve(custom)),
     })
     expect(client?.getQueryState(['schema', 'kas'])?.status).toBe('error')
-    expect(blockEl(container, 'kas-p').getAttribute('data-tab')).toBe('ready')
+    expect(pageTab(container)).toBe('ready')
     fail = false
     await act(async () => {
       await client?.refetchQueries({ queryKey: ['schema', 'kas'] })
     })
     await settle()
-    expect(tabOf(blockEl(container, 'kas-p'), 'work').getAttribute('data-count')).toBe('1')
-    expect(blockEl(container, 'kas-p').getAttribute('data-tab')).toBe('work')
+    expect(tabOf(container, 'work').getAttribute('data-count')).toBe('1')
+    expect(pageTab(container)).toBe('work')
   })
 
   it('keeps the owner’s pick of a tab over the Shipped rule', async () => {
+    sessionStorage.setItem('loom:work:tabs:kas', JSON.stringify('ready'))
+    const container = await render()
+    expect(pageTab(container)).toBe('ready')
+    expect(blockKeys(container)).toEqual(['kas-p', ''])
+  })
+
+  it('opens by the Shipped rule over an old pick per epic left in storage', async () => {
     sessionStorage.setItem('loom:work:tabs:kas', JSON.stringify({ 'kas-p': 'ready' }))
     const container = await render()
-    expect(blockEl(container, 'kas-p').getAttribute('data-tab')).toBe('ready')
-    expect(blockEl(container, 'kas-d').getAttribute('data-tab')).toBe('shipped')
+    expect(pageTab(container)).toBe('shipped')
+    expect(blockKeys(container)).toEqual(['kas-d', 'kas-p'])
   })
 
   it('draws Now’s Shipped row: close reason, commits, no-commits warning, follow-ups, and it expands', async () => {
@@ -423,19 +442,19 @@ describe('Work: Shipped', () => {
     expect(shippedIds(blockEl(container, 'kas-p'))).toHaveLength(5)
   })
 
-  it('opens a block that shipped work though nothing is in work or ready, and orders blocks by latest close', async () => {
+  it('lists on Shipped every epic that shipped, though nothing in it is in work or ready, latest close first', async () => {
     const quiet = await render([])
-    expect(blockKeys(quiet)).toEqual(['kas-p', 'kas-d', 'kas-i', ''])
-    expect(blockEl(quiet, 'kas-d').hasAttribute('data-folded')).toBe(true)
+    await click(tabOf(quiet, 'shipped'))
+    expect(blockKeys(quiet)).toEqual([])
+    expect(work(quiet).querySelector('[data-empty-tab]')?.textContent).toBe('Nothing shipped in this window.')
     act(() => root?.unmount())
     root = undefined
 
     const container = await render()
-    expect(blockKeys(container)).toEqual(['kas-d', 'kas-p', 'kas-i', ''])
+    expect(blockKeys(container)).toEqual(['kas-d', 'kas-p'])
     const docs = blockEl(container, 'kas-d')
     expect(docs.hasAttribute('data-folded')).toBe(false)
     expect(shippedIds(docs)).toEqual(['kas-d.0'])
-    expect(blockEl(container, 'kas-i').hasAttribute('data-folded')).toBe(true)
   })
 
   it('puts the window chips and Mark reviewed once, at the top, outside every block', async () => {
@@ -478,15 +497,16 @@ describe('Work: Shipped', () => {
 
   it('leads with No epic when the shipped work has no epic, and never says in 0 epics', async () => {
     const container = await render([ticket('kas-x', 1, null), ticket('kas-y', 2, null, { commits: 0 })])
-    expect(blockKeys(container)).toEqual(['', 'kas-p', 'kas-d', 'kas-i'])
+    expect(blockKeys(container)).toEqual([''])
     expect(shippedIds(blockEl(container, ''))).toEqual(['kas-x', 'kas-y'])
+    expect(blockEl(container, '').querySelector('[data-epic-count]')?.textContent).toBe('2 shipped')
     expect(summary(container)).toMatch(/: 2 shipped with no epic · 1 with no commits$/)
     expect(summary(container)).not.toMatch(/in 0 epics/)
   })
 
   it('ranks No epic by its newest shipped ticket among the epics that shipped', async () => {
     const container = await render([...SHIPPED, ticket('kas-x', 0.75, null)])
-    expect(blockKeys(container)).toEqual(['kas-d', '', 'kas-p', 'kas-i'])
+    expect(blockKeys(container)).toEqual(['kas-d', '', 'kas-p'])
   })
 
   it('says how many of the newest have no epic when the window holds more than it lists', async () => {
@@ -528,7 +548,7 @@ describe('Work: Shipped', () => {
 
     await click(toggle())
     expect(toggle().getAttribute('aria-pressed')).toBe('false')
-    expect(blockKeys(container)).toEqual(['kas-d', 'kas-p', 'kas-i', ''])
+    expect(blockKeys(container)).toEqual(['kas-d', 'kas-p'])
   })
 
   it('reads an epic beyond the list page, so its shipped work lands in its block and counts as an epic', async () => {
@@ -538,9 +558,8 @@ describe('Work: Shipped', () => {
     const container = await render([ticket('kas-far.1', 0.2, 'kas-far', { commits: 0 })])
     expect(api.issue).toHaveBeenCalledWith('kas', 'kas-far')
     await settle()
-    expect(blockKeys(container)[0]).toBe('kas-far')
+    expect(blockKeys(container)).toEqual(['kas-far'])
     expect(shippedIds(blockEl(container, 'kas-far'))).toEqual(['kas-far.1'])
-    expect(shippedIds(blockEl(container, ''))).toEqual([])
     expect(summary(container)).toMatch(/: 1 shipped in 1 epic · 1 with no commits$/)
   })
 
@@ -681,13 +700,14 @@ describe('Work: Shipped', () => {
     expect(shippedIds(blockEl(container, 'kas-d'))).toEqual(['kas-d.0'])
     expect(parts(blockEl(container, 'kas-p'))).toEqual(['Shipped'])
     expect(container.querySelectorAll('[data-row]')).toHaveLength(0)
-    expect(tabOf(blockEl(container, 'kas-p'), 'work').getAttribute('aria-disabled')).toBe('true')
-    await click(tabOf(blockEl(container, 'kas-p'), 'work'))
+    expect(tabOf(container, 'work').getAttribute('aria-disabled')).toBe('true')
+    await click(tabOf(container, 'work'))
+    expect(pageTab(container)).toBe('shipped')
     expect(parts(blockEl(container, 'kas-p'))).toEqual(['Shipped'])
 
     await click(toggle())
     expect(toggle().getAttribute('aria-pressed')).toBe('false')
-    expect(blockKeys(container)).toEqual(['kas-d', 'kas-p', 'kas-i', ''])
+    expect(blockKeys(container)).toEqual(['kas-d', 'kas-p'])
     expect(shippedIds(blockEl(container, 'kas-p'))).toEqual(['kas-p.9', 'kas-p.8', 'kas-p.7'])
     expect(parts(blockEl(container, 'kas-p'))).toEqual(['Shipped'])
   })
@@ -946,7 +966,7 @@ describe('Work: stepping through Shipped in the sheet', () => {
     await pressOn('k')
     expect(location).toBe('/kas/work/issue/kas-p.1')
 
-    await click(tabOf(blockEl(container, 'kas-p'), 'ready'))
+    await click(tabOf(container, 'ready'))
     await click(work(container).querySelector<HTMLElement>('[data-row="kas-p.2"]')!)
     expect(position(container)).toBe('1 of 2')
     await click(stepButton(container, 'Next shipped bead')!)
@@ -963,7 +983,7 @@ describe('Work: stepping through Shipped in the sheet', () => {
       issue({ id: 'kas-gate', title: 'Gate', status: 'blocked', ready: false }),
     ]
     const container = await render([], { issues })
-    expect(blockEl(container, 'kas-b').getAttribute('data-tab')).toBe('waiting')
+    expect(pageTab(container)).toBe('waiting')
     await click(blockEl(container, 'kas-b').querySelector<HTMLElement>('[data-row="kas-gate"]')!)
     expect(position(container)).toBe('2 of 2')
     expect(stepButton(container, 'Next shipped bead')?.disabled).toBe(true)
@@ -1023,8 +1043,9 @@ describe('Work: Shipped in the tree’s columns (lm-tpe2)', () => {
 
   it('heads the Shipped list with Bead, Status, Pri and Updated, and ends every line with those three cells', async () => {
     const container = await render()
-    const part = blockEl(container, 'kas-p').querySelector('[data-part="Shipped"]') as HTMLElement
+    const part = work(container).querySelector('[role="tabpanel"]') as HTMLElement
     const heads = part.querySelector('[data-column-heads]') as HTMLElement
+    expect(part.querySelectorAll('[data-column-heads]')).toHaveLength(1)
     expect([...heads.children].map((c) => c.textContent)).toEqual(['Bead', 'Status', 'Pri', 'Updated'])
     for (const row of part.querySelectorAll<HTMLElement>('[data-shipped-row]')) {
       expect([...row.children].slice(-3).map((c) => c.getAttribute('data-col'))).toEqual(['status', 'priority', 'updated'])

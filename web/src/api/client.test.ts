@@ -194,18 +194,20 @@ describe('shipped', () => {
     expect(counts).toContain(0)
     expect(counts).toContain(null)
     expect(tickets.some((t) => t.followUps.length > 0)).toBe(true)
-    for (const t of tickets) {
-      const listed = await mockClient.issueCommits(t.project, t.id)
-      expect([t.id, t.commits]).toEqual([t.id, listed.available ? listed.commits.length : null])
-      const detail = await mockClient.issue(t.project, t.id)
-      expect([t.id, t.closeReason]).toEqual([t.id, detail.closeReason])
-      const closing = detail.events.find((e) => e.type === 'closed')
-      expect([t.id, closing?.comment]).toEqual([t.id, t.closeReason])
-      for (const f of t.followUps) {
-        const follow = await mockClient.issue(t.project, f.id)
-        expect(follow.deps.discoveredFrom.map((d) => d.id)).toContain(t.id)
-      }
-    }
+    await Promise.all(
+      tickets.map(async (t) => {
+        const [listed, detail, follows] = await Promise.all([
+          mockClient.issueCommits(t.project, t.id),
+          mockClient.issue(t.project, t.id),
+          Promise.all(t.followUps.map((f) => mockClient.issue(t.project, f.id))),
+        ])
+        expect([t.id, t.commits]).toEqual([t.id, listed.available ? listed.commits.length : null])
+        expect([t.id, t.closeReason]).toEqual([t.id, detail.closeReason])
+        const closing = detail.events.find((e) => e.type === 'closed')
+        expect([t.id, closing?.comment]).toEqual([t.id, t.closeReason])
+        for (const follow of follows) expect(follow.deps.discoveredFrom.map((d) => d.id)).toContain(t.id)
+      }),
+    )
   })
 })
 

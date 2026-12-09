@@ -408,6 +408,10 @@ const LOOM_ISSUES: Issue[] = [
 const EVIDENCE = { id: 'djinn-e4p', title: '[Evidence] Receipts a reviewer can check without rerunning' }
 const RECEIPTS = { id: 'djinn-g5h', title: 'Evidence bundle: one receipt per acceptance line' }
 const SIGNED = { id: 'djinn-g5h.3', title: 'Signed receipts' }
+const DISPATCH = {
+  id: 'djinn-d2q',
+  title: '[Dispatch] Hand each bead to the cheapest worker that can finish it',
+}
 
 const DJINN_ISSUES: Issue[] = [
   // Claimed as a whole and worked through its children; nothing has written to
@@ -466,7 +470,7 @@ const DJINN_ISSUES: Issue[] = [
     updated: ago(60 * 26),
     ready: false,
     parent: EVIDENCE,
-    childStats: { total: 3, closed: 0, started: 2 },
+    childStats: { total: 4, closed: 1, started: 2 },
   }),
   issue({
     id: 'djinn-g5h.1',
@@ -518,6 +522,60 @@ const DJINN_ISSUES: Issue[] = [
     updated: ago(60 * 4),
     ready: false,
     parent: SIGNED,
+  }),
+  // Shipped today, so the Work view's Shipped tab lists two epics.
+  issue({
+    id: 'djinn-g5h.4',
+    title: 'Each receipt names the exact command line it ran',
+    status: 'closed',
+    priority: 2,
+    assignee: 'djinn-worker-1',
+    closed: ago(60 * 5),
+    updated: ago(60 * 5),
+    ready: false,
+    parent: RECEIPTS,
+  }),
+  // A second epic with work in progress, ready and shipped: the Work view's
+  // tree holds two epics on each of those tabs.
+  issue({
+    ...DISPATCH,
+    type: 'epic',
+    status: 'open',
+    priority: 2,
+    updated: ago(60 * 2),
+    ready: false,
+    childStats: { total: 3, closed: 1, started: 1 },
+  }),
+  issue({
+    id: 'djinn-d2q.1',
+    title: 'Price each worker by the cost of its last ten runs',
+    status: 'in_progress',
+    priority: 2,
+    assignee: 'djinn-worker-1',
+    updated: ago(18),
+    ready: false,
+    parent: DISPATCH,
+  }),
+  issue({
+    id: 'djinn-d2q.2',
+    title: 'Skip a worker whose last run timed out',
+    type: 'bug',
+    status: 'closed',
+    priority: 1,
+    assignee: 'djinn-worker-3',
+    closed: ago(60 * 2),
+    updated: ago(60 * 2),
+    ready: false,
+    parent: DISPATCH,
+  }),
+  issue({
+    id: 'djinn-d2q.3',
+    title: 'The dispatch log names the price it chose by',
+    status: 'open',
+    priority: 3,
+    updated: ago(60 * 30),
+    ready: true,
+    parent: DISPATCH,
   }),
 ]
 
