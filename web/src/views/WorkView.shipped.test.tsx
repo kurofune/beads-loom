@@ -1010,3 +1010,61 @@ describe('Work: stepping through Shipped in the sheet', () => {
     expect(location).toBe('/kas/work/issue/kas-p')
   })
 })
+
+describe('Work: Shipped in the tree’s columns (lm-tpe2)', () => {
+  const line = (container: HTMLElement, id: string) =>
+    work(container).querySelector<HTMLElement>(`li[data-shipped-ticket="${id}"] [data-shipped-row]`) as HTMLElement
+  const col = (row: Element, name: string) => row.querySelector<HTMLElement>(`[data-col="${name}"]`)
+  const visible = (el: Element | null) => {
+    const copy = el?.cloneNode(true) as HTMLElement | undefined
+    copy?.querySelectorAll('.sr-only').forEach((s) => s.remove())
+    return copy?.textContent ?? null
+  }
+
+  it('heads the Shipped list with Bead, Status, Pri and Updated, and ends every line with those three cells', async () => {
+    const container = await render()
+    const part = blockEl(container, 'kas-p').querySelector('[data-part="Shipped"]') as HTMLElement
+    const heads = part.querySelector('[data-column-heads]') as HTMLElement
+    expect([...heads.children].map((c) => c.textContent)).toEqual(['Bead', 'Status', 'Pri', 'Updated'])
+    for (const row of part.querySelectorAll<HTMLElement>('[data-shipped-row]')) {
+      expect([...row.children].slice(-3).map((c) => c.getAttribute('data-col'))).toEqual(['status', 'priority', 'updated'])
+    }
+  })
+
+  it('reads Shipped under Status, the priority chip under Pri, and when it closed under Updated', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(T0)
+    const container = await render([ticket('kas-p.9', 3, 'kas-p', { priority: 1 })])
+    const row = line(container, 'kas-p.9')
+    expect(visible(col(row, 'status'))).toBe('Shipped')
+    expect(col(row, 'priority')?.querySelector('[data-priority]')?.textContent).toBe('P1')
+    expect(visible(col(row, 'updated'))).toBe('3h ago')
+    expect(col(row, 'updated')?.getAttribute('title')).toMatch(/^Closed /)
+    expect(row.textContent).toContain('Status: Shipped')
+    expect(row.textContent).toContain('Priority: P1')
+    expect(row.textContent).toContain('Updated: 3h ago')
+  })
+
+  it('puts the outcome after the title, muted and cut to fit, and lets it give way under 640px after Updated', async () => {
+    const container = await render()
+    const row = line(container, 'kas-p.9')
+    const kids = [...row.children]
+    expect(kids[0]?.tagName.toLowerCase()).toBe('svg')
+    expect(kids[1]?.textContent).toBe('kas-p.9')
+    expect(kids[2]?.textContent).toBe('Shipped kas-p.9')
+    const outcome = kids[3] as HTMLElement
+    expect(outcome.hasAttribute('data-close-reason')).toBe(true)
+    expect(outcome.textContent).toBe('reason for kas-p.9')
+    expect(outcome.className).toContain('text-muted')
+    expect(outcome.className).toContain('truncate')
+    expect(outcome.className).toContain('max-sm:hidden')
+    expect(col(row, 'updated')?.className).toContain('max-md:hidden')
+  })
+
+  it('keeps no priority at the front of a shipped line', async () => {
+    const container = await render()
+    for (const row of blockEl(container, 'kas-p').querySelectorAll<HTMLElement>('[data-shipped-row]')) {
+      expect(row.querySelector('[data-priority]')?.closest('[data-col]')?.getAttribute('data-col')).toBe('priority')
+    }
+  })
+})

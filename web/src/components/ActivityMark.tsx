@@ -36,6 +36,10 @@ type MarkProps = {
   now: number
   dot?: boolean
   chip?: boolean
+  /** Drawn as a list's Status cell: the word capitalised in the column's
+   *  muted type beside its coloured dot, and no lease mark, which the caller
+   *  draws apart with LeaseMark. */
+  cell?: boolean
   children?: ReactNode
 }
 
@@ -62,6 +66,7 @@ function JudgedMark({
   now,
   dot = false,
   chip = false,
+  cell = false,
   children,
 }: MarkProps & { activity: Activity }) {
   const held = useLeaseHeld(lease, now)
@@ -70,27 +75,46 @@ function JudgedMark({
   return (
     <>
       <span
-        className={chip ? 'chip shrink-0' : 'inline-flex shrink-0 items-center gap-1 text-[10.5px]'}
-        style={{ color: look.color, ['--c' as string]: look.color }}
+        className={
+          chip
+            ? 'chip shrink-0'
+            : cell
+              ? 'inline-flex min-w-0 items-center gap-1.5 truncate text-[12px] text-muted'
+              : 'inline-flex shrink-0 items-center gap-1 text-[10.5px]'
+        }
+        style={cell ? undefined : { color: look.color, ['--c' as string]: look.color }}
         data-activity={activity}
         title={title}
         aria-label={dot ? title : undefined}
         role={dot ? 'img' : undefined}
       >
-        <span className="inline-block h-1.5 w-1.5 rounded-full" style={{ background: look.color }} aria-hidden="true" />
-        {!dot && look.word}
+        <span className="inline-block h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: look.color }} aria-hidden="true" />
+        {!dot && (cell ? look.word.charAt(0).toUpperCase() + look.word.slice(1) : look.word)}
       </span>
       {children}
-      {held && (
-        <span
-          className="mono shrink-0 whitespace-nowrap text-[10.5px]"
-          style={{ color: 'var(--ok)' }}
-          data-lease="held"
-          title={lease.expiresAt ? `Lease held until ${absoluteTime(lease.expiresAt)}` : 'Lease held'}
-        >
-          lease held
-        </span>
-      )}
+      {held && !cell && <HeldMark lease={lease} />}
     </>
   )
+}
+
+function HeldMark({ lease }: { lease: Lease }) {
+  return (
+    <span
+      className="mono shrink-0 whitespace-nowrap text-[10.5px]"
+      style={{ color: 'var(--ok)' }}
+      data-lease="held"
+      title={lease.expiresAt ? `Lease held until ${absoluteTime(lease.expiresAt)}` : 'Lease held'}
+    >
+      lease held
+    </span>
+  )
+}
+
+/**
+ * The 'lease held' mark on its own, for a view that draws the activity as a
+ * Status cell (`cell`) and the lease elsewhere on the line. Like the mark's
+ * own, it leaves when the lease runs out.
+ */
+export function LeaseMark({ lease, now }: { lease: Lease; now: number }) {
+  return useLeaseHeld(lease, now) ? <HeldMark lease={lease} /> : null
 }

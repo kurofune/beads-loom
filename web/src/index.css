@@ -598,3 +598,125 @@
     opacity: 1;
   }
 }
+
+/* ---------------------------------------------------------------------------
+ * Work lists: how a line gives way as its list narrows.
+ *
+ * The tab panel (.work-fit-box) is the container every Work line asks. Its
+ * padding holds back what differs from list to list (the deepest indent, the
+ * longest id, Shipped's expander) and .work-fit's margin hands that room back
+ * to the lines, so the width it answers with is what the deepest line has
+ * past its id, and one set of thresholds serves every list. Each threshold is
+ * where that line's title would fall under about 22 characters (132px) with
+ * what still shows; under it the next part gives way, in this order: the gaps
+ * between the columns and Status down to its word; what else a line says
+ * (the assignee: counted in at 28px, it gives way on its own, never wider
+ * than its line leaves over those 22 characters, see Extras in WorkView.tsx);
+ * Updated; a stale line's release and close, to a line of their own under
+ * the title; Pri. Only then does the title narrow; before it would run out,
+ * the line tightens and Status keeps its dot alone. A list with a stale line
+ * ([data-fit-stale]) counts its controls (120px) in until they move.
+ * Shipped's outcome fills only what is left over, so it goes first.
+ * The rules for a list with a stale line and for one without stand apart
+ * (:where keeps each as weak as .work-fit), so source order, widest first,
+ * settles which applies.
+ *
+ * Lengths: --fit-lead is padding, type icon and the gaps either side of the
+ * id; --fit-cols is the columns with their gaps; --col-count is a parent
+ * line's count, which starts at Status and runs across Pri.
+ * ------------------------------------------------------------------------- */
+.work-fit-box {
+  container: work-fit / inline-size;
+  --fit-reserve: calc(var(--fit-depth) * 1.75rem + var(--id-ch) * 6.9px + var(--fit-toggle) * 28px);
+  padding-right: var(--fit-reserve);
+}
+.work-fit {
+  margin-right: calc(-1 * var(--fit-reserve));
+  --line-pad: 10px;
+  --line-gap: 10px;
+  --col-status: 104px;
+  --col-pri: 40px;
+  --col-updated: 72px;
+  --col-count: calc(var(--col-status) + var(--line-gap) + var(--col-pri));
+  --fit-lead: 54px;
+  --fit-cols: 246px;
+  --fit-actions: 120px;
+}
+.work-fit [data-stale-lead] {
+  display: none;
+}
+
+@container work-fit (width < 36.25rem) {
+  .work-fit:where([data-fit-stale]) {
+    --col-status: 74px;
+    --col-pri: 28px;
+    --col-updated: 52px;
+    --fit-cols: 184px;
+  }
+}
+@container work-fit (width < 30.625rem) {
+  .work-fit:where([data-fit-stale]) :is([data-col='updated'], [data-col-slot='updated'], [data-head='updated']) {
+    display: none;
+  }
+  .work-fit:where([data-fit-stale]) {
+    --fit-cols: 122px;
+  }
+}
+@container work-fit (width < 28.75rem) {
+  .work-fit:where(:not([data-fit-stale])) {
+    --col-status: 74px;
+    --col-pri: 28px;
+    --col-updated: 52px;
+    --fit-cols: 184px;
+  }
+}
+@container work-fit (width < 26.75rem) {
+  .work-fit:where([data-fit-stale]) {
+    --fit-actions: 0px;
+  }
+  .work-fit:where([data-fit-stale]) li:has([data-stale-actions]) {
+    padding-bottom: 28px;
+  }
+  .work-fit:where([data-fit-stale]) [data-row]:has([data-stale-actions]) {
+    position: static;
+  }
+  .work-fit:where([data-fit-stale]) [data-stale-actions] {
+    position: absolute;
+    top: 2.25rem;
+    left: 0;
+    right: 0;
+  }
+  .work-fit:where([data-fit-stale]) [data-stale-lead] {
+    display: block;
+  }
+}
+@container work-fit (width < 23.125rem) {
+  .work-fit :is([data-col='updated'], [data-col-slot='updated'], [data-head='updated']) {
+    display: none;
+  }
+  .work-fit:where(:not([data-fit-stale])) {
+    --fit-cols: 122px;
+  }
+}
+@container work-fit (width < 19.25rem) {
+  .work-fit :is([data-col='priority'], [data-head='priority'], [data-count-words]) {
+    display: none;
+  }
+  .work-fit {
+    --col-count: var(--col-status);
+    --fit-cols: 84px;
+  }
+}
+@container work-fit (width < 12.375rem) {
+  .work-fit {
+    --line-pad: 6px;
+    --line-gap: 6px;
+    --col-status: 8px;
+    --col-count: 40px;
+    --fit-lead: 38px;
+    --fit-cols: 14px;
+  }
+  .work-fit [data-head='status'] {
+    visibility: hidden;
+  }
+}
