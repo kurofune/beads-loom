@@ -606,7 +606,7 @@ export interface WorkRow {
 
 export const rowKey = (block: string, section: RowSection, id: string) => `${block} ${section} ${id}`
 
-/** A block's status tabs, in the order they stand. A tab is the section
+/** The page's status tabs, in the order they stand. A tab is the section
  *  whose rows it lists. */
 export type WorkTab = RowSection
 
@@ -619,25 +619,33 @@ export const WORK_TABS: readonly { id: WorkTab; name: string }[] = [
 
 export const isWorkTab = (value: unknown): value is WorkTab => WORK_TABS.some((t) => t.id === value)
 
-/** What the owner has opened up beyond the defaults, per block key. */
+/** What the owner has opened up beyond the defaults: the page's tab, and the
+ *  folds and 'show all' per block key. */
 export interface WorkDisplay {
   folded: (block: WorkBlock) => boolean
-  /** The tab a block lists. */
-  tab: (block: WorkBlock) => WorkTab
+  /** The tab the page lists, one for every block. */
+  tab: WorkTab
   allReady: ReadonlySet<string>
   allWaiting: ReadonlySet<string>
   allShipped?: ReadonlySet<string>
-  /** The no-commits filter: every block open on Shipped, drawing only its
-   *  shipped tickets no commit names. */
+  /** The parent lines folded In progress, by the parent's id: the lines under
+   *  each are not drawn, nor walked. */
+  foldedParents?: ReadonlySet<string>
+  /** The no-commits filter: the page open on Shipped, every block open,
+   *  drawing only its shipped tickets no commit names. */
   noCommitsOnly?: boolean
 }
+
+/** The tab a display lists: Shipped under the no-commits filter. */
+const tabOf = (display: Pick<WorkDisplay, 'tab' | 'noCommitsOnly'>): WorkTab =>
+  display.noCommitsOnly ? 'shipped' : display.tab
 
 /** The shipped tickets a block lists: all of them, or only those no commit
  *  names under the filter. */
 export const listedShipped = (block: WorkBlock, display: Pick<WorkDisplay, 'noCommitsOnly'>) =>
   display.noCommitsOnly ? block.shipped.filter(hasNoCommits) : block.shipped
 
-/** How many beads each of a block's tabs lists in full. */
+/** How many beads each tab lists in full for one block. */
 export function tabCounts(block: WorkBlock, display: Pick<WorkDisplay, 'noCommitsOnly'>): Record<WorkTab, number> {
   return {
     shipped: listedShipped(block, display).length,
@@ -647,49 +655,109 @@ export function tabCounts(block: WorkBlock, display: Pick<WorkDisplay, 'noCommit
   }
 }
 
-/** Whether something the block shipped closed after the project's review
+/** The page's tab set: each count summed over every block on the page, 'No
+ *  epic' included, with the In progress beads that are active and the beads
+ *  held blocked. */
+export interface PageCounts {
+  counts: Record<WorkTab, number>
+  active: number
+  blocked: number
+}
+
+export function pageCounts(blocks: readonly WorkBlock[], display: Pick<WorkDisplay, 'noCommitsOnly'>): PageCounts {
+  const out: PageCounts = {
+    counts: { shipped: 0, work: 0, ready: 0, waiting: 0 },
+    active: 0,
+    blocked: 0,
+  }
+  for (const block of blocks) {
+    const counts = tabCounts(block, display)
+    for (const t of WORK_TABS) out.counts[t.id] += counts[t.id]
+    out.active += block.active
+    out.blocked += block.blocked
+  }
+  return out
+}
+
+/** The blocks the page lists: those holding something in its tab. A block
+ *  with nothing there is not listed, folded or not. */
+export function listedBlocks(
+  blocks: readonly WorkBlock[],
+  display: Pick<WorkDisplay, 'tab' | 'noCommitsOnly'>,
+): WorkBlock[] {
+  const tab = tabOf(display)
+  return visibleBlocks(blocks, display).filter((block) => tabCounts(block, display)[tab] > 0)
+}
+
+/** Whether something a block shipped closed after the project's review
  *  mark (RFC 3339), or shipped at all when there is no mark. */
 export function hasUnreviewed(block: Pick<WorkBlock, 'shipped'>, mark: string | null): boolean {
   return block.shipped.some((t) => mark === null || compareInstants(t.closedAt, mark) > 0)
 }
 
 /**
- * The tab a block opens on: Shipped while it holds shipped work the owner has
- * not reviewed; else the first of In progress, Ready next and Waiting on with
- * rows; else Shipped when it holds reviewed shipped work; else Waiting on.
+ * The tab the page opens on, by what the page holds across every block:
+ * Shipped while anything shipped the owner has not reviewed; else the first
+ * of In progress, Ready next and Waiting on with rows; else Shipped when
+ * reviewed shipped work is all there is; else Waiting on.
  */
-export function openingTab(block: WorkBlock, mark: string | null): WorkTab {
-  if (hasUnreviewed(block, mark)) return 'shipped'
-  if (inProgressCount(block) > 0) return 'work'
-  if (block.ready.length > 0) return 'ready'
-  if (block.waitingOn.length > 0) return 'waiting'
-  return block.shipped.length > 0 ? 'shipped' : 'waiting'
+export function openingTab(blocks: readonly WorkBlock[], mark: string | null): WorkTab {
+  if (blocks.some((b) => hasUnreviewed(b, mark))) return 'shipped'
+  if (blocks.some((b) => inProgressCount(b) > 0)) return 'work'
+  if (blocks.some((b) => b.ready.length > 0)) return 'ready'
+  if (blocks.some((b) => b.waitingOn.length > 0)) return 'waiting'
+  return blocks.some((b) => b.shipped.length > 0) ? 'shipped' : 'waiting'
 }
 
-/** The tab a block lists: the owner's own choice for it wins over the rule. */
-export function chosenTab(
-  block: WorkBlock,
-  choices: Readonly<Record<string, unknown>>,
-  mark: string | null,
-): WorkTab {
-  const chosen = choices[block.key]
-  return isWorkTab(chosen) ? chosen : openingTab(block, mark)
+/** The tab the page lists: the owner's own choice wins over the rule. A
+ *  stored value that is not a tab (an old per-epic record, say) is no choice. */
+export function chosenTab(choice: unknown, blocks: readonly WorkBlock[], mark: string | null): WorkTab {
+  return isWorkTab(choice) ? choice : openingTab(blocks, mark)
 }
 
-const NOTHING = { shipped: [], inWork: [], inWorkLines: [], ready: [], waitingOn: [] }
+const NOTHING = { shipped: [], inWork: [], inWorkLines: [] as DrawnLine[], ready: [], waitingOn: [] }
 
-/** The rows a block draws right now: its chosen tab's, none while folded.
- *  Under the no-commits filter it draws its Shipped tab. */
+/** An In progress line as drawn: `at` is its place in the block's whole
+ *  list, which folding elsewhere never moves; `holds` is whether lines hang
+ *  under it there, folded away or not. */
+export type DrawnLine = InWorkLine & { at: number; holds: boolean }
+
+/** The In progress lines drawn with these parents folded: each folded
+ *  parent's line stays, and every line under it goes. */
+export function openLines(lines: readonly InWorkLine[], folded: ReadonlySet<string>): DrawnLine[] {
+  const out: DrawnLine[] = []
+  let under: number | null = null
+  lines.forEach((line, at) => {
+    if (under !== null && line.depth > under) return
+    under = line.kind === 'container' && folded.has(line.issue.id) ? line.depth : null
+    out.push({ ...line, at, holds: holdsLines(lines, at) })
+  })
+  return out
+}
+
+/** Whether the line at `at` has lines under it: a parent line that folds. */
+export function holdsLines(lines: readonly InWorkLine[], at: number): boolean {
+  const line = lines[at]
+  return line?.kind === 'container' && (lines[at + 1]?.depth ?? -1) > line.depth
+}
+
+/** The rows a block draws right now: the page tab's, none while folded,
+ *  none under a folded parent line. Under the no-commits filter it draws
+ *  its Shipped tab. */
 export function shownRows(block: WorkBlock, display: WorkDisplay) {
-  const tab = display.noCommitsOnly ? 'shipped' : display.tab(block)
+  const tab = tabOf(display)
   if (!display.noCommitsOnly && display.folded(block)) return NOTHING
   switch (tab) {
     case 'shipped': {
       const listed = listedShipped(block, display)
       return { ...NOTHING, shipped: display.allShipped?.has(block.key) ? listed : listed.slice(0, SHIPPED_SHOWN) }
     }
-    case 'work':
-      return { ...NOTHING, inWork: block.inWork, inWorkLines: block.inWorkLines }
+    case 'work': {
+      const lines = openLines(block.inWorkLines, display.foldedParents ?? new Set())
+      if (!display.foldedParents?.size) return { ...NOTHING, inWork: block.inWork, inWorkLines: lines }
+      const drawn = new Set(lines.filter(counted).map((line) => line.issue.id))
+      return { ...NOTHING, inWork: block.inWork.filter((issue) => drawn.has(issue.id)), inWorkLines: lines }
+    }
     case 'ready':
       return { ...NOTHING, ready: display.allReady.has(block.key) ? block.ready : block.ready.slice(0, READY_SHOWN) }
     case 'waiting':

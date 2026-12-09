@@ -54,10 +54,10 @@ afterAll(async () => {
 })
 
 /**
- * The Work view at `width`, at a text size, with every block that has any on
- * tab `tab`. With `stale`, the page's clock runs on a day and more after the
- * fixtures load, so every line In progress is stale: nested stale lines, at
- * every depth, each with its release and close.
+ * The Work view at `width`, at a text size, on the page's tab `tab`. With
+ * `stale`, the page's clock runs on a day and more after the fixtures load,
+ * so every line In progress is stale: nested stale lines, at every depth,
+ * each with its release and close.
  */
 async function work<T>(
   path: string,
@@ -73,7 +73,7 @@ async function work<T>(
   const page = await context.newPage()
   try {
     await page.goto(server.resolvedUrls!.local[0]!.replace(/\/$/, '') + path)
-    await page.waitForSelector('section[data-block] [data-column-heads]')
+    await page.waitForSelector('[data-scroll="work"] [data-column-heads]')
     if (stale) {
       await context.clock.fastForward('30:00:00')
       // Leave the view and come back, so it asks the mock again, which judges liveness at the time of asking.
@@ -89,14 +89,9 @@ async function work<T>(
       for (let tries = 0; !(await page.$('[data-stale-action]')) && tries < 100; tries++) await context.clock.runFor(100)
     }
     await page.evaluate(() => document.fonts.ready)
-    for (const block of await page.$$('section[data-block]')) {
-      const pick = await block.$(`[role="tab"][data-tab="${tab}"]:not([data-count="0"])`)
-      if (pick && (await pick.getAttribute('aria-selected')) !== 'true') await pick.click()
-    }
-    await page.waitForFunction(
-      (t) => [...document.querySelectorAll('section[data-block][data-tab]')].some((b) => b.getAttribute('data-tab') === t),
-      tab,
-    )
+    const pick = await page.$(`[data-scroll="work"] [role="tab"][data-tab="${tab}"]`)
+    if (pick && (await pick.getAttribute('aria-selected')) !== 'true') await pick.click()
+    await page.waitForSelector(`[data-chosen-tab="${tab}"] section[data-block]`)
     return await fn(page)
   } finally {
     await context.close()
@@ -192,7 +187,7 @@ function fits(page: Page): Promise<Fit[]> {
       return Math.max(0, right - left)
     }
     const rows = [
-      ...document.querySelectorAll<HTMLElement>('section[data-block] [data-part] :is([data-row], [data-shipped-row], [data-parent-line] > button)'),
+      ...document.querySelectorAll<HTMLElement>('section[data-block] [data-part] :is([data-row], [data-shipped-row], [data-parent-line] > button:not([data-parent-fold]))'),
     ]
     return rows.map((row) => {
       const id = row.children[1] as HTMLElement
@@ -294,25 +289,24 @@ describe('Work tree columns in the browser (lm-tpe2)', () => {
       ] as const) {
         const all = await work(NESTED, width, size, 'work', lines)
         expect(new Set(all.map((l) => l.depth)).size, size).toBeGreaterThan(2)
-        for (const block of new Set(all.map((l) => l.block))) {
-          const mine = all.filter((l) => l.block === block)
-          const rows = mine.filter((l) => !l.parent)
-          for (const name of ['status', 'priority', 'updated']) {
-            for (const l of rows) expect(near(l.cells[name]!.left, rows[0]!.cells[name]!.left), `${size} ${width} ${name}`).toBe(true)
+        expect(new Set(all.map((l) => l.block)).size, `${size} ${width}: epics on the page`).toBeGreaterThan(1)
+        // One tree for the page: every line, whichever epic it hangs under, keeps the same columns.
+        const rows = all.filter((l) => !l.parent)
+        for (const name of ['status', 'priority', 'updated']) {
+          for (const l of rows) expect(near(l.cells[name]!.left, rows[0]!.cells[name]!.left), `${size} ${width} ${name}`).toBe(true)
+        }
+        // Where Status is down to its dot, the count is wider than the column and runs left of it.
+        const status = rows[0]!.cells.status!
+        if (status.right - status.left > 20) {
+          for (const l of all.filter((m) => m.parent)) {
+            expect(near(l.cells.count!.left, status.left), `${size} ${width} count`).toBe(true)
           }
-          // Where Status is down to its dot, the count is wider than the column and runs left of it.
-          const status = rows[0]!.cells.status!
-          if (status.right - status.left > 20) {
-            for (const l of mine.filter((m) => m.parent)) {
-              expect(near(l.cells.count!.left, status.left), `${size} ${width} count`).toBe(true)
-            }
-          }
-          for (const depth of new Set(mine.map((l) => l.depth))) {
-            const at = mine.filter((l) => l.depth === depth && !l.parent)
-            if (width >= 900) for (const l of at) expect(l.title.shown, `${size} ${width} title shown`).toBe(true)
-            if (at.some((l) => !l.title.shown)) continue
-            for (const l of at) expect(near(l.title.left, at[0]!.title.left), `${size} ${width} title at ${depth}`).toBe(true)
-          }
+        }
+        for (const depth of new Set(all.map((l) => l.depth))) {
+          const at = all.filter((l) => l.depth === depth && !l.parent)
+          if (width >= 900) for (const l of at) expect(l.title.shown, `${size} ${width} title shown`).toBe(true)
+          if (at.some((l) => !l.title.shown)) continue
+          for (const l of at) expect(near(l.title.left, at[0]!.title.left), `${size} ${width} title at ${depth}`).toBe(true)
         }
       }
     },
@@ -371,10 +365,8 @@ describe('Work tree columns in the browser (lm-tpe2)', () => {
             if (stale) expect(staleLines.some((f) => f.key.split(' ').at(-1)!.split('.').length > 2), `${where}: a nested stale line`).toBe(true)
             for (const f of staleLines) expect(f.controls, where).toHaveLength(2)
             for (const f of all) keepsTheRules(f, where)
-            for (const block of new Set(all.map((f) => f.block))) {
-              const rows = all.filter((f) => f.block === block && !Number.isNaN(f.status.left))
-              for (const f of rows) expect(near(f.status.left, rows[0]!.status.left), `${where} ${f.key} Status lines up`).toBe(true)
-            }
+            const rows = all.filter((f) => !Number.isNaN(f.status.left))
+            for (const f of rows) expect(near(f.status.left, rows[0]!.status.left), `${where} ${f.key} Status lines up`).toBe(true)
             expect(scroll, where).toEqual({ list: 0, page: 0 })
           }
         }
@@ -477,6 +469,129 @@ describe('Work tree columns in the browser (lm-tpe2)', () => {
           })
         }
       }
+    },
+    TIMEOUT,
+  )
+  test(
+    'draws one tree: each epic a top line with its count at Status, no box round it, space alone between epics',
+    async () => {
+      for (const [tab, width] of [
+        ['work', 1440],
+        ['work', 720],
+        ['shipped', 1440],
+        ['shipped', 720],
+      ] as const) {
+        const where = `${tab} ${width}`
+        const page = await work(NESTED, width, 'comfortable', tab, (p) =>
+          p.evaluate(() => {
+            const groups = [...document.querySelectorAll<HTMLElement>('[data-work-tree] > section[data-block]')]
+            const status = document.querySelector('[data-column-heads] [data-head="status"]')!.getBoundingClientRect()
+            // What no background at all computes to, read off an element painted transparent.
+            const probe = document.body.appendChild(document.createElement('span'))
+            probe.style.background = 'transparent'
+            const clear = getComputedStyle(probe).backgroundColor
+            probe.remove()
+            return {
+              tablists: document.querySelectorAll('[data-scroll="work"] [role="tablist"]').length,
+              heads: document.querySelectorAll('[data-column-heads]').length,
+              status: status.left,
+              groups: groups.map((g) => {
+                const style = getComputedStyle(g)
+                const count = g.querySelector('[data-epic-count]')!.getBoundingClientRect()
+                return {
+                  role: g.getAttribute('role'),
+                  name: g.getAttribute('aria-label'),
+                  border: ['top', 'right', 'bottom', 'left'].map((side) => style.getPropertyValue(`border-${side}-width`)),
+                  panel: style.backgroundColor !== clear,
+                  radius: style.borderRadius,
+                  count: count.left,
+                  top: g.getBoundingClientRect().top,
+                  bottom: g.getBoundingClientRect().bottom,
+                }
+              }),
+            }
+          }),
+        )
+        expect(page.tablists, where).toBe(1)
+        expect(page.heads, where).toBe(1)
+        expect(page.groups.length, `${where}: epics`).toBeGreaterThan(1)
+        for (const g of page.groups) {
+          expect(g.role, where).toBe('group')
+          expect(g.name, where).toBeTruthy()
+          expect(g.border, `${where} ${g.name}: no border`).toEqual(['0px', '0px', '0px', '0px'])
+          expect(g.panel, `${where} ${g.name}: no panel`).toBe(false)
+          expect(g.radius, `${where} ${g.name}: no rounded box`).toBe('0px')
+          expect(near(g.count, page.status), `${where} ${g.name}: its count at Status`).toBe(true)
+        }
+        for (let i = 1; i < page.groups.length; i++) {
+          const gap = page.groups[i]!.top - page.groups[i - 1]!.bottom
+          expect(gap, `${where}: space between epics`).toBeGreaterThan(12)
+          expect(gap, `${where}: space between epics`).toBeLessThan(30)
+        }
+      }
+    },
+    TIMEOUT,
+  )
+  test(
+    'shows each epic its progress whole beside its title on a wide list, its title giving way first',
+    async () => {
+      for (const tab of ['work', 'shipped']) {
+        const epics = await work(NESTED, 1440, 'comfortable', tab, (p) =>
+          p.evaluate(() =>
+            [...document.querySelectorAll<HTMLElement>('[data-work-tree] [data-epic-line]')]
+              .filter((line) => line.querySelector('[data-progress-words]'))
+              .map((line) => {
+                const clip = line.querySelector('[data-epic-progress] > span')!.getBoundingClientRect()
+                const bar = line.querySelector('[role="progressbar"]')!.getBoundingClientRect()
+                const words = line.querySelector('[data-progress-words]')!.getBoundingClientRect()
+                const title = line.querySelector('[data-epic-title] span')!.getBoundingClientRect()
+                return {
+                  id: line.closest('section')!.getAttribute('data-block'),
+                  words: line.querySelector('[data-progress-words]')!.textContent,
+                  bar: bar.right <= clip.right + 0.5 && bar.bottom <= clip.bottom + 0.5,
+                  shown: words.right <= clip.right + 0.5 && words.bottom <= clip.bottom + 0.5,
+                  title: title.width,
+                }
+              }),
+          ),
+        )
+        expect(epics.map((e) => e.id).sort(), tab).toEqual(['djinn-d2q', 'djinn-e4p'])
+        for (const e of epics) {
+          expect(e.bar, `${tab} ${e.id}: its bar`).toBe(true)
+          expect(e.shown, `${tab} ${e.id}: '${e.words}' in sight`).toBe(true)
+          expect(e.title, `${tab} ${e.id}: its title`).toBeGreaterThan(160)
+        }
+      }
+    },
+    TIMEOUT,
+  )
+  test(
+    'folds a parent line by the chevron on its rail, leaving the rest of its epic open',
+    async () => {
+      const seen = await work(NESTED, 1440, 'comfortable', 'work', async (p) => {
+        const read = () =>
+          p.evaluate(() => {
+            const parent = document.querySelector<HTMLElement>('[data-container="djinn-g5h"]')!
+            const fold = parent.querySelector('[data-parent-fold]')!.getBoundingClientRect()
+            const icon = parent.querySelector('button svg')!.getBoundingClientRect()
+            const rail = [...parent.querySelectorAll<HTMLElement>('[data-rails] > span')].at(-2)!.getBoundingClientRect()
+            return {
+              rows: [...document.querySelectorAll('[data-block="djinn-e4p"] [data-row]')].map((r) => r.getAttribute('data-row')),
+              others: document.querySelectorAll('[data-block="djinn-d2q"] [data-row]').length,
+              onRail: Math.abs((fold.left + fold.right) / 2 - rail.left) < 1.5,
+              clear: fold.right <= icon.left,
+            }
+          })
+        const before = await read()
+        await p.click('[data-container="djinn-g5h"] [data-parent-fold]')
+        return { before, after: await read() }
+      })
+      expect(seen.before.onRail).toBe(true)
+      expect(seen.before.clear).toBe(true)
+      expect(seen.before.rows).toContain('djinn-g5h.1')
+      expect(seen.after.rows).not.toContain('djinn-g5h.1')
+      expect(seen.after.rows).not.toContain('djinn-g5h.3.1')
+      expect(seen.after.others).toBe(seen.before.others)
     },
     TIMEOUT,
   )

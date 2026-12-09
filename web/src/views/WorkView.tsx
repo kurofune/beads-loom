@@ -55,10 +55,13 @@ import {
   buildWorkBlocks,
   chosenTab,
   isFolded,
+  isWorkTab,
+  listedBlocks,
   listedShipped,
   missingAncestors,
   NO_ANCESTRY,
   openingTab,
+  pageCounts,
   placesAll,
   readAncestors,
   READY_SHOWN,
@@ -88,9 +91,10 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 const NONE: Issue[] = []
 
 /**
- * Work — each epic's work: what shipped, what is in progress, what is ready
- * next and what it waits on, one at a time behind four status tabs. A
- * project opens here.
+ * Work — the project's work by epic: what shipped, what is in progress, what
+ * is ready next and what it waits on, one at a time behind one set of four
+ * status tabs for the page, as one tree with each epic a top line. A project
+ * opens here.
  *
  * A review screen, not a picker: the owner reads what shipped since they last
  * looked, what the agents hold, what they will take next in the order they
@@ -184,22 +188,23 @@ function WorkScreen({ projects, projectName }: { projects: Project[]; projectNam
   })
 
   const [choices, setChoices] = useBlockChoices<boolean>(FOLDS_KEY, projectName)
-  const [tabChoices, setTabChoice] = useBlockChoices<WorkTab>(TABS_KEY, projectName)
+  const [parentChoices, setParentFold] = useBlockChoices<boolean>(PARENT_FOLDS_KEY, projectName)
+  const foldedParents = useMemo(
+    () => new Set(Object.keys(parentChoices).filter((id) => parentChoices[id] === true)),
+    [parentChoices],
+  )
+  const [tabChoice, setTabChoice] = usePageChoice(TAB_KEY, projectName)
   const markAt = reviewMark?.at ?? null
-  // The tab each block opened on, kept once the list, the schema and what
+  // The tab the page opened on, kept once the list, the schema and what
   // shipped are all read in full: a refetch that brings a new closure must
-  // not move a block the owner is reading. Until then, and while a read has
-  // failed, each block follows the rule over what is in hand.
-  const [opened, setOpened] = useState<Readonly<Record<string, WorkTab>>>({})
+  // not move a page the owner is reading. Until then, and while a read has
+  // failed, the page follows the rule over what is in hand.
+  const [opened, setOpened] = useState<WorkTab | null>(null)
   const readInFull =
     !isLoading && !error && schemaRead && placed !== undefined && !unread && !shippedQuery.error && !placeError
   useEffect(() => {
-    if (!readInFull) return
-    const fresh = allBlocks.filter((b) => !(b.key in opened))
-    if (fresh.length === 0) return
-    setOpened((was) => ({ ...Object.fromEntries(fresh.map((b) => [b.key, openingTab(b, markAt)])), ...was }))
+    if (readInFull && opened === null) setOpened(openingTab(allBlocks, markAt))
   }, [allBlocks, opened, readInFull, markAt])
-  const tabs = useMemo(() => ({ ...opened, ...tabChoices }), [opened, tabChoices])
   const [allReady, setAllReady] = useState<ReadonlySet<string>>(() => new Set())
   const [allWaiting, setAllWaiting] = useState<ReadonlySet<string>>(() => new Set())
   const [allShipped, setAllShipped] = useState<ReadonlySet<string>>(() => new Set())
@@ -208,16 +213,21 @@ function WorkScreen({ projects, projectName }: { projects: Project[]; projectNam
   const display = useMemo<WorkDisplay>(
     () => ({
       folded: (block) => !noCommitsOnly && isFolded(block, choices),
-      tab: (block) => (noCommitsOnly ? 'shipped' : chosenTab(block, tabs, markAt)),
+      tab: noCommitsOnly ? 'shipped' : chosenTab(tabChoice ?? opened, allBlocks, markAt),
       allReady,
       allWaiting,
       allShipped,
+      foldedParents,
       noCommitsOnly,
     }),
-    [choices, tabs, markAt, allReady, allWaiting, allShipped, noCommitsOnly],
+    [choices, tabChoice, opened, allBlocks, markAt, allReady, allWaiting, allShipped, foldedParents, noCommitsOnly],
   )
-  const blocks = useMemo(() => visibleBlocks(allBlocks, display), [allBlocks, display])
+  const page = useMemo(() => pageCounts(visibleBlocks(allBlocks, display), display), [allBlocks, display])
+  const blocks = useMemo(() => listedBlocks(allBlocks, display), [allBlocks, display])
   const rows = useMemo(() => walkOrder(blocks, display), [blocks, display])
+  const ids = useId()
+  const tabId = (t: WorkTab) => `${ids}-tab-${t}`
+  const panelId = `${ids}-panel`
   const [focusKey, setFocusKey] = useState<string | null>(null)
   const focused = rows.find((r) => r.key === focusKey) ?? null
   const now = useTicker()
@@ -345,7 +355,7 @@ function WorkScreen({ projects, projectName }: { projects: Project[]; projectNam
       )
     }
     return (
-      <div className="h-full overflow-y-auto px-4 py-3 max-md:px-2" data-scroll="work">
+      <div className="@container h-full overflow-y-auto px-4 py-3 max-md:px-2" data-scroll="work">
         {noCommitsOnly && (
           <p className="mb-3 flex items-center gap-2 px-2 text-[12px] text-muted" data-filter-note="">
             {blocks.length > 0
@@ -356,43 +366,75 @@ function WorkScreen({ projects, projectName }: { projects: Project[]; projectNam
             </button>
           </p>
         )}
-        {blocks.map((block) => (
-          <BlockSection
-            key={block.key}
-            project={projectName}
-            block={block}
-            page={pageById}
-            folded={display.folded(block)}
-            foldable={!noCommitsOnly}
-            tab={display.tab(block)}
-            display={display}
-            focusKey={focusKey}
-            now={now}
-            commitsFailed={shippedQuery.data?.commitsFailed.includes(projectName) ?? false}
-            expanded={expanded}
-            onToggleShipped={(id) => toggle(setExpanded, id)}
-            onShowAllShipped={() => toggle(setAllShipped, block.key)}
-            onFold={() => setChoices(block.key, !display.folded(block))}
-            onTab={
-              noCommitsOnly
-                ? null
-                : (tab) => {
-                    setTabChoice(block.key, tab)
-                    if (display.folded(block)) setChoices(block.key, false)
-                  }
+        <WorkTabs
+          counts={page.counts}
+          active={page.active}
+          blocked={page.blocked}
+          chosen={display.tab}
+          tabId={tabId}
+          panelId={panelId}
+          onTab={noCommitsOnly ? null : setTabChoice}
+        />
+        <div
+          role="tabpanel"
+          id={panelId}
+          aria-labelledby={tabId(display.tab)}
+          tabIndex={0}
+          className="work-fit-box mt-4 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          style={fitOf(blocks, display)}
+          data-chosen-tab={display.tab}
+        >
+          <div
+            className="work-fit"
+            data-fit-stale={
+              (display.tab === 'work' && blocks.some((b) => shownRows(b, display).inWorkLines.some(staleLine))) ||
+              undefined
             }
-            onShowAllReady={() => toggle(setAllReady, block.key)}
-            onShowAllWaiting={() => toggle(setAllWaiting, block.key)}
-            onOpen={(key) => {
-              const row = rows.find((r) => r.key === key)
-              if (row) openRow(row)
-            }}
-            onOpenIssue={toRoute}
-            onFocus={steer}
-            onRelease={(issue) => setReleasing(claimOf(issue))}
-            onCloseIssue={(issue) => setClosing(claimOf(issue))}
-          />
-        ))}
+          >
+            {blocks.length > 0 ? (
+              <>
+                <ColumnHeads />
+                <div className="flex flex-col gap-[1.125rem]" data-work-tree="">
+                  {blocks.map((block) => (
+                    <EpicGroup
+                      key={block.key}
+                      project={projectName}
+                      block={block}
+                      page={pageById}
+                      folded={display.folded(block)}
+                      foldable={!noCommitsOnly}
+                      display={display}
+                      focusKey={focusKey}
+                      now={now}
+                      commitsFailed={shippedQuery.data?.commitsFailed.includes(projectName) ?? false}
+                      expanded={expanded}
+                      onToggleShipped={(id) => toggle(setExpanded, id)}
+                      onShowAllShipped={() => toggle(setAllShipped, block.key)}
+                      onFold={() => setChoices(block.key, !display.folded(block))}
+                      onShowAllReady={() => toggle(setAllReady, block.key)}
+                      onShowAllWaiting={() => toggle(setAllWaiting, block.key)}
+                      onFoldParent={(id) => setParentFold(id, !foldedParents.has(id))}
+                      onOpen={(key) => {
+                        const row = rows.find((r) => r.key === key)
+                        if (row) openRow(row)
+                      }}
+                      onOpenIssue={toRoute}
+                      onFocus={steer}
+                      onRelease={(issue) => setReleasing(claimOf(issue))}
+                      onCloseIssue={(issue) => setClosing(claimOf(issue))}
+                    />
+                  ))}
+                </div>
+              </>
+            ) : (
+              !noCommitsOnly && (
+                <p className="flex h-9 items-center px-2.5 text-[12.5px] text-faint" data-empty-tab={display.tab}>
+                  {EMPTY_TAB[display.tab]}
+                </p>
+              )
+            )}
+          </div>
+        </div>
       </div>
     )
   }
@@ -638,38 +680,71 @@ function rowElement(key: string): Element | null {
 }
 
 const FOLDS_KEY = 'loom:work:folds:'
-const TABS_KEY = 'loom:work:tabs:'
+const PARENT_FOLDS_KEY = 'loom:work:parent-folds:'
+const TAB_KEY = 'loom:work:tabs:'
+
+/** What the browser session keeps under `key`, or null when it keeps nothing
+ *  readable there. */
+function readKept(key: string): unknown {
+  try {
+    const raw = sessionStorage.getItem(key)
+    return raw ? (JSON.parse(raw) as unknown) : null
+  } catch {
+    return null
+  }
+}
+
+/** Keeps `value` under `key` for the browser session. */
+function keep(key: string, value: unknown) {
+  try {
+    sessionStorage.setItem(key, JSON.stringify(value))
+  } catch {
+    // Private mode can reject writes; the choice still holds for this visit.
+  }
+}
 
 /**
  * The owner's choices per block for this project, kept for the browser
  * session under `prefix`: a block the owner set by hand keeps that setting
  * across views and reloads until the tab closes, and a block never touched
- * follows its default. Folds and tab picks are kept this way.
+ * follows its default. Folds, an epic's and a parent line's, are kept this way.
  */
 function useBlockChoices<T>(prefix: string, project: string): [Record<string, T>, (key: string, value: T) => void] {
   const [choices, setAll] = useState<Record<string, T>>(() => {
-    try {
-      const raw = sessionStorage.getItem(prefix + project)
-      const parsed: unknown = raw ? JSON.parse(raw) : {}
-      return parsed && typeof parsed === 'object' ? (parsed as Record<string, T>) : {}
-    } catch {
-      return {}
-    }
+    const kept = readKept(prefix + project)
+    return kept && typeof kept === 'object' ? (kept as Record<string, T>) : {}
   })
   const set = useCallback(
     (key: string, value: T) =>
       setAll((current) => {
         const next = { ...current, [key]: value }
-        try {
-          sessionStorage.setItem(prefix + project, JSON.stringify(next))
-        } catch {
-          // Private mode can reject writes; the choice still holds for this visit.
-        }
+        keep(prefix + project, next)
         return next
       }),
     [prefix, project],
   )
   return [choices, set]
+}
+
+/**
+ * The owner's pick of the page's tab for this project, kept for the browser
+ * session under `prefix` the way folds are, or null while they have picked
+ * none. What an older build kept there, one pick per epic, is no pick: the
+ * page then opens by the rule.
+ */
+function usePageChoice(prefix: string, project: string): [WorkTab | null, (tab: WorkTab) => void] {
+  const [choice, setChoice] = useState<WorkTab | null>(() => {
+    const kept = readKept(prefix + project)
+    return isWorkTab(kept) ? kept : null
+  })
+  const set = useCallback(
+    (tab: WorkTab) => {
+      setChoice(tab)
+      keep(prefix + project, tab)
+    },
+    [prefix, project],
+  )
+  return [choice, set]
 }
 
 /** Each tab's top edge: the hue of the status its beads are in. */
@@ -688,29 +763,58 @@ const TAB_FLOOR: Record<WorkTab, string> = {
   waiting: '7rem',
 }
 
-/** What an empty tab says, in one line. */
+/** What the page says, in one line, when no epic has anything in its tab. */
 const EMPTY_TAB: Record<WorkTab, string> = {
-  shipped: 'Nothing here shipped in this window.',
-  work: 'Nothing here is in progress.',
-  ready: 'Nothing here is ready next.',
-  waiting: 'Nothing here waits on another bead.',
+  shipped: 'Nothing shipped in this window.',
+  work: 'Nothing is in progress.',
+  ready: 'Nothing is ready next.',
+  waiting: 'Nothing waits on another bead.',
 }
 
 /** A tab's size: it grows by its share of the beads from its floor, which it
- *  never shrinks below unless the block is narrower; tabs that do not fit
+ *  never shrinks below unless the page is narrower; tabs that do not fit
  *  beside each other wrap. */
 function tabFlex(tab: WorkTab, counts: Record<WorkTab, number>) {
   const none = WORK_TABS.every((t) => counts[t.id] === 0)
   return { flex: `${none ? 1 : counts[tab]} 1 0`, minWidth: `min(${TAB_FLOOR[tab]}, 100%)` }
 }
 
-function BlockSection({
+/** A block's count for the page's tab, as its top line says it at the Status
+ *  column: '7 of 131 in progress', '17 shipped', '13 ready', '5 waiting'. The
+ *  words after the number give way with Pri on a narrow list. */
+const epicCount = (block: WorkBlock, tab: WorkTab, n: number): [string, string] =>
+  tab === 'work'
+    ? [block.progress ? `${n} of ${block.progress.total}` : `${n}`, ' in progress']
+    : [`${n}`, ` ${EPIC_COUNT_WORD[tab]}`]
+
+const EPIC_COUNT_WORD: Record<Exclude<WorkTab, 'work'>, string> = {
+  shipped: 'shipped',
+  ready: 'ready',
+  waiting: 'waiting',
+}
+
+function EpicCount({ count: [lead, words] }: { count: [string, string] }) {
+  return (
+    <>
+      {lead}
+      <span data-count-words="">{words}</span>
+    </>
+  )
+}
+
+/**
+ * One epic of the page's tree, or 'No epic': its top line (fold chevron, type
+ * icon, title, id, progress, and at the Status column its count for the
+ * page's tab), and under it, on a rail, the beads that tab lists. No box
+ * around it: space alone sets it apart from the next. A screen reader hears
+ * it as a group named for its epic.
+ */
+function EpicGroup({
   project,
   block,
   page,
   folded,
   foldable,
-  tab,
   display,
   focusKey,
   now,
@@ -719,9 +823,9 @@ function BlockSection({
   onToggleShipped,
   onShowAllShipped,
   onFold,
-  onTab,
   onShowAllReady,
   onShowAllWaiting,
+  onFoldParent,
   onOpen,
   onOpenIssue,
   onFocus,
@@ -735,8 +839,6 @@ function BlockSection({
   folded: boolean
   /** False under the no-commits filter, which holds every block open. */
   foldable: boolean
-  /** The tab listed, while the block is open. */
-  tab: WorkTab
   display: WorkDisplay
   focusKey: string | null
   now: number
@@ -745,21 +847,20 @@ function BlockSection({
   onToggleShipped: (id: string) => void
   onShowAllShipped: () => void
   onFold: () => void
-  /** The owner picked a tab; null under the no-commits filter, which holds Shipped. */
-  onTab: ((tab: WorkTab) => void) | null
   onShowAllReady: () => void
   onShowAllWaiting: () => void
+  /** Folds or unfolds a parent line In progress, by the parent's id. */
+  onFoldParent: (id: string) => void
   onOpen: (key: string, id: string) => void
   onOpenIssue: (id: string) => void
   onFocus: (key: string) => void
   onRelease: (issue: Issue) => void
   onCloseIssue: (issue: Issue) => void
 }) {
-  const ids = useId()
-  const tabId = (t: WorkTab) => `${ids}-tab-${t}`
-  const panelId = `${ids}-panel`
+  const tab = display.tab
   const shown = shownRows(block, display)
-  const counts = tabCounts(block, display)
+  const n = tabCounts(block, display)[tab]
+  const count = epicCount(block, tab, n)
   const rowProps = (section: RowSection, id: string) => {
     const key = rowKey(block.key, section, id)
     return {
@@ -772,20 +873,13 @@ function BlockSection({
   const label = block.epic ? block.epic.title : 'No epic'
   const listed = listedShipped(block, display)
   const tabName = WORK_TABS.find((t) => t.id === tab)?.name ?? ''
-  const more = (all: boolean, n: number) => (all ? 'Show fewer' : `Show all ${n}`)
+  const more = (all: boolean, count: number) => (all ? 'Show fewer' : `Show all ${count}`)
 
   const list = () => {
-    if (counts[tab] === 0) {
-      return (
-        <p className="flex h-9 items-center px-2.5 text-[12.5px] text-faint" data-empty-tab={tab}>
-          {EMPTY_TAB[tab]}
-        </p>
-      )
-    }
     switch (tab) {
       case 'shipped':
         return (
-          <ul>
+          <>
             {shown.shipped.map((ticket) => (
               <ShippedLine
                 key={ticket.id}
@@ -802,65 +896,70 @@ function BlockSection({
                 {more(display.allShipped?.has(block.key) ?? false, listed.length)}
               </MoreButton>
             )}
-          </ul>
+          </>
         )
       case 'work':
-        return (
-          <ul>
-            {shown.inWorkLines.map((line, at) =>
-              line.kind === 'container' ? (
-                <ParentLine
-                  key={`parent ${line.issue.id} ${at}`}
-                  line={line}
-                  row={line.listed ? null : rowProps('work', line.issue.id)}
-                  onOpen={() => onOpenIssue(line.issue.id)}
-                />
-              ) : (
-                <TicketRow
-                  key={line.issue.id}
-                  issue={line.issue}
-                  depth={line.depth}
-                  now={now}
-                  updated={{ at: line.issue.lastActivity, what: 'activity' }}
-                  status={
-                    line.issue.activity ? (
-                      <ActivityMark
-                        activity={line.issue.activity}
-                        lastActivity={line.issue.lastActivity}
-                        lease={line.issue.lease}
-                        now={now}
-                        cell
-                      />
-                    ) : (
-                      <StatusWord status={line.issue.status}>{statusLabel(line.issue.status)}</StatusWord>
-                    )
-                  }
-                  actions={
-                    line.issue.activity === 'stale' && (
-                      <StaleClaimActions
-                        project={project}
-                        id={line.issue.id}
-                        onRelease={() => onRelease(line.issue)}
-                        onClose={() => onCloseIssue(line.issue)}
-                      />
-                    )
-                  }
-                  {...rowProps('work', line.issue.id)}
-                >
-                  <LeaseMark lease={line.issue.lease} now={now} />
-                  <Assignee name={line.issue.assignee} />
-                </TicketRow>
-              ),
-            )}
-          </ul>
+        return shown.inWorkLines.map((line) =>
+          line.kind === 'container' ? (
+            <ParentLine
+              key={`parent ${line.issue.id} ${line.at}`}
+              line={line}
+              row={line.listed ? null : rowProps('work', line.issue.id)}
+              onOpen={() => onOpenIssue(line.issue.id)}
+              fold={
+                line.holds
+                  ? {
+                      folded: display.foldedParents?.has(line.issue.id) ?? false,
+                      onFold: () => onFoldParent(line.issue.id),
+                    }
+                  : null
+              }
+            />
+          ) : (
+            <TicketRow
+              key={line.issue.id}
+              issue={line.issue}
+              depth={line.depth + 1}
+              now={now}
+              updated={{ at: line.issue.lastActivity, what: 'activity' }}
+              status={
+                line.issue.activity ? (
+                  <ActivityMark
+                    activity={line.issue.activity}
+                    lastActivity={line.issue.lastActivity}
+                    lease={line.issue.lease}
+                    now={now}
+                    cell
+                  />
+                ) : (
+                  <StatusWord status={line.issue.status}>{statusLabel(line.issue.status)}</StatusWord>
+                )
+              }
+              actions={
+                line.issue.activity === 'stale' && (
+                  <StaleClaimActions
+                    project={project}
+                    id={line.issue.id}
+                    onRelease={() => onRelease(line.issue)}
+                    onClose={() => onCloseIssue(line.issue)}
+                  />
+                )
+              }
+              {...rowProps('work', line.issue.id)}
+            >
+              <LeaseMark lease={line.issue.lease} now={now} />
+              <Assignee name={line.issue.assignee} />
+            </TicketRow>
+          ),
         )
       case 'ready':
         return (
-          <ul>
+          <>
             {shown.ready.map((issue) => (
               <TicketRow
                 key={issue.id}
                 issue={issue}
+                depth={1}
                 now={now}
                 updated={updatedOf(issue)}
                 status={<StatusWord tone="var(--accent)">Ready</StatusWord>}
@@ -881,16 +980,17 @@ function BlockSection({
             {block.ready.length > READY_SHOWN && (
               <MoreButton onClick={onShowAllReady}>{more(display.allReady.has(block.key), block.ready.length)}</MoreButton>
             )}
-          </ul>
+          </>
         )
       case 'waiting':
         return (
-          <ul>
+          <>
             {shown.waitingOn.map((blocker) => (
               <BlockerRow
                 key={blocker.id}
                 blocker={blocker}
                 issue={page.get(blocker.id)}
+                depth={1}
                 now={now}
                 {...rowProps('waiting', blocker.id)}
               />
@@ -900,126 +1000,105 @@ function BlockSection({
                 {more(display.allWaiting.has(block.key), block.waitingOn.length)}
               </MoreButton>
             )}
-          </ul>
+          </>
         )
     }
   }
 
   return (
-    <section
-      className="mb-4 rounded-lg border border-line px-4 pt-3.5 pb-4 max-md:px-3"
-      data-block={block.key}
-      data-folded={folded || undefined}
-      data-tab={folded ? undefined : tab}
-      aria-label={label}
-    >
-      <header className="flex min-w-0 items-center gap-2.5">
+    <section role="group" aria-label={label} data-block={block.key} data-folded={folded || undefined}>
+      <div
+        className={clsx('flex items-center', LINE, HOLDS_COLUMNS)}
+        style={{ height: EPIC_H, ['--epic-id' as string]: `${(block.epic?.id.length ?? 0) * 6.9}px` }}
+        data-epic-line=""
+      >
         <button
           type="button"
-          className="btn btn-quiet h-6 w-6 shrink-0 justify-center px-0"
+          className="btn btn-quiet h-6 w-4 shrink-0 justify-center px-0"
           aria-expanded={!folded}
           aria-label={`${folded ? 'Unfold' : 'Fold'} ${label}`}
-          title={foldable ? (folded ? 'Unfold this block' : 'Fold this block') : 'Clear the no-commits filter to fold'}
+          title={foldable ? (folded ? 'Unfold this epic' : 'Fold this epic') : 'Clear the no-commits filter to fold'}
           disabled={!foldable}
           onClick={onFold}
         >
-          <svg
-            viewBox="0 0 10 10"
-            width="9"
-            height="9"
-            aria-hidden="true"
-            style={{ transform: folded ? 'rotate(-90deg)' : undefined, transition: 'transform var(--dur-fast)' }}
-          >
-            <path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
-          </svg>
+          <FoldChevron folded={folded} />
         </button>
 
-        {block.epic ? (
-          <button
-            type="button"
-            className="flex min-w-0 items-center gap-2.5 rounded-sm text-left hover:underline"
-            onClick={() => block.epic && onOpenIssue(block.epic.id)}
-            title={`Open ${block.epic.id}`}
-          >
-            <TypeGlyph type={block.epic.type} className="h-4 w-4" />
-            <h2 className="truncate text-[15px] font-semibold text-ink">{block.epic.title}</h2>
-            <span className="mono shrink-0 text-[11.5px] text-faint">{block.epic.id}</span>
-          </button>
-        ) : (
-          <h2 className="text-[15px] font-semibold text-ink">No epic</h2>
-        )}
-        {block.epic?.status === 'closed' && (
-          <span className="chip shrink-0" data-epic-closed="" title="This epic is closed; it shows here for what it shipped">
-            closed
-          </span>
-        )}
-      </header>
+        <h2 className="flex min-w-0 shrink-[1000000] items-center" data-epic-title="">
+          {block.epic ? (
+            <button
+              type="button"
+              className="flex min-w-0 items-center gap-[var(--line-gap)] rounded-sm text-left hover:underline"
+              onClick={() => block.epic && onOpenIssue(block.epic.id)}
+              title={`Open ${block.epic.id}`}
+            >
+              <TypeGlyph type={block.epic.type} className="h-4 w-4 shrink-0" />
+              <span className="min-w-[1.75rem] truncate text-[15px] font-semibold text-ink">{block.epic.title}</span>
+              <span className="mono shrink-0 text-[11.5px] text-faint">{block.epic.id}</span>
+            </button>
+          ) : (
+            <span className="min-w-[1.75rem] truncate text-[15px] font-semibold text-ink">No epic</span>
+          )}
+        </h2>
 
-      {block.progress && (
-        <div className="mt-2 pl-[2.125rem]">
-          <Progress {...block.progress} />
-        </div>
-      )}
-
-      <WorkTabs
-        label={label}
-        counts={counts}
-        active={block.active}
-        chosen={folded ? null : tab}
-        tab={tab}
-        tabId={tabId}
-        panelId={folded ? undefined : panelId}
-        blocked={block.blocked}
-        onTab={onTab}
-      />
-
-      {!folded && (
-        <div
-          role="tabpanel"
-          id={panelId}
-          aria-labelledby={tabId(tab)}
-          tabIndex={0}
-          className="work-fit-box mt-3 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-accent"
-          style={fitOf(shown, tab)}
-          data-part={tabName}
+        <span
+          className={clsx(
+            'mr-auto max-w-[calc(100%-var(--epic-reserve))] min-w-0 shrink grow basis-auto overflow-hidden',
+            OWN_GAP.outer,
+          )}
+          data-epic-progress=""
         >
-          <div className="work-fit" data-fit-stale={(tab === 'work' && shown.inWorkLines.some(staleLine)) || undefined}>
-            {counts[tab] > 0 && <ColumnHeads />}
-            {list()}
-          </div>
-        </div>
-      )}
+          <span
+            className={clsx(
+              'flex h-[18px] flex-wrap content-start items-center gap-x-2.5 gap-y-1 overflow-hidden',
+              OWN_GAP.inner,
+            )}
+          >
+            {block.epic?.status === 'closed' && (
+              <span
+                className="chip shrink-0"
+                data-epic-closed=""
+                title="This epic is closed; it shows here for what it shipped"
+              >
+                closed
+              </span>
+            )}
+            {block.progress && <Progress {...block.progress} />}
+          </span>
+        </span>
+
+        <span className={clsx('truncate text-[12px] text-faint', COL.count)} title={count.join('')} data-epic-count={n}>
+          <EpicCount count={count} />
+        </span>
+        <span className={COL.updated} aria-hidden="true" data-col-slot="updated" />
+      </div>
+
+      {!folded && <ul data-part={tabName}>{list()}</ul>}
     </section>
   )
 }
 
 /**
- * A block's four status tabs: each its count large and its name under it,
- * as wide as its share of the block's beads. A true tab list: the arrow
- * keys, Home and End move between the tabs and pick the one they reach. In a
- * folded block no tab is picked; picking one opens the block on it.
+ * The page's four status tabs: each its count large and its name under it,
+ * as wide as its share of the page's beads. A true tab list: the arrow keys,
+ * Home and End move between the tabs and pick the one they reach.
  */
 function WorkTabs({
-  label,
   counts,
   active,
   chosen,
-  tab,
   tabId,
   panelId,
   blocked,
   onTab,
 }: {
-  label: string
   counts: Record<WorkTab, number>
   active: number
-  /** The tab on show, or null while the block is folded. */
-  chosen: WorkTab | null
-  /** The tab the keyboard enters the list on. */
-  tab: WorkTab
+  /** The tab on show. */
+  chosen: WorkTab
   tabId: (tab: WorkTab) => string
-  panelId: string | undefined
-  /** How many beads the block holds blocked. */
+  panelId: string
+  /** How many beads the page holds blocked. */
   blocked: number
   onTab: ((tab: WorkTab) => void) | null
 }) {
@@ -1055,12 +1134,7 @@ function WorkTabs({
     return undefined
   }
   return (
-    <div
-      role="tablist"
-      aria-label={`${label}: beads by status`}
-      className="mt-4 flex flex-wrap gap-[3px]"
-      onKeyDown={onKeyDown}
-    >
+    <div role="tablist" aria-label="Beads by status" className="flex flex-wrap gap-[3px]" onKeyDown={onKeyDown}>
       {WORK_TABS.map((t) => {
         const selected = t.id === chosen
         const n = counts[t.id]
@@ -1074,7 +1148,7 @@ function WorkTabs({
             aria-selected={selected}
             aria-controls={selected ? panelId : undefined}
             aria-disabled={disabled || undefined}
-            tabIndex={t.id === tab ? 0 : -1}
+            tabIndex={selected ? 0 : -1}
             data-tab={t.id}
             data-count={n}
             title={title(t.id)}
@@ -1103,35 +1177,54 @@ function WorkTabs({
   )
 }
 
+/** A fold control's chevron: down while open, right while folded. */
+function FoldChevron({ folded }: { folded: boolean }) {
+  return (
+    <svg
+      viewBox="0 0 10 10"
+      width="9"
+      height="9"
+      aria-hidden="true"
+      style={{ transform: folded ? 'rotate(-90deg)' : undefined, transition: 'transform var(--dur-fast)' }}
+    >
+      <path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+    </svg>
+  )
+}
+
 function Progress({ closed, total }: { closed: number; total: number }) {
   const pct = total > 0 ? Math.round((closed / total) * 100) : 0
   return (
     <span
-      className="flex items-center gap-2.5"
+      className="contents"
       data-progress={`${closed}/${total}`}
       title={`${closed} of ${total} tickets under this epic closed`}
     >
-      <span
-        className="flex h-1.5 w-[140px] overflow-hidden rounded-full bg-active"
-        role="progressbar"
-        aria-valuemin={0}
-        aria-valuemax={total}
-        aria-valuenow={closed}
-        aria-label="Closed tickets"
-      >
-        <span className="block h-full rounded-full bg-[var(--status-closed)]" style={{ width: `${pct}%` }} />
+      <span className="flex h-[18px] shrink-0 items-center">
+        <span
+          className="flex h-1.5 w-24 shrink-0 overflow-hidden rounded-full bg-active"
+          role="progressbar"
+          aria-valuemin={0}
+          aria-valuemax={total}
+          aria-valuenow={closed}
+          aria-label="Closed tickets"
+        >
+          <span className="block h-full rounded-full bg-[var(--status-closed)]" style={{ width: `${pct}%` }} />
+        </span>
       </span>
-      <span className="text-[12.5px] text-muted">
+      <span className="text-[12.5px] leading-[18px] whitespace-nowrap text-muted" data-progress-words="">
         {closed} of {total} done
       </span>
     </span>
   )
 }
 
+/** 'Show all N' under an epic's beads, beside its rail. */
 function MoreButton({ onClick, children }: { onClick: () => void; children: ReactNode }) {
   return (
-    <li>
-      <button type="button" className="btn btn-quiet mt-1.5 ml-1.5 h-7 px-2.5 text-[12.5px] text-accent" onClick={onClick}>
+    <li className="relative" style={{ paddingLeft: `${INDENT}rem` }}>
+      <Rails depth={1} elbow={false} />
+      <button type="button" className="btn btn-quiet my-1 h-7 px-2.5 text-[12.5px] text-accent" onClick={onClick}>
         {children}
       </button>
     </li>
@@ -1147,6 +1240,8 @@ interface RowProps {
 
 /** A line of a Work list: 36px at Compact, in rem so it follows the text size. */
 const ROW_H = '2.25rem'
+/** An epic's top line: a little taller than the lines under it. */
+const EPIC_H = '2.625rem'
 /** How far a line moves in per parent line above it. */
 const INDENT = 1.75
 /** Where a parent's rail runs, from the parent line's left edge: under its type icon. */
@@ -1339,7 +1434,7 @@ interface RowProps {
  * each parent above it, the full height of the line so the rails of a
  * parent's children join into one, and an elbow from the nearest to the line.
  */
-function Rails({ depth }: { depth: number }) {
+function Rails({ depth, elbow = true }: { depth: number; elbow?: boolean }) {
   if (depth === 0) return null
   return (
     <span aria-hidden="true" data-rails={depth}>
@@ -1350,15 +1445,17 @@ function Rails({ depth }: { depth: number }) {
           style={{ left: `${level * INDENT + RAIL_X}rem` }}
         />
       ))}
-      <span
-        className="absolute border-t border-line-strong"
-        style={{
-          top: `calc(${ROW_H} / 2)`,
-          left: `${(depth - 1) * INDENT + RAIL_X}rem`,
-          width: `${INDENT - RAIL_X - 0.125}rem`,
-        }}
-        data-elbow=""
-      />
+      {elbow && (
+        <span
+          className="absolute border-t border-line-strong"
+          style={{
+            top: `calc(${ROW_H} / 2)`,
+            left: `${(depth - 1) * INDENT + RAIL_X}rem`,
+            width: `${INDENT - RAIL_X - 0.125}rem`,
+          }}
+          data-elbow=""
+        />
+      )}
     </span>
   )
 }
@@ -1437,7 +1534,7 @@ function Extras({ children, className, beside }: { children: ReactNode; classNam
   )
 }
 
-/** The longest id among the lines on show, in characters: every id on the list is that wide. */
+/** The longest id among a block's lines on show, in characters: every id on the page is as wide as the longest. */
 const idChars = (shown: ReturnType<typeof shownRows>) =>
   Math.max(
     0,
@@ -1453,16 +1550,18 @@ const idChars = (shown: ReturnType<typeof shownRows>) =>
 const staleLine = (line: InWorkLine) => line.kind !== 'container' && line.issue.activity === 'stale'
 
 /**
- * What a tab's list tells .work-fit-box (index.css) of its lines: the
- * longest id in characters, the deepest indent, and whether each line opens
- * with Shipped's expander.
+ * What the page's tree tells .work-fit-box (index.css) of its lines: the
+ * longest id in characters, the deepest indent (every bead sits one level in,
+ * on its epic's rail), and whether each line opens with Shipped's expander.
  */
-const fitOf = (shown: ReturnType<typeof shownRows>, tab: WorkTab): CSSProperties =>
-  ({
-    '--id-ch': idChars(shown),
-    '--fit-depth': tab === 'work' ? Math.max(0, ...shown.inWorkLines.map((line) => line.depth)) : 0,
-    '--fit-toggle': tab === 'shipped' ? 1 : 0,
-  }) as CSSProperties
+const fitOf = (blocks: readonly WorkBlock[], display: WorkDisplay): CSSProperties => {
+  const shown = blocks.map((block) => shownRows(block, display))
+  return {
+    '--id-ch': Math.max(0, ...shown.map(idChars)),
+    '--fit-depth': 1 + Math.max(0, ...shown.flatMap((s) => s.inWorkLines.map((line) => line.depth))),
+    '--fit-toggle': display.tab === 'shipped' ? 1 : 0,
+  } as CSSProperties
+}
 
 /**
  * A bead's id on a line, as wide as the list's longest id, so every title at
@@ -1539,7 +1638,12 @@ function BlockerRow({
   issue,
   now,
   ...row
-}: RowProps & { blocker: Blocker; issue: Issue | undefined; now: number }) {
+}: RowProps & {
+  blocker: Blocker
+  issue: Issue | undefined
+  depth?: number
+  now: number
+}) {
   return (
     <TicketLine {...row} id={blocker.id}>
       <TypeGlyph type={blocker.type ?? ''} className="h-3.5 w-3.5" />
@@ -1601,7 +1705,8 @@ function ShippedLine({
   const panelId = useId()
   const { reason, firstLine } = closeOutcome(ticket)
   return (
-    <li data-shipped-ticket={ticket.id}>
+    <li className="relative" style={{ paddingLeft: `${INDENT}rem` }} data-shipped-ticket={ticket.id} data-depth={1}>
+      <Rails depth={1} />
       <div className="flex items-center gap-1">
         <ShippedToggle ticket={ticket} open={open} panelId={panelId} onToggle={onToggle} />
         <button
@@ -1669,18 +1774,23 @@ const ParentCount = ({ inWork, of }: ContainerCount) => (
  * Status column. Over its children, which sit on its rail, when any is a row
  * here; else, for a working container, muted. A muted line is one of the
  * tab's beads (`row`): the keyboard walks it and its sheet steps through the
- * list. A parent line over rows opens its bead on its own.
+ * list. A parent line over rows opens its bead on its own. One with lines
+ * under it folds them by the chevron on its rail, where its elbow meets it.
  */
 function ParentLine({
   line,
   row,
   onOpen,
+  fold,
 }: {
   line: Extract<InWorkLine, { kind: 'container' }>
   row: RowProps | null
   onOpen: () => void
+  /** Its fold, while it has lines under it or has folded them away. */
+  fold: { folded: boolean; onFold: () => void } | null
 }) {
-  const { issue, count, listed, depth } = line
+  const { issue, count, listed } = line
+  const depth = line.depth + 1
   const focused = row?.focused ?? false
   return (
     <li
@@ -1688,6 +1798,7 @@ function ParentLine({
       data-container={issue.id}
       data-parent-line=""
       data-container-listed={listed || undefined}
+      data-folded={fold?.folded || undefined}
       data-depth={depth > 0 ? depth : undefined}
       style={depth > 0 ? { paddingLeft: `${depth * INDENT}rem` } : undefined}
     >
@@ -1722,6 +1833,20 @@ function ParentLine({
         </span>
         <span className={COL.updated} aria-hidden="true" data-col-slot="updated" />
       </button>
+      {fold && (
+        <button
+          type="button"
+          className="btn btn-quiet absolute h-4 w-[1.125rem] justify-center bg-surface px-0 hover:bg-hover"
+          style={{ left: `${(depth - 1) * INDENT + RAIL_X - 0.5}rem`, top: `calc(${ROW_H} / 2 - 0.5rem)` }}
+          aria-expanded={!fold.folded}
+          aria-label={`${fold.folded ? 'Unfold' : 'Fold'} ${issue.title}`}
+          title={fold.folded ? 'Show the lines under this one' : 'Fold the lines under this one'}
+          onClick={fold.onFold}
+          data-parent-fold=""
+        >
+          <FoldChevron folded={fold.folded} />
+        </button>
+      )}
     </li>
   )
 }

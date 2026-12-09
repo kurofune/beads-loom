@@ -617,21 +617,37 @@
  * the line tightens and Status keeps its dot alone. A list with a stale line
  * ([data-fit-stale]) counts its controls (120px) in until they move.
  * Shipped's outcome fills only what is left over, so it goes first.
+ * An epic's top line gives way the other way round: its title first, down
+ * to about 22 characters at the epic's size (--epic-title-floor, beside its
+ * chevron, icon, id and the columns: --epic-reserve), then its progress, the
+ * words before the bar, and only then the title again.
  * The rules for a list with a stale line and for one without stand apart
  * (:where keeps each as weak as .work-fit), so source order, widest first,
  * settles which applies.
+ *
+ * The room held back is never more than the list is wide (--fit-pad, a
+ * length worked out against the Work page, [data-scroll='work'], which is the
+ * container its 100cqw asks): a list whose deepest line has no room past its
+ * id at all answers with no width, its narrowest stage, and is never wider
+ * than its page.
  *
  * Lengths: --fit-lead is padding, type icon and the gaps either side of the
  * id; --fit-cols is the columns with their gaps; --col-count is a parent
  * line's count, which starts at Status and runs across Pri.
  * ------------------------------------------------------------------------- */
+@property --fit-pad {
+  syntax: '<length>';
+  inherits: true;
+  initial-value: 0px;
+}
 .work-fit-box {
   container: work-fit / inline-size;
   --fit-reserve: calc(var(--fit-depth) * 1.75rem + var(--id-ch) * 6.9px + var(--fit-toggle) * 28px);
-  padding-right: var(--fit-reserve);
+  --fit-pad: min(var(--fit-reserve), 100cqw);
+  padding-right: var(--fit-pad);
 }
 .work-fit {
-  margin-right: calc(-1 * var(--fit-reserve));
+  margin-right: calc(-1 * var(--fit-pad));
   --line-pad: 10px;
   --line-gap: 10px;
   --col-status: 104px;
@@ -644,6 +660,17 @@
 }
 .work-fit [data-stale-lead] {
   display: none;
+}
+.work-fit [data-epic-line] {
+  --epic-title-floor: 165px;
+  --epic-reserve: calc(
+    1rem + 16px + var(--epic-title-floor) + var(--epic-id) + var(--col-count) + var(--col-updated) + 5 * var(--line-gap)
+  );
+}
+@media (width < 48rem) {
+  .work-fit [data-epic-line] {
+    --epic-reserve: calc(1rem + 16px + var(--epic-title-floor) + var(--epic-id) + var(--col-count) + 4 * var(--line-gap));
+  }
 }
 
 @container work-fit (width < 36.25rem) {
