@@ -1178,11 +1178,11 @@ describe('In progress by activity (lm-gqp)', () => {
 
   it('leaves a container out by default, and under All shows it as N of M in progress, not among the worked beads', async () => {
     const parent = working('box', 'stale', 50, {
-      title: 'Secondary-motion solver',
+      title: 'Cloth solver',
       isContainer: true,
       childStats: { total: 7, closed: 0, started: 2 },
     })
-    const container = await renderBoard([parent, ...mixed().map((i) => (i.status === 'in_progress' ? { ...i, parent: { id: 'box', title: 'Secondary-motion solver' } } : i))])
+    const container = await renderBoard([parent, ...mixed().map((i) => (i.status === 'in_progress' ? { ...i, parent: { id: 'box', title: 'Cloth solver' } } : i))])
     expect(container.querySelector('[data-card="box"]')).toBeNull()
 
     act(() => buttonByText(container, 'All').click())
@@ -1199,13 +1199,13 @@ describe('In progress by activity (lm-gqp)', () => {
       statuses: [...BUILTIN_SCHEMA.statuses, { name: 'implementing', category: 'wip' }],
     }
     const parent = working('box', 'quiet', 5, {
-      title: 'Secondary-motion solver',
+      title: 'Cloth solver',
       isContainer: true,
       childStats: { total: 1, closed: 0, started: 0 },
     })
     const child = working('box.1', 'active', 0.5, {
       status: 'implementing',
-      parent: { id: 'box', title: 'Secondary-motion solver' },
+      parent: { id: 'box', title: 'Cloth solver' },
     })
     const container = await renderBoard([parent, child], [], undefined, steps)
     act(() => buttonByText(container, 'All').click())

@@ -1,10 +1,19 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+} from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { api, ApiError } from '@/api/client'
 import type { Issue, Project, ShippedResponse } from '@/api/types'
-import { qk, useIssues, useProjectSchema } from '@/api/hooks'
+import { qk, useIssues, useProjectSchema, useProjectSchemaRead } from '@/api/hooks'
 import { useMarkReviewed } from '@/api/mutations'
 import { ActivityMark } from '@/components/ActivityMark'
 import { MarkReviewedButton } from '@/components/MarkReviewedButton'
@@ -25,7 +34,7 @@ import { useShortcuts } from '@/keyboard/useShortcuts'
 import { BOARD_PAGE_SIZE, boardScope } from '@/lib/board'
 import { statusLabel } from '@/lib/beads'
 import { reveal } from '@/lib/reveal'
-import { FROM_SHIPPED, isFromShipped, shippedWalk } from '@/lib/shipped-walk'
+import { blockOf, fromList, listOf, listWalk } from '@/lib/shipped-walk'
 import {
   DEFAULT_SHIPPED_WINDOW,
   loadReviewMarker,
@@ -39,14 +48,16 @@ import {
   type ShippedWindow,
 } from '@/lib/shipped'
 import { workingStatuses } from '@/lib/stale'
-import { containerWords, lastActivityAgo } from '@/lib/activity'
+import { lastActivityAgo, type ContainerCount } from '@/lib/activity'
 import { absoluteTime } from '@/lib/time'
 import {
   buildWorkBlocks,
+  chosenTab,
   isFolded,
   listedShipped,
   missingAncestors,
   NO_ANCESTRY,
+  openingTab,
   placesAll,
   readAncestors,
   READY_SHOWN,
@@ -55,9 +66,11 @@ import {
   shownRows,
   stepWork,
   summarizeShipped,
+  tabCounts,
   visibleBlocks,
   walkOrder,
   WAITING_SHOWN,
+  WORK_TABS,
   type Ancestry,
   type Blocker,
   type InWorkLine,
@@ -66,6 +79,7 @@ import {
   type WorkBlock,
   type WorkDisplay,
   type WorkRow,
+  type WorkTab,
 } from '@/lib/work'
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
@@ -74,7 +88,8 @@ const NONE: Issue[] = []
 
 /**
  * Work — each epic's work: what shipped, what is in progress, what is ready
- * next and what it waits on. A project opens here.
+ * next and what it waits on, one at a time behind four status tabs. A
+ * project opens here.
  *
  * A review screen, not a picker: the owner reads what shipped since they last
  * looked, what the agents hold, what they will take next in the order they
@@ -95,7 +110,9 @@ function WorkScreen({ projects, projectName }: { projects: Project[]; projectNam
   const navigate = useNavigate()
   const project = projects.find((p) => p.name === projectName)
   const openId = params.id
-  const fromShipped = isFromShipped(useLocation().state)
+  const location = useLocation()
+  const openedFrom = listOf(location.state)
+  const openedIn = blockOf(location.state)
   const overlayOpen = useOverlayOpen()
   const reachable = project?.reachable ?? true
 
@@ -143,6 +160,7 @@ function WorkScreen({ projects, projectName }: { projects: Project[]; projectNam
   }, [behindPage, refetchAncestry])
 
   const schema = useProjectSchema(projectName)
+  const schemaRead = useProjectSchemaRead(projectName)
   const working = useMemo(() => workingStatuses(schema), [schema])
   const allBlocks = useMemo(
     () => buildWorkBlocks(issues, working, placed, outside),
@@ -164,7 +182,23 @@ function WorkScreen({ projects, projectName }: { projects: Project[]; projectNam
     target: reviewAt,
   })
 
-  const [choices, setChoices] = useFoldChoices(projectName)
+  const [choices, setChoices] = useBlockChoices<boolean>(FOLDS_KEY, projectName)
+  const [tabChoices, setTabChoice] = useBlockChoices<WorkTab>(TABS_KEY, projectName)
+  const markAt = reviewMark?.at ?? null
+  // The tab each block opened on, kept once the list, the schema and what
+  // shipped are all read in full: a refetch that brings a new closure must
+  // not move a block the owner is reading. Until then, and while a read has
+  // failed, each block follows the rule over what is in hand.
+  const [opened, setOpened] = useState<Readonly<Record<string, WorkTab>>>({})
+  const readInFull =
+    !isLoading && !error && schemaRead && placed !== undefined && !unread && !shippedQuery.error && !placeError
+  useEffect(() => {
+    if (!readInFull) return
+    const fresh = allBlocks.filter((b) => !(b.key in opened))
+    if (fresh.length === 0) return
+    setOpened((was) => ({ ...Object.fromEntries(fresh.map((b) => [b.key, openingTab(b, markAt)])), ...was }))
+  }, [allBlocks, opened, readInFull, markAt])
+  const tabs = useMemo(() => ({ ...opened, ...tabChoices }), [opened, tabChoices])
   const [allReady, setAllReady] = useState<ReadonlySet<string>>(() => new Set())
   const [allWaiting, setAllWaiting] = useState<ReadonlySet<string>>(() => new Set())
   const [allShipped, setAllShipped] = useState<ReadonlySet<string>>(() => new Set())
@@ -173,12 +207,13 @@ function WorkScreen({ projects, projectName }: { projects: Project[]; projectNam
   const display = useMemo<WorkDisplay>(
     () => ({
       folded: (block) => !noCommitsOnly && isFolded(block, choices),
+      tab: (block) => (noCommitsOnly ? 'shipped' : chosenTab(block, tabs, markAt)),
       allReady,
       allWaiting,
       allShipped,
       noCommitsOnly,
     }),
-    [choices, allReady, allWaiting, allShipped, noCommitsOnly],
+    [choices, tabs, markAt, allReady, allWaiting, allShipped, noCommitsOnly],
   )
   const blocks = useMemo(() => visibleBlocks(allBlocks, display), [allBlocks, display])
   const rows = useMemo(() => walkOrder(blocks, display), [blocks, display])
@@ -196,7 +231,7 @@ function WorkScreen({ projects, projectName }: { projects: Project[]; projectNam
   })
 
   const toRoute = useCallback(
-    (id?: string, state?: typeof FROM_SHIPPED) =>
+    (id?: string, state?: ReturnType<typeof fromList>) =>
       navigate(
         id
           ? `/${encodeURIComponent(projectName)}/work/issue/${encodeURIComponent(id)}`
@@ -207,15 +242,25 @@ function WorkScreen({ projects, projectName }: { projects: Project[]; projectNam
   )
   const openRow = (row: WorkRow) => {
     setFocusKey(row.key)
-    toRoute(row.id, row.section === 'shipped' ? FROM_SHIPPED : undefined)
+    toRoute(row.id, fromList(row.section, row.block))
   }
-  const walk = openId && fromShipped ? shippedWalk(rows, (r) => r.id === openId) : null
+  const walk =
+    openId && openedFrom
+      ? (listWalk(rows, openedFrom, (r) => r.id === openId && r.block === openedIn) ??
+        listWalk(rows, openedFrom, (r) => r.id === openId))
+      : null
   const walkKey = walk?.row.key ?? null
   useEffect(() => {
     if (walkKey) setFocusKey(walkKey)
   }, [walkKey])
   const stepTo = (row: WorkRow | null) => (row ? () => openRow(row) : null)
-  const step = walk && { at: walk.at, total: walk.total, onPrev: stepTo(walk.prev), onNext: stepTo(walk.next) }
+  const step = walk && {
+    at: walk.at,
+    total: walk.total,
+    list: WORK_TABS.find((t) => t.id === walk.row.section)?.name ?? 'Shipped',
+    onPrev: stepTo(walk.prev),
+    onNext: stepTo(walk.next),
+  }
 
   const steer = (key: string | null) => {
     setFocusKey(key)
@@ -317,6 +362,7 @@ function WorkScreen({ projects, projectName }: { projects: Project[]; projectNam
             block={block}
             folded={display.folded(block)}
             foldable={!noCommitsOnly}
+            tab={display.tab(block)}
             display={display}
             focusKey={focusKey}
             now={now}
@@ -325,6 +371,14 @@ function WorkScreen({ projects, projectName }: { projects: Project[]; projectNam
             onToggleShipped={(id) => toggle(setExpanded, id)}
             onShowAllShipped={() => toggle(setAllShipped, block.key)}
             onFold={() => setChoices(block.key, !display.folded(block))}
+            onTab={
+              noCommitsOnly
+                ? null
+                : (tab) => {
+                    setTabChoice(block.key, tab)
+                    if (display.folded(block)) setChoices(block.key, false)
+                  }
+            }
             onShowAllReady={() => toggle(setAllReady, block.key)}
             onShowAllWaiting={() => toggle(setAllWaiting, block.key)}
             onOpen={(key) => {
@@ -582,36 +636,69 @@ function rowElement(key: string): Element | null {
 }
 
 const FOLDS_KEY = 'loom:work:folds:'
+const TABS_KEY = 'loom:work:tabs:'
 
 /**
- * The owner's fold choices for this project, kept for the browser session: a
- * block folded by hand stays folded across views and reloads until the tab
- * closes, and a block never touched follows its default.
+ * The owner's choices per block for this project, kept for the browser
+ * session under `prefix`: a block the owner set by hand keeps that setting
+ * across views and reloads until the tab closes, and a block never touched
+ * follows its default. Folds and tab picks are kept this way.
  */
-function useFoldChoices(project: string): [Record<string, boolean>, (key: string, folded: boolean) => void] {
-  const [choices, setAll] = useState<Record<string, boolean>>(() => {
+function useBlockChoices<T>(prefix: string, project: string): [Record<string, T>, (key: string, value: T) => void] {
+  const [choices, setAll] = useState<Record<string, T>>(() => {
     try {
-      const raw = sessionStorage.getItem(FOLDS_KEY + project)
+      const raw = sessionStorage.getItem(prefix + project)
       const parsed: unknown = raw ? JSON.parse(raw) : {}
-      return parsed && typeof parsed === 'object' ? (parsed as Record<string, boolean>) : {}
+      return parsed && typeof parsed === 'object' ? (parsed as Record<string, T>) : {}
     } catch {
       return {}
     }
   })
   const set = useCallback(
-    (key: string, folded: boolean) =>
+    (key: string, value: T) =>
       setAll((current) => {
-        const next = { ...current, [key]: folded }
+        const next = { ...current, [key]: value }
         try {
-          sessionStorage.setItem(FOLDS_KEY + project, JSON.stringify(next))
+          sessionStorage.setItem(prefix + project, JSON.stringify(next))
         } catch {
-          // Private mode can reject writes; the fold still holds for this visit.
+          // Private mode can reject writes; the choice still holds for this visit.
         }
         return next
       }),
-    [project],
+    [prefix, project],
   )
   return [choices, set]
+}
+
+/** Each tab's top edge: the hue of the status its beads are in. */
+const TAB_TONE: Record<WorkTab, string> = {
+  shipped: 'var(--status-closed)',
+  work: 'var(--status-in-progress)',
+  ready: 'var(--accent)',
+  waiting: 'var(--text-faint)',
+}
+
+/** The narrowest a tab gets, so its name stays readable however few beads it holds. */
+const TAB_FLOOR: Record<WorkTab, string> = {
+  shipped: '7rem',
+  work: '11.5rem',
+  ready: '7rem',
+  waiting: '7rem',
+}
+
+/** What an empty tab says, in one line. */
+const EMPTY_TAB: Record<WorkTab, string> = {
+  shipped: 'Nothing here shipped in this window.',
+  work: 'Nothing here is in progress.',
+  ready: 'Nothing here is ready next.',
+  waiting: 'Nothing here waits on another bead.',
+}
+
+/** A tab's size: it grows by its share of the beads from its floor, which it
+ *  never shrinks below; tabs that do not fit beside each other wrap. */
+function tabFlex(tab: WorkTab, counts: Record<WorkTab, number>) {
+  const none = WORK_TABS.every((t) => counts[t.id] === 0)
+  return { flex: `${none ? 1 : counts[tab]} 1 0`, minWidth: TAB_FLOOR[tab] }
 }
 
 function BlockSection({
@@ -619,6 +706,7 @@ function BlockSection({
   block,
   folded,
   foldable,
+  tab,
   display,
   focusKey,
   now,
@@ -627,6 +715,7 @@ function BlockSection({
   onToggleShipped,
   onShowAllShipped,
   onFold,
+  onTab,
   onShowAllReady,
   onShowAllWaiting,
   onOpen,
@@ -640,6 +729,8 @@ function BlockSection({
   folded: boolean
   /** False under the no-commits filter, which holds every block open. */
   foldable: boolean
+  /** The tab listed, while the block is open. */
+  tab: WorkTab
   display: WorkDisplay
   focusKey: string | null
   now: number
@@ -648,6 +739,8 @@ function BlockSection({
   onToggleShipped: (id: string) => void
   onShowAllShipped: () => void
   onFold: () => void
+  /** The owner picked a tab; null under the no-commits filter, which holds Shipped. */
+  onTab: ((tab: WorkTab) => void) | null
   onShowAllReady: () => void
   onShowAllWaiting: () => void
   onOpen: (key: string, id: string) => void
@@ -656,7 +749,11 @@ function BlockSection({
   onRelease: (issue: Issue) => void
   onCloseIssue: (issue: Issue) => void
 }) {
+  const ids = useId()
+  const tabId = (t: WorkTab) => `${ids}-tab-${t}`
+  const panelId = `${ids}-panel`
   const shown = shownRows(block, display)
+  const counts = tabCounts(block, display)
   const rowProps = (section: RowSection, id: string) => {
     const key = rowKey(block.key, section, id)
     return {
@@ -667,17 +764,137 @@ function BlockSection({
     }
   }
   const label = block.epic ? block.epic.title : 'No epic'
-  const quiet =
-    block.inWorkLines.length === 0 && block.ready.length === 0 && block.waitingOn.length === 0
   const listed = listedShipped(block, display)
-  const anyStale = block.inWork.some((i) => i.activity === 'stale')
+  const anyStale = block.inWorkLines.some((l) => l.kind === 'row' && l.issue.activity === 'stale')
+  const tabName = WORK_TABS.find((t) => t.id === tab)?.name ?? ''
+  const more = (all: boolean, n: number) => (all ? 'Show fewer' : `Show all ${n}`)
+
+  const list = () => {
+    if (counts[tab] === 0) {
+      return (
+        <p className="flex h-9 items-center px-2.5 text-[12.5px] text-faint" data-empty-tab={tab}>
+          {EMPTY_TAB[tab]}
+        </p>
+      )
+    }
+    switch (tab) {
+      case 'shipped':
+        return (
+          <ul>
+            {shown.shipped.map((ticket) => (
+              <ShippedRow
+                key={ticket.id}
+                ticket={ticket}
+                commitsFailed={commitsFailed}
+                now={now}
+                open={expanded.has(ticket.id)}
+                onToggle={() => onToggleShipped(ticket.id)}
+                height={ROW_H}
+                {...rowProps('shipped', ticket.id)}
+              />
+            ))}
+            {listed.length > SHIPPED_SHOWN && (
+              <MoreButton onClick={onShowAllShipped}>
+                {more(display.allShipped?.has(block.key) ?? false, listed.length)}
+              </MoreButton>
+            )}
+          </ul>
+        )
+      case 'work':
+        return (
+          <ul>
+            {shown.inWorkLines.map((line, at) =>
+              line.kind === 'container' ? (
+                <ParentLine
+                  key={`parent ${line.issue.id} ${at}`}
+                  line={line}
+                  row={line.listed ? null : rowProps('work', line.issue.id)}
+                  onOpen={() => onOpenIssue(line.issue.id)}
+                />
+              ) : (
+                <TicketRow
+                  key={line.issue.id}
+                  issue={line.issue}
+                  depth={line.depth}
+                  actions={
+                    anyStale && (
+                      <span className="flex w-[124px] shrink-0 justify-end gap-1">
+                        {line.issue.activity === 'stale' && (
+                          <StaleClaimActions
+                            project={project}
+                            id={line.issue.id}
+                            onRelease={() => onRelease(line.issue)}
+                            onClose={() => onCloseIssue(line.issue)}
+                          />
+                        )}
+                      </span>
+                    )
+                  }
+                  {...rowProps('work', line.issue.id)}
+                >
+                  <ActivityMark
+                    activity={line.issue.activity}
+                    lastActivity={line.issue.lastActivity}
+                    lease={line.issue.lease}
+                    now={now}
+                  />
+                  <LastActivity at={line.issue.lastActivity} now={now} />
+                  <Assignee name={line.issue.assignee} />
+                </TicketRow>
+              ),
+            )}
+          </ul>
+        )
+      case 'ready':
+        return (
+          <ul>
+            {shown.ready.map((issue) => (
+              <TicketRow key={issue.id} issue={issue} {...rowProps('ready', issue.id)}>
+                {issue.depCounts.blocks > 0 && (
+                  <span
+                    className="chip shrink-0"
+                    data-tone="accent"
+                    data-unblocks={issue.depCounts.blocks}
+                    title={`${issue.depCounts.blocks} ticket${issue.depCounts.blocks === 1 ? ' depends' : 's depend'} on it`}
+                  >
+                    unblocks {issue.depCounts.blocks}
+                  </span>
+                )}
+              </TicketRow>
+            ))}
+            {block.ready.length > READY_SHOWN && (
+              <MoreButton onClick={onShowAllReady}>{more(display.allReady.has(block.key), block.ready.length)}</MoreButton>
+            )}
+          </ul>
+        )
+      case 'waiting':
+        return (
+          <ul>
+            {shown.waitingOn.map((blocker) => (
+              <BlockerRow key={blocker.id} blocker={blocker} {...rowProps('waiting', blocker.id)} />
+            ))}
+            {block.waitingOn.length > WAITING_SHOWN && (
+              <MoreButton onClick={onShowAllWaiting}>
+                {more(display.allWaiting.has(block.key), block.waitingOn.length)}
+              </MoreButton>
+            )}
+          </ul>
+        )
+    }
+  }
 
   return (
-    <section className="mb-4" data-block={block.key} data-folded={folded || undefined} aria-label={label}>
-      <header className="mb-1 flex items-center gap-2">
+    <section
+      className="mb-4 rounded-lg border border-line px-4 pt-3.5 pb-4"
+      data-block={block.key}
+      data-folded={folded || undefined}
+      data-tab={folded ? undefined : tab}
+      aria-label={label}
+    >
+      <header className="flex min-w-0 items-center gap-2.5">
         <button
           type="button"
-          className="btn btn-quiet h-5 w-5 shrink-0 justify-center px-0"
+          className="btn btn-quiet h-6 w-6 shrink-0 justify-center px-0"
           aria-expanded={!folded}
           aria-label={`${folded ? 'Unfold' : 'Fold'} ${label}`}
           title={foldable ? (folded ? 'Unfold this block' : 'Fold this block') : 'Clear the no-commits filter to fold'}
@@ -698,150 +915,165 @@ function BlockSection({
         {block.epic ? (
           <button
             type="button"
-            className="flex min-w-0 items-baseline gap-2 rounded-sm text-left hover:underline"
+            className="flex min-w-0 items-center gap-2.5 rounded-sm text-left hover:underline"
             onClick={() => block.epic && onOpenIssue(block.epic.id)}
             title={`Open ${block.epic.id}`}
           >
-            <h2 className="truncate text-[12.5px] font-semibold text-ink">{block.epic.title}</h2>
-            <span className="mono shrink-0 text-[10.5px] text-faint">{block.epic.id}</span>
+            <TypeGlyph type={block.epic.type} className="h-4 w-4" />
+            <h2 className="truncate text-[15px] font-semibold text-ink">{block.epic.title}</h2>
+            <span className="mono shrink-0 text-[11.5px] text-faint">{block.epic.id}</span>
           </button>
         ) : (
-          <h2 className="text-[12.5px] font-semibold text-ink">No epic</h2>
+          <h2 className="text-[15px] font-semibold text-ink">No epic</h2>
         )}
         {block.epic?.status === 'closed' && (
           <span className="chip shrink-0" data-epic-closed="" title="This epic is closed; it shows here for what it shipped">
             closed
           </span>
         )}
-
-        {block.progress && <Progress {...block.progress} />}
-
-        <span className="ml-1 flex shrink-0 items-center gap-2.5 text-[10.5px] text-muted">
-          {block.shipped.length > 0 && <Count n={block.shipped.length} name="shipped" tone="var(--status-closed)" />}
-          <Count
-            n={block.inWork.length}
-            name="in work"
-            tone="var(--status-in-progress)"
-            more={`${block.active} active`}
-          />
-          <Count n={block.ready.length} name="ready" tone="var(--ok)" />
-          <Count n={block.blocked} name="blocked" tone="var(--status-blocked)" />
-        </span>
-        <span className="hairline ml-1 flex-1 opacity-60" aria-hidden="true" />
       </header>
 
+      {block.progress && (
+        <div className="mt-2 pl-[2.125rem]">
+          <Progress {...block.progress} />
+        </div>
+      )}
+
+      <WorkTabs
+        label={label}
+        counts={counts}
+        active={block.active}
+        chosen={folded ? null : tab}
+        tab={tab}
+        tabId={tabId}
+        panelId={folded ? undefined : panelId}
+        blocked={block.blocked}
+        onTab={onTab}
+      />
+
       {!folded && (
-        <div className="pl-7">
-          {shown.shipped.length > 0 && (
-            <Part title="Shipped" count={listed.length}>
-              {shown.shipped.map((ticket) => (
-                <ShippedRow
-                  key={ticket.id}
-                  ticket={ticket}
-                  commitsFailed={commitsFailed}
-                  now={now}
-                  open={expanded.has(ticket.id)}
-                  onToggle={() => onToggleShipped(ticket.id)}
-                  {...rowProps('shipped', ticket.id)}
-                />
-              ))}
-              {listed.length > SHIPPED_SHOWN && (
-                <MoreButton onClick={onShowAllShipped}>
-                  {display.allShipped?.has(block.key) ? 'show fewer' : `show all ${listed.length}`}
-                </MoreButton>
-              )}
-            </Part>
-          )}
-
-          {quiet && !display.noCommitsOnly && (
-            <p className="px-2 py-1 text-[12px] text-faint">Nothing in work, ready or waiting here.</p>
-          )}
-
-          {shown.inWorkLines.length > 0 && (
-            <Part title="In work" count={block.inWork.length}>
-              {shown.inWorkLines.map((line, at) =>
-                line.kind === 'container' ? (
-                  <ContainerLine
-                    key={`container ${line.issue.id} ${at}`}
-                    line={line}
-                    onOpen={() => onOpenIssue(line.issue.id)}
-                  />
-                ) : (
-                  <TicketRow
-                    key={line.issue.id}
-                    issue={line.issue}
-                    depth={line.depth}
-                    actions={
-                      anyStale && (
-                        <span className="flex w-[124px] shrink-0 justify-end gap-1">
-                          {line.issue.activity === 'stale' && (
-                            <StaleClaimActions
-                              project={project}
-                              id={line.issue.id}
-                              onRelease={() => onRelease(line.issue)}
-                              onClose={() => onCloseIssue(line.issue)}
-                            />
-                          )}
-                        </span>
-                      )
-                    }
-                    {...rowProps('work', line.issue.id)}
-                  >
-                    <ActivityMark
-                      activity={line.issue.activity}
-                      lastActivity={line.issue.lastActivity}
-                      lease={line.issue.lease}
-                      now={now}
-                    />
-                    <LastActivity at={line.issue.lastActivity} now={now} />
-                    <Assignee name={line.issue.assignee} />
-                  </TicketRow>
-                ),
-              )}
-            </Part>
-          )}
-
-          {shown.ready.length > 0 && (
-            <Part title="Ready next" count={block.ready.length}>
-              {shown.ready.map((issue) => (
-                <TicketRow key={issue.id} issue={issue} {...rowProps('ready', issue.id)}>
-                  {issue.depCounts.blocks > 0 && (
-                    <span
-                      className="chip shrink-0"
-                      data-tone="accent"
-                      data-unblocks={issue.depCounts.blocks}
-                      title={`${issue.depCounts.blocks} ticket${issue.depCounts.blocks === 1 ? ' depends' : 's depend'} on it`}
-                    >
-                      unblocks {issue.depCounts.blocks}
-                    </span>
-                  )}
-                </TicketRow>
-              ))}
-              {block.ready.length > READY_SHOWN && (
-                <MoreButton onClick={onShowAllReady}>
-                  {display.allReady.has(block.key) ? 'show fewer' : `show all ${block.ready.length}`}
-                </MoreButton>
-              )}
-            </Part>
-          )}
-
-          {shown.waitingOn.length > 0 && (
-            <Part title="Waiting on" count={block.waitingOn.length}>
-              {shown.waitingOn.map((blocker) => (
-                <BlockerRow key={blocker.id} blocker={blocker} {...rowProps('waiting', blocker.id)} />
-              ))}
-              {block.waitingOn.length > WAITING_SHOWN && (
-                <MoreButton onClick={onShowAllWaiting}>
-                  {display.allWaiting.has(block.key)
-                    ? 'show fewer'
-                    : `+${block.waitingOn.length - WAITING_SHOWN} more`}
-                </MoreButton>
-              )}
-            </Part>
-          )}
+        <div
+          role="tabpanel"
+          id={panelId}
+          aria-labelledby={tabId(tab)}
+          tabIndex={0}
+          className="mt-3 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          data-part={tabName}
+        >
+          {list()}
         </div>
       )}
     </section>
+  )
+}
+
+/**
+ * A block's four status tabs: each its count large and its name under it,
+ * as wide as its share of the block's beads. A true tab list: the arrow
+ * keys, Home and End move between the tabs and pick the one they reach. In a
+ * folded block no tab is picked; picking one opens the block on it.
+ */
+function WorkTabs({
+  label,
+  counts,
+  active,
+  chosen,
+  tab,
+  tabId,
+  panelId,
+  blocked,
+  onTab,
+}: {
+  label: string
+  counts: Record<WorkTab, number>
+  active: number
+  /** The tab on show, or null while the block is folded. */
+  chosen: WorkTab | null
+  /** The tab the keyboard enters the list on. */
+  tab: WorkTab
+  tabId: (tab: WorkTab) => string
+  panelId: string | undefined
+  /** How many beads the block holds blocked. */
+  blocked: number
+  onTab: ((tab: WorkTab) => void) | null
+}) {
+  const pick = (to: WorkTab, list: HTMLElement | null) => {
+    if (!onTab) return
+    onTab(to)
+    const el = list?.querySelector<HTMLElement>(`[data-tab="${to}"]`)
+    el?.focus()
+  }
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const at = WORK_TABS.findIndex((t) => t.id === (event.target as HTMLElement).getAttribute('data-tab'))
+    if (at === -1) return
+    const last = WORK_TABS.length - 1
+    const to =
+      event.key === 'ArrowRight'
+        ? at === last ? 0 : at + 1
+        : event.key === 'ArrowLeft'
+          ? at === 0 ? last : at - 1
+          : event.key === 'Home'
+            ? 0
+            : event.key === 'End'
+              ? last
+              : null
+    if (to === null) return
+    event.preventDefault()
+    pick(WORK_TABS[to]!.id, event.currentTarget)
+  }
+  const title = (t: WorkTab) => {
+    if (!onTab && t !== 'shipped') return 'Clear the no-commits filter to see this list'
+    if (t === 'waiting' && blocked > 0) {
+      return `${plural(blocked, 'bead here is', 'beads here are')} blocked; these are the beads they wait on`
+    }
+    return undefined
+  }
+  return (
+    <div
+      role="tablist"
+      aria-label={`${label}: beads by status`}
+      className="mt-4 flex flex-wrap gap-[3px]"
+      onKeyDown={onKeyDown}
+    >
+      {WORK_TABS.map((t) => {
+        const selected = t.id === chosen
+        const n = counts[t.id]
+        const disabled = !onTab && t.id !== 'shipped'
+        return (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            id={tabId(t.id)}
+            aria-selected={selected}
+            aria-controls={selected ? panelId : undefined}
+            aria-disabled={disabled || undefined}
+            tabIndex={t.id === tab ? 0 : -1}
+            data-tab={t.id}
+            data-count={n}
+            title={title(t.id)}
+            onClick={(event) => pick(t.id, event.currentTarget.parentElement)}
+            className={clsx(
+              'flex flex-col items-start rounded-md border-t-[3px] px-3 pt-2 pb-2.5 text-left transition-colors duration-[--dur-fast]',
+              'outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface',
+              selected ? 'bg-hover shadow-[inset_0_-2px_0_var(--text)]' : 'bg-sunken hover:bg-hover',
+              disabled && 'cursor-not-allowed opacity-50',
+            )}
+            style={{ ...tabFlex(t.id, counts), borderTopColor: n > 0 ? TAB_TONE[t.id] : 'var(--border-strong)' }}
+          >
+            <span className={clsx('mono text-[20px] leading-tight', selected ? 'font-bold text-ink' : 'font-semibold text-ink')}>
+              {n}
+            </span>
+            <span
+              className={clsx('mt-0.5 w-full truncate text-[12px]', selected ? 'font-semibold text-ink' : 'text-muted')}
+            >
+              {t.name}
+              {t.id === 'work' && `, ${active} active`}
+            </span>
+          </button>
+        )
+      })}
+    </div>
   )
 }
 
@@ -849,57 +1081,31 @@ function Progress({ closed, total }: { closed: number; total: number }) {
   const pct = total > 0 ? Math.round((closed / total) * 100) : 0
   return (
     <span
-      className="flex shrink-0 items-center gap-1.5"
+      className="flex items-center gap-2.5"
       data-progress={`${closed}/${total}`}
       title={`${closed} of ${total} tickets under this epic closed`}
     >
       <span
-        className="flex h-[3px] w-14 overflow-hidden rounded-full bg-active"
+        className="flex h-1.5 w-[140px] overflow-hidden rounded-full bg-active"
         role="progressbar"
         aria-valuemin={0}
         aria-valuemax={total}
         aria-valuenow={closed}
         aria-label="Closed tickets"
       >
-        <span className="block h-full bg-accent-muted" style={{ width: `${pct}%` }} />
+        <span className="block h-full rounded-full bg-[var(--status-closed)]" style={{ width: `${pct}%` }} />
       </span>
-      <span className="mono text-[10.5px] text-faint">
-        {closed}/{total}
+      <span className="text-[12.5px] text-muted">
+        {closed} of {total} done
       </span>
     </span>
-  )
-}
-
-function Count({ n, name, tone, more }: { n: number; name: string; tone: string; more?: string }) {
-  return (
-    <span className="flex items-center gap-1" data-count={name}>
-      <span
-        className="inline-block h-1.5 w-1.5 rounded-full"
-        style={{ background: n > 0 ? tone : 'var(--border-strong)', opacity: n > 0 ? 1 : 0.5 }}
-        aria-hidden="true"
-      />
-      <span className="mono">{n}</span> {name}
-      {more !== undefined && <> · {more}</>}
-    </span>
-  )
-}
-
-function Part({ title, count, children }: { title: string; count: number; children: ReactNode }) {
-  return (
-    <div className="mb-2" data-part={title}>
-      <h3 className="mb-0.5 flex items-center gap-1.5 px-2 text-[10.5px] font-semibold tracking-wide text-muted uppercase">
-        {title}
-        <span className="mono font-normal text-faint">{count}</span>
-      </h3>
-      <ul className="space-y-px">{children}</ul>
-    </div>
   )
 }
 
 function MoreButton({ onClick, children }: { onClick: () => void; children: ReactNode }) {
   return (
     <li>
-      <button type="button" className="btn btn-quiet ml-2 h-5 px-2 text-[10.5px]" onClick={onClick}>
+      <button type="button" className="btn btn-quiet mt-1.5 ml-1.5 h-7 px-2.5 text-[12.5px] text-accent" onClick={onClick}>
         {children}
       </button>
     </li>
@@ -913,8 +1119,37 @@ interface RowProps {
   onFocus: () => void
 }
 
-/** How far a line in the In work list moves in per container line above it, in px. */
-const INDENT = 16
+/** A line of a Work list: 36px at Compact, in rem so it follows the text size. */
+const ROW_H = '2.25rem'
+/** How far a line moves in per parent line above it. */
+const INDENT = 1.75
+/** Where a parent's rail runs, from the parent line's left edge: under its type icon. */
+const RAIL_X = 1.0625
+
+/**
+ * The rails beside a line `depth` parent lines deep: one vertical rail for
+ * each parent above it, the full height of the line so the rails of a
+ * parent's children join into one, and an elbow from the nearest to the line.
+ */
+function Rails({ depth }: { depth: number }) {
+  if (depth === 0) return null
+  return (
+    <span aria-hidden="true" data-rails={depth}>
+      {Array.from({ length: depth }, (_, level) => (
+        <span
+          key={level}
+          className="absolute inset-y-0 border-l border-line-strong"
+          style={{ left: `${level * INDENT + RAIL_X}rem` }}
+        />
+      ))}
+      <span
+        className="absolute top-1/2 border-t border-line-strong"
+        style={{ left: `${(depth - 1) * INDENT + RAIL_X}rem`, width: `${INDENT - RAIL_X - 0.125}rem` }}
+        data-elbow=""
+      />
+    </span>
+  )
+}
 
 function TicketLine({
   rowKey: key,
@@ -928,11 +1163,12 @@ function TicketLine({
 }: RowProps & { id: string; depth?: number; actions?: ReactNode; children: ReactNode }) {
   return (
     <li
-      className="flex items-center gap-1"
-      style={depth > 0 ? { paddingLeft: depth * INDENT } : undefined}
+      className="relative flex items-center gap-1"
+      style={depth > 0 ? { paddingLeft: `${depth * INDENT}rem` } : undefined}
       data-nested={depth > 0 || undefined}
       data-depth={depth > 0 ? depth : undefined}
     >
+      <Rails depth={depth} />
       <div
         role="link"
         tabIndex={-1}
@@ -942,10 +1178,10 @@ function TicketLine({
         onClick={onOpen}
         onMouseEnter={onFocus}
         className={clsx(
-          'relative flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-2 text-left outline-none transition-colors duration-[--dur-fast]',
+          'relative flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-left outline-none transition-colors duration-[--dur-fast]',
           focused ? 'bg-hover' : 'hover:bg-hover',
         )}
-        style={{ height: 'var(--row-h)', boxShadow: focused ? 'inset 0 0 0 1px var(--accent)' : undefined }}
+        style={{ height: ROW_H, boxShadow: focused ? 'inset 0 0 0 1px var(--accent)' : undefined }}
       >
         {children}
       </div>
@@ -961,12 +1197,12 @@ function TicketRow({
 }: RowProps & { issue: Issue; depth?: number; actions?: ReactNode; children?: ReactNode }) {
   return (
     <TicketLine {...row} id={issue.id}>
-      <PriorityBadge priority={issue.priority} />
-      <span className="mono w-[112px] shrink-0 truncate text-[11px] text-faint">{issue.id}</span>
-      <TypeGlyph type={issue.type} />
-      <span className="min-w-0 flex-1 truncate text-[12.5px] text-ink" title={issue.title}>
+      <TypeGlyph type={issue.type} className="h-3.5 w-3.5" />
+      <span className="mono shrink-0 text-[11.5px] text-faint">{issue.id}</span>
+      <span className="min-w-0 flex-1 truncate text-[13px] text-ink" title={issue.title}>
         {issue.title}
       </span>
+      <PriorityBadge priority={issue.priority} />
       {children}
     </TicketLine>
   )
@@ -975,18 +1211,19 @@ function TicketRow({
 function BlockerRow({ blocker, ...row }: RowProps & { blocker: Blocker }) {
   return (
     <TicketLine {...row} id={blocker.id}>
-      <span className="mono shrink-0 text-[11px] text-ink">{blocker.id}</span>
-      <span className="min-w-0 flex-1 truncate text-[12.5px] text-ink" title={blocker.title}>
+      <TypeGlyph type={blocker.type ?? ''} className="h-3.5 w-3.5" />
+      <span className="mono shrink-0 text-[11.5px] text-ink">{blocker.id}</span>
+      <span className="min-w-0 flex-1 truncate text-[13px] text-ink" title={blocker.title}>
         {blocker.title}
       </span>
       {blocker.status !== null && (
-        <span className="flex shrink-0 items-center gap-1 text-[11px] text-muted" data-blocker-status={blocker.status}>
+        <span className="flex shrink-0 items-center gap-1 text-[12px] text-muted" data-blocker-status={blocker.status}>
           <StatusDot status={blocker.status} />
           {statusLabel(blocker.status)}
         </span>
       )}
       {blocker.status !== null && (
-        <span className="mono shrink-0 text-[11px] text-muted" data-waiting={blocker.waiting}>
+        <span className="mono shrink-0 text-[11.5px] text-muted" data-waiting={blocker.waiting}>
           {blocker.waiting} wait{blocker.waiting === 1 ? 's' : ''} on it
         </span>
       )}
@@ -994,34 +1231,60 @@ function BlockerRow({ blocker, ...row }: RowProps & { blocker: Blocker }) {
   )
 }
 
+/** A parent's 'N of M in progress': its open children in a working status, of its open children. */
+const parentWords = ({ inWork, of }: ContainerCount) => `${inWork} of ${of} in progress`
+
 /**
- * A container in a block's In work list: its id, title and how many of its
- * open children are in work. Over its children when any is a row here, else
- * muted. It opens the bead; the keyboard walks only the rows.
+ * A parent in a block's In progress list: its type icon, id, title and how
+ * many of its open children are in progress. Over its children, which sit on
+ * its rail, when any is a row here; else, for a working container, muted.
+ * A muted line is one of the tab's beads (`row`): the keyboard walks it and
+ * its sheet steps through the list. A parent line over rows opens its bead
+ * on its own.
  */
-function ContainerLine({ line, onOpen }: { line: Extract<InWorkLine, { kind: 'container' }>; onOpen: () => void }) {
+function ParentLine({
+  line,
+  row,
+  onOpen,
+}: {
+  line: Extract<InWorkLine, { kind: 'container' }>
+  row: RowProps | null
+  onOpen: () => void
+}) {
   const { issue, count, listed, depth } = line
+  const focused = row?.focused ?? false
   return (
     <li
+      className="relative"
       data-container={issue.id}
+      data-parent-line=""
       data-container-listed={listed || undefined}
       data-depth={depth > 0 ? depth : undefined}
-      style={depth > 0 ? { paddingLeft: depth * INDENT } : undefined}
+      style={depth > 0 ? { paddingLeft: `${depth * INDENT}rem` } : undefined}
     >
+      <Rails depth={depth} />
       <button
         type="button"
-        onClick={onOpen}
-        title={`Open ${issue.id}: in ${issue.status} with open children, so its work is theirs`}
+        tabIndex={row ? -1 : undefined}
+        data-row-key={row?.rowKey}
+        data-row={row ? issue.id : undefined}
+        data-focused={focused || undefined}
+        onClick={row?.onOpen ?? onOpen}
+        onMouseEnter={row?.onFocus}
+        title={`Open ${issue.id}: ${statusLabel(issue.status)}, with ${parentWords(count)}`}
         className={clsx(
-          'flex w-full min-w-0 items-center gap-2 rounded-md px-2 text-left hover:bg-hover',
-          listed ? 'pt-1 text-[11.5px] font-medium text-muted' : 'text-[11.5px] text-faint',
+          'flex w-full min-w-0 items-center gap-2.5 rounded-md px-2.5 text-left',
+          row && 'outline-none',
+          focused ? 'bg-hover' : 'hover:bg-hover',
+          listed ? 'text-ink' : 'text-faint',
         )}
-        style={{ height: 'var(--row-h)' }}
+        style={{ height: ROW_H, boxShadow: focused ? 'inset 0 0 0 1px var(--accent)' : undefined }}
       >
-        <span className="mono shrink-0 text-[11px]">{issue.id}</span>{' '}
-        <span className="min-w-0 truncate">{issue.title}</span>{' '}
-        <span className="mono shrink-0 text-[10.5px] font-normal" data-container-count="">
-          · {containerWords(count)}
+        <TypeGlyph type={issue.type} className="h-3.5 w-3.5" />
+        <span className="mono shrink-0 text-[11.5px] text-faint">{issue.id}</span>
+        <span className={clsx('min-w-0 flex-1 truncate text-[13px]', listed && 'font-semibold')}>{issue.title}</span>
+        <span className="shrink-0 text-[12px] text-faint" data-container-count="">
+          {parentWords(count)}
         </span>
       </button>
     </li>

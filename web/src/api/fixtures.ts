@@ -406,6 +406,8 @@ const LOOM_ISSUES: Issue[] = [
 ]
 
 const EVIDENCE = { id: 'djinn-e4p', title: '[Evidence] Receipts a reviewer can check without rerunning' }
+const RECEIPTS = { id: 'djinn-g5h', title: 'Evidence bundle: one receipt per acceptance line' }
+const SIGNED = { id: 'djinn-g5h.3', title: 'Signed receipts' }
 
 const DJINN_ISSUES: Issue[] = [
   // Claimed as a whole and worked through its children; nothing has written to
@@ -418,7 +420,7 @@ const DJINN_ISSUES: Issue[] = [
     assignee: 'djinn-worker-2',
     updated: ago(60 * 5),
     ready: false,
-    childStats: { total: 2, closed: 0, started: 0 },
+    childStats: { total: 3, closed: 0, started: 0 },
   }),
   issue({
     id: 'djinn-a1x',
@@ -453,6 +455,69 @@ const DJINN_ISSUES: Issue[] = [
     updated: ago(60 * 2),
     ready: true,
     parent: EVIDENCE,
+  }),
+  // Not started itself, but its children are, two levels down: the Work
+  // view's In progress list draws it and its sub-feature as parent lines.
+  issue({
+    ...RECEIPTS,
+    type: 'feature',
+    status: 'open',
+    priority: 1,
+    updated: ago(60 * 26),
+    ready: false,
+    parent: EVIDENCE,
+    childStats: { total: 3, closed: 0, started: 2 },
+  }),
+  issue({
+    id: 'djinn-g5h.1',
+    title: 'Write the receipt schema: criterion, command, exit code, file:line',
+    status: 'in_progress',
+    priority: 1,
+    assignee: 'djinn-worker-1',
+    updated: ago(12),
+    ready: false,
+    parent: RECEIPTS,
+  }),
+  issue({
+    id: 'djinn-g5h.2',
+    title: 'Receipt paths come out absolute on Windows runners',
+    type: 'bug',
+    status: 'in_progress',
+    priority: 2,
+    assignee: 'djinn-worker-3',
+    updated: ago(60 * 3),
+    ready: false,
+    parent: RECEIPTS,
+  }),
+  issue({
+    ...SIGNED,
+    type: 'feature',
+    status: 'open',
+    priority: 2,
+    updated: ago(60 * 20),
+    ready: false,
+    parent: RECEIPTS,
+    childStats: { total: 2, closed: 0, started: 2 },
+  }),
+  issue({
+    id: 'djinn-g5h.3.1',
+    title: 'Sign each receipt with the run key',
+    status: 'in_progress',
+    priority: 1,
+    assignee: 'djinn-worker-4',
+    updated: ago(25),
+    ready: false,
+    parent: SIGNED,
+  }),
+  issue({
+    id: 'djinn-g5h.3.2',
+    title: 'Verify receipt signatures before the reviewer reads them',
+    status: 'in_progress',
+    priority: 2,
+    assignee: 'djinn-worker-5',
+    updated: ago(60 * 4),
+    ready: false,
+    parent: SIGNED,
   }),
 ]
 

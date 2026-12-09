@@ -514,7 +514,7 @@ describe('opening on Now (lm-jrg)', () => {
 
 describe('the command palette from any view (lm-z64)', () => {
   const bead = {
-    id: 'beta-dbw.2.29',
+    id: 'beta-kzt.2.29',
     title: 'Pasted from another project',
     type: 'task',
     status: 'in_progress',
@@ -614,16 +614,16 @@ describe('the command palette from any view (lm-z64)', () => {
     await mountApp(routes(), '/now')
     await openPalette()
     await until(() => option('beta') !== undefined)
-    await type('beta-dbw.2.29')
+    await type('beta-kzt.2.29')
 
     const scope = () => container.querySelector('[data-testid="palette-input-scope"]')?.textContent
     await until(() => scope() === 'Bead id in beta')
     expect(scope()).toBe('Bead id in beta')
-    await until(() => option('beta-dbw.2.29') !== undefined)
+    await until(() => option('beta-kzt.2.29') !== undefined)
 
-    await click(option('beta-dbw.2.29'))
-    await until(() => window.location.pathname === '/now/issue/beta/beta-dbw.2.29')
-    expect(window.location.pathname).toBe('/now/issue/beta/beta-dbw.2.29')
+    await click(option('beta-kzt.2.29'))
+    await until(() => window.location.pathname === '/now/issue/beta/beta-kzt.2.29')
+    expect(window.location.pathname).toBe('/now/issue/beta/beta-kzt.2.29')
   })
 
   it('finds a bead id from another project inside a project and opens its sheet there', async () => {
@@ -633,13 +633,13 @@ describe('the command palette from any view (lm-z64)', () => {
     const scope = () => container.querySelector('[data-testid="palette-input-scope"]')?.textContent
     expect(scope()).toBe('Issues in alpha')
 
-    await type('beta-dbw.2.29')
-    await until(() => option('beta-dbw.2.29') !== undefined)
+    await type('beta-kzt.2.29')
+    await until(() => option('beta-kzt.2.29') !== undefined)
     expect(scope()).toBe('Bead id in beta')
 
-    await click(option('beta-dbw.2.29'))
-    await until(() => window.location.pathname === '/beta/work/issue/beta-dbw.2.29')
-    expect(window.location.pathname).toBe('/beta/work/issue/beta-dbw.2.29')
+    await click(option('beta-kzt.2.29'))
+    await until(() => window.location.pathname === '/beta/work/issue/beta-kzt.2.29')
+    expect(window.location.pathname).toBe('/beta/work/issue/beta-kzt.2.29')
   })
 })
 

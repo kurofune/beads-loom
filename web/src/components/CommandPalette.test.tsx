@@ -282,7 +282,7 @@ describe('CommandPalette issue lookup', () => {
 /* --- lm-z64 ---------------------------------------------------------------- */
 
 describe('CommandPalette bead ids across projects (lm-z64)', () => {
-  const PASTED = 'bp-dbw.2.29'
+  const PASTED = 'bp-kzt.2.29'
   const projects = [testProject('scale'), testProject('bp'), { ...testProject('gone'), reachable: false }]
   const inputScope = () => container.querySelector('[data-testid="palette-input-scope"]')?.textContent ?? ''
 
@@ -379,7 +379,7 @@ describe('CommandPalette bead ids across projects (lm-z64)', () => {
   })
 
   it('never opens the child when its id is replaced by the parent id before the lookup settles (lm-2zwi)', async () => {
-    const PARENT = 'bp-dbw.2'
+    const PARENT = 'bp-kzt.2'
     issues.mockImplementation(async (p, filter) => {
       const q = (filter?.q ?? '').toLowerCase()
       const family = [issue(PASTED, 'The child'), issue(PARENT, 'The parent')]
@@ -407,7 +407,7 @@ describe('CommandPalette bead ids across projects (lm-z64)', () => {
   })
 
   it('never opens a recently opened child when its id is replaced by the parent id (lm-2zwi)', async () => {
-    const PARENT = 'bp-dbw.2'
+    const PARENT = 'bp-kzt.2'
     sessionStorage.setItem('loom.recent.bp', JSON.stringify([{ id: PASTED, title: 'The child' }]))
     issues.mockImplementation(async (p, filter) => {
       const q = (filter?.q ?? '').toLowerCase()
