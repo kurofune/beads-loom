@@ -126,6 +126,7 @@ async function renderWork(
   vi.spyOn(api, 'schema').mockResolvedValue(BUILTIN_SCHEMA)
   vi.spyOn(api, 'shipped').mockResolvedValue({ tickets: [], since: null, more: false, skipped: [], reviewedAt: {}, commitsFailed: [] })
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  if (root) act(() => root?.unmount())
   const container = document.createElement('div')
   document.body.append(container)
   root = createRoot(container)

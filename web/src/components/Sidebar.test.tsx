@@ -357,11 +357,13 @@ describe('Sidebar theme picker', () => {
 describe('Sidebar project groups', () => {
   let root: Root | undefined
   afterEach(() => {
+    vi.unstubAllGlobals()
     if (root) act(() => root?.unmount())
     root = undefined
     document.body.replaceChildren()
     localStorage.clear()
     dnd.contexts.length = 0
+    vi.useRealTimers()
   })
 
   const at = (name: string, open: number, inProgress = 0): Project => ({
@@ -562,6 +564,61 @@ describe('Sidebar project groups', () => {
 
     drag(100) // released over forge, inside Active
     expect(onReorder).toHaveBeenCalledExactlyOnceWith('loom', 'forge')
+  })
+
+  // A click that reaches the page, not one the drop's trap swallowed.
+  const clickReachesPage = () => {
+    const reached = vi.fn()
+    document.body.addEventListener('click', reached)
+    const event = new MouseEvent('click', { bubbles: true, cancelable: true })
+    document.body.dispatchEvent(event)
+    document.body.removeEventListener('click', reached)
+    return reached.mock.calls.length === 1 && !event.defaultPrevented
+  }
+  const dropOnRow = () => {
+    const [active] = dnd.contexts.slice(-2)
+    act(() => active?.onDragEnd({ active: { id: 'forge' }, over: { id: 'loom' } }))
+  }
+
+  it('swallows the one click that follows a drop, and no click after it', () => {
+    vi.useFakeTimers()
+    const { onReorder } = render(PROJECTS)
+
+    dropOnRow()
+    expect(onReorder).toHaveBeenCalledExactlyOnceWith('forge', 'loom')
+    expect(clickReachesPage()).toBe(false)
+    expect(clickReachesPage()).toBe(true)
+
+    // A drop that no click follows: the trap retires itself at 100 ms.
+    dropOnRow()
+    act(() => vi.advanceTimersByTime(100))
+    expect(clickReachesPage()).toBe(true)
+  })
+
+  it('retires the click trap when the list unmounts before its timer runs', () => {
+    vi.useFakeTimers()
+    render(PROJECTS)
+    dropOnRow()
+
+    act(() => root?.unmount())
+    root = undefined
+    expect(clickReachesPage()).toBe(true)
+
+    // Then vitest tears jsdom down; the trap's timer is gone with the list.
+    vi.stubGlobal('window', undefined)
+    expect(() => vi.advanceTimersByTime(100)).not.toThrow()
+  })
+
+  it('retires the click trap without an error when the window is torn down before its timer runs', () => {
+    vi.useFakeTimers()
+    render(PROJECTS)
+    dropOnRow()
+
+    // What vitest does to jsdom at the end of a file, with the Sidebar still mounted.
+    vi.stubGlobal('window', undefined)
+    expect(() => vi.advanceTimersByTime(100)).not.toThrow()
+    vi.unstubAllGlobals()
+    expect(clickReachesPage()).toBe(true)
   })
 
   it('keeps a project whose counts are loading in Active, so rows do not jump at start', () => {
