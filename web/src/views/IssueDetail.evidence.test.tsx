@@ -34,10 +34,6 @@ const detail: Detail = {
   depCounts: { blockedBy: 0, blocks: 0 },
   parent: null,
   childStats: null,
-  lastActivity: null,
-  lease: { state: 'none', heartbeatAt: null, expiresAt: null },
-  activity: null,
-  isContainer: false,
   health: null,
   description: '',
   acceptanceCriteria: 'one\ntwo',
@@ -45,10 +41,9 @@ const detail: Detail = {
   notes: '',
   closeReason: '',
   owner: '',
-  deps: { blocks: [], blockedBy: [], children: [], discoveredFrom: [], followUps: [], parent: null },
+  deps: { blocks: [], blockedBy: [], children: [], discoveredFrom: [], parent: null },
   comments: [],
   events: [],
-  timing: { statusSince: null, firstStartedAt: null, closedAt: null, attempts: 0 },
 }
 
 const evidence: Evidence = {

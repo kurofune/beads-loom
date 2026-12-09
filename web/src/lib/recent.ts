@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from 'react'
-import type { IssueStatus, Priority } from '@/api/types'
 
 /**
  * Recently opened issues, per project.
@@ -22,15 +21,6 @@ export interface RecentIssue {
   id: string
   /** Empty for entries written before titles were recorded. */
   title: string
-  /** As of the visit; absent for entries written before they were recorded. */
-  status?: IssueStatus
-  priority?: Priority
-}
-
-/** What the visit saw of the bead besides its title. */
-export interface RecentFacts {
-  status?: IssueStatus
-  priority?: Priority
 }
 
 const KEY = 'loom.recent.'
@@ -48,19 +38,9 @@ function parse(raw: unknown): RecentIssue[] {
       continue
     }
     if (entry && typeof entry === 'object') {
-      const { id, title, status, priority } = entry as {
-        id?: unknown
-        title?: unknown
-        status?: unknown
-        priority?: unknown
-      }
+      const { id, title } = entry as { id?: unknown; title?: unknown }
       if (typeof id === 'string' && id) {
-        out.push({
-          id,
-          title: typeof title === 'string' ? title : '',
-          ...(typeof status === 'string' && status ? { status } : {}),
-          ...(typeof priority === 'number' ? { priority: priority as Priority } : {}),
-        })
+        out.push({ id, title: typeof title === 'string' ? title : '' })
       }
     }
   }
@@ -77,20 +57,10 @@ export function readRecentIssues(project: string): RecentIssue[] {
   }
 }
 
-/**
- * Record a visit. Most recent first, de-duplicated, capped. A fact the visit
- * did not see (its detail has not loaded) keeps the value saved before.
- */
-export function rememberIssue(project: string, id: string, title = '', facts: RecentFacts = {}): void {
+/** Record a visit. Most recent first, de-duplicated, capped. */
+export function rememberIssue(project: string, id: string, title = ''): void {
   if (!project || !id) return
-  const saved = readRecentIssues(project)
-  const before = saved.find((v) => v.id === id)
-  const status = facts.status ?? before?.status
-  const priority = facts.priority ?? before?.priority
-  const next = [
-    { id, title, ...(status ? { status } : {}), ...(priority !== undefined ? { priority } : {}) },
-    ...saved.filter((v) => v.id !== id),
-  ].slice(0, CAP)
+  const next = [{ id, title }, ...readRecentIssues(project).filter((v) => v.id !== id)].slice(0, CAP)
   try {
     sessionStorage.setItem(KEY + project, JSON.stringify(next))
   } catch {

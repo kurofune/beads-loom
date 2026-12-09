@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -171,10 +170,7 @@ func (s *Server) writeRoutes(r chi.Router) {
 	r.Patch("/issues/{id}", s.handlePatchIssue)
 	r.Post("/issues/{id}/close", s.handleCloseIssue)
 	r.Post("/issues/{id}/reopen", s.handleReopenIssue)
-	r.Post("/issues/{id}/release", s.handleReleaseIssue)
 	r.Post("/issues/{id}/comments", s.handleCommentIssue)
-	r.Post("/issues/{id}/respond", s.handleHumanRespond)
-	r.Post("/issues/{id}/dismiss", s.handleHumanDismiss)
 	r.Post("/deps", s.handleDepAdd)
 	r.Delete("/deps", s.handleDepRemove)
 	r.Post("/dolt/push", s.handleDoltPush)
@@ -432,50 +428,6 @@ func (s *Server) handleReopenIssue(w http.ResponseWriter, r *http.Request) {
 	s.respondWithIssue(w, r, project, id, http.StatusOK)
 }
 
-// releaseBody names the assignee the page showed for the issue, empty when it
-// showed none.
-type releaseBody struct {
-	Assignee string `json:"assignee"`
-}
-
-// handleReleaseIssue hands a stale claim back to the pool. With an assignee it
-// runs `bd unclaim --if-assignee`, so bd releases only while that holder still
-// has the claim and refuses, changing nothing, once it has changed hands. With
-// none there is no claim to compare against, and the issue goes back to open
-// through the status change PATCH uses.
-func (s *Server) handleReleaseIssue(w http.ResponseWriter, r *http.Request) {
-	project := chi.URLParam(r, "project")
-	id := chi.URLParam(r, "id")
-
-	workdir, ok := s.workdirFor(w, project)
-	if !ok {
-		return
-	}
-
-	if !requireIssueID(w, id) {
-		return
-	}
-
-	var body releaseBody
-	if !decodeBody(w, r, &body) {
-		return
-	}
-
-	var err error
-	if strings.TrimSpace(body.Assignee) != "" {
-		err = s.bd.Unclaim(r.Context(), workdir, id, body.Assignee)
-	} else {
-		open := queries.StatusOpen
-		err = s.bd.Update(r.Context(), workdir, []string{id}, bdexec.UpdateFields{Status: &open})
-	}
-	if err != nil {
-		s.writeWriteError(w, "bd refused to release "+id, err)
-		return
-	}
-	s.reg.MarkWritten(project)
-	s.respondWithIssue(w, r, project, id, http.StatusOK)
-}
-
 type commentBody struct {
 	Text string `json:"text"`
 }
@@ -508,104 +460,6 @@ func (s *Server) handleCommentIssue(w http.ResponseWriter, r *http.Request) {
 	}
 	s.reg.MarkWritten(project)
 	s.respondWithIssue(w, r, project, id, http.StatusCreated)
-}
-
-// respondBody is the owner's answer to a bead that asks for a person.
-type respondBody struct {
-	Text string `json:"text"`
-}
-
-// handleHumanRespond answers a bead that asks for a person through
-// `bd human respond`: bd adds the text as a comment and closes the bead.
-func (s *Server) handleHumanRespond(w http.ResponseWriter, r *http.Request) {
-	project := chi.URLParam(r, "project")
-	id := chi.URLParam(r, "id")
-
-	workdir, ok := s.workdirFor(w, project)
-	if !ok {
-		return
-	}
-	if !requireIssueID(w, id) {
-		return
-	}
-
-	var body respondBody
-	if !decodeBody(w, r, &body) {
-		return
-	}
-	if strings.TrimSpace(body.Text) == "" {
-		writeError(w, http.StatusBadRequest, "text is required to reply")
-		return
-	}
-	if !s.requireAsksForPerson(w, r, project, id) {
-		return
-	}
-
-	if err := s.bd.HumanRespond(r.Context(), workdir, id, body.Text); err != nil {
-		s.writeWriteError(w, "bd human respond failed", err)
-		return
-	}
-	s.reg.MarkWritten(project)
-	s.respondWithIssue(w, r, project, id, http.StatusOK)
-}
-
-// handleHumanDismiss dismisses a bead that asks for a person through
-// `bd human dismiss`, which closes it without an answer.
-func (s *Server) handleHumanDismiss(w http.ResponseWriter, r *http.Request) {
-	project := chi.URLParam(r, "project")
-	id := chi.URLParam(r, "id")
-
-	workdir, ok := s.workdirFor(w, project)
-	if !ok {
-		return
-	}
-	if !requireIssueID(w, id) {
-		return
-	}
-
-	var body struct{}
-	if !decodeBody(w, r, &body) {
-		return
-	}
-	if !s.requireAsksForPerson(w, r, project, id) {
-		return
-	}
-
-	if err := s.bd.HumanDismiss(r.Context(), workdir, id); err != nil {
-		s.writeWriteError(w, "bd human dismiss failed", err)
-		return
-	}
-	s.reg.MarkWritten(project)
-	s.respondWithIssue(w, r, project, id, http.StatusOK)
-}
-
-// requireAsksForPerson refuses an answer to a bead that no longer asks for a
-// person, before bd runs: bd human respond and dismiss close any bead they are
-// given, and the row the owner answered may have been read minutes ago, before
-// an agent closed the bead or took the human label off and went on with it.
-// It writes the refusal and returns false; nothing has been written then.
-func (s *Server) requireAsksForPerson(w http.ResponseWriter, r *http.Request, project, id string) bool {
-	var asks bool
-	err := s.reg.Do(r.Context(), project, func(ctx context.Context, db *sql.DB) error {
-		var err error
-		asks, err = queries.AsksForPerson(ctx, db, id)
-		return err
-	})
-	switch {
-	case errors.Is(err, queries.ErrNotFound):
-		writeError(w, http.StatusNotFound, "no issue "+id+" in project "+project)
-		return false
-	case err != nil:
-		s.log.Warn("could not check that a bead still asks for a person", "project", project, "issue", id, "err", err)
-		writeError(w, http.StatusServiceUnavailable,
-			"could not check that "+id+" still asks for you, so nothing was sent: "+err.Error())
-		return false
-	case !asks:
-		writeError(w, http.StatusConflict,
-			id+" no longer asks for you: it is closed or no longer labelled "+queries.HumanLabel+". Nothing was sent.")
-		return false
-	}
-	return true
 }
 
 // depSpec is one dependency edge in a create request.
@@ -834,13 +688,11 @@ func (s *Server) respondWithIssue(w http.ResponseWriter, r *http.Request, projec
 		// The write itself succeeded; only the read-back failed. Say so
 		// plainly rather than implying the change was lost.
 		s.log.Error("read-back after write failed", "project", project, "issue", id, "err", err)
-		writeJSON(w, http.StatusServiceUnavailable, errorResponse{
-			Error: "the write succeeded but reading the issue back failed: " + err.Error(),
-			Code:  ErrCodeWriteSucceeded,
-		})
+		writeError(w, http.StatusServiceUnavailable,
+			"the write succeeded but reading the issue back failed: "+err.Error())
 		return
 	}
-	writeJSON(w, status, detail.WithStale(time.Now()))
+	writeJSON(w, status, detail)
 }
 
 // writeWriteError maps a failed bd invocation to 422 with bd's own stderr, so

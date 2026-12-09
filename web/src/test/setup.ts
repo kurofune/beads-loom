@@ -12,9 +12,7 @@ declare global {
   var jsdom: { window: Window } | undefined
 }
 
-// A file that opts into the node environment (the browser suite) has no jsdom
-// and no use for a DOM Storage.
-for (const name of globalThis.jsdom ? (['localStorage', 'sessionStorage'] as const) : []) {
+for (const name of ['localStorage', 'sessionStorage'] as const) {
   if (typeof globalThis[name] === 'undefined') {
     const storage = globalThis.jsdom?.window[name]
     if (!storage) throw new Error(`vitest setup: jsdom does not provide ${name}`)

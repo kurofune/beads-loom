@@ -1,4 +1,4 @@
-import type { Issue, IssueDetail, IssueFields, IssuePatch } from '@/api/types'
+import type { Issue, IssueDetail, IssuePatch } from '@/api/types'
 
 /**
  * Optimistic write support.
@@ -12,8 +12,8 @@ import type { Issue, IssueDetail, IssueFields, IssuePatch } from '@/api/types'
  * Keeping this pure (rather than mutating a query cache in place) is what makes
  * rollback trivial and the behaviour testable.
  */
-export function applyPatch<T extends IssueFields>(issue: T, patch: IssuePatch): T {
-  const next: T = { ...issue }
+export function applyPatch(issue: Issue, patch: IssuePatch): Issue {
+  const next: Issue = { ...issue }
 
   if (patch.status !== undefined) next.status = patch.status
   if (patch.priority !== undefined) next.priority = patch.priority
@@ -67,7 +67,7 @@ export function applyPatch<T extends IssueFields>(issue: T, patch: IssuePatch): 
 
 /** Apply a write patch to the richer shape cached by the open detail sheet. */
 export function applyDetailPatch(detail: IssueDetail, patch: IssuePatch): IssueDetail {
-  const next = applyPatch(detail, patch)
+  const next = applyPatch(detail, patch) as IssueDetail
   if (patch.description !== undefined) next.description = patch.description
   if (patch.acceptance !== undefined) next.acceptanceCriteria = patch.acceptance
   if (patch.design !== undefined) next.design = patch.design

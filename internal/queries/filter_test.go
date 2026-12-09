@@ -157,18 +157,6 @@ func TestBuildWhere(t *testing.T) {
 			wantArgs:     nil,
 		},
 		{
-			name:         "ready restricts to the ready_issues view",
-			f:            Filter{Ready: true},
-			wantContains: []string{"i.id IN (SELECT id FROM ready_issues)", "i.status <> ?"},
-			wantArgs:     []any{"closed"},
-		},
-		{
-			name:        "the zero filter does not consult ready_issues",
-			f:           Filter{},
-			wantMissing: []string{"ready_issues"},
-			wantArgs:    []any{"closed"},
-		},
-		{
 			name:         "explicit statuses override the closed default",
 			f:            Filter{Statuses: []string{"open", "in_progress"}},
 			wantContains: []string{"i.status IN (?, ?)"},
@@ -422,15 +410,7 @@ func TestStatsHealth(t *testing.T) {
 		DepBlocked: 8,
 	}
 	h := s.Health()
-	if h.Ready != 5 || h.InProgress != 2 || h.Blocked != 8 || h.Open != 13 || h.NotClosed != 18 || h.Total != 21 {
+	if h.Ready != 5 || h.InProgress != 2 || h.Blocked != 8 || h.Open != 13 || h.Total != 21 {
 		t.Errorf("Health() = %+v", h)
-	}
-}
-
-func TestStatsHealthNotClosedCountsWorkInProgress(t *testing.T) {
-	s := Stats{ByStatus: map[string]int{"in_progress": 1, "closed": 4}}
-	h := s.Health()
-	if h.Open != 0 || h.NotClosed != 1 {
-		t.Errorf("Health() = %+v, want open 0 and notClosed 1", h)
 	}
 }

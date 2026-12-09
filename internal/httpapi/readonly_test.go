@@ -55,9 +55,6 @@ var writeRouteCases = map[string]struct{ path, body string }{
 	"POST /api/projects/{project}/issues/{id}/close":                         {"/issues/ro-1/close", `{"reason":"done"}`},
 	"POST /api/projects/{project}/issues/{id}/reopen":                        {"/issues/ro-1/reopen", `{}`},
 	"POST /api/projects/{project}/issues/{id}/comments":                      {"/issues/ro-1/comments", `{"text":"hi"}`},
-	"POST /api/projects/{project}/issues/{id}/release":                       {"/issues/ro-1/release", `{"assignee":"worker-7"}`},
-	"POST /api/projects/{project}/issues/{id}/respond":                       {"/issues/ro-1/respond", `{"text":"yes"}`},
-	"POST /api/projects/{project}/issues/{id}/dismiss":                       {"/issues/ro-1/dismiss", `{}`},
 	"POST /api/projects/{project}/deps":                                      {"/deps", `{"from":"ro-1","to":"ro-2"}`},
 	"DELETE /api/projects/{project}/deps":                                    {"/deps", `{"from":"ro-1","to":"ro-2"}`},
 	"POST /api/projects/{project}/dolt/push":                                 {"/dolt/push", ``},
@@ -66,10 +63,6 @@ var writeRouteCases = map[string]struct{ path, body string }{
 	"POST /api/projects/{project}/sweep/findings/{fingerprint}/dismiss":      {"/sweep/findings/abc123/dismiss", `{}`},
 	"DELETE /api/projects/{project}/sweep/findings/{fingerprint}/dismiss":    {"/sweep/findings/abc123/dismiss", ``},
 	"POST /api/projects/{project}/initiatives/{epic}/updates/{week}/publish": {"/initiatives/ro-1/updates/2026-W44/publish", ``},
-	"POST /api/projects/{project}/memories":                                  {"/memories", `{"content":"a note","key":"k"}`},
-	"PUT /api/projects/{project}/memories/{key}":                             {"/memories/k", `{"content":"a note"}`},
-	"DELETE /api/projects/{project}/memories/{key}":                          {"/memories/k", ``},
-	"PUT /api/projects/{project}/reviewed":                                   {"/reviewed", `{"reviewedAt":"2026-08-01T09:30:00Z"}`},
 }
 
 // TestEveryWriteRouteRefusesAReadOnlyProject walks the router, so a write
@@ -103,9 +96,6 @@ func TestEveryWriteRouteRefusesAReadOnlyProject(t *testing.T) {
 		"POST /api/projects/{project}/issues/{id}/close",
 		"POST /api/projects/{project}/issues/close",
 		"POST /api/projects/{project}/issues/{id}/comments",
-		"POST /api/projects/{project}/issues/{id}/release",
-		"POST /api/projects/{project}/issues/{id}/respond",
-		"POST /api/projects/{project}/issues/{id}/dismiss",
 		"DELETE /api/projects/{project}/deps",
 	} {
 		if !contains(mutating, key) {

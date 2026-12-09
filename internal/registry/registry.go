@@ -31,7 +31,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/go-sql-driver/mysql"
@@ -93,11 +92,7 @@ type Project struct {
 	// rather than dialing a server; Host and Port are then empty.
 	Embedded bool
 
-	// Reachability is what the registry last learned about the project's
-	// database. Reachable and Reason are derived from it and always agree:
-	// Reachable is true only when it is Up.
-	Reachability Reachability
-	Reachable    bool
+	Reachable bool
 	// Reason explains why Reachable is false. Empty when reachable.
 	Reason string
 	// Writable is false when bd would write to a different database than the
@@ -118,29 +113,7 @@ type Project struct {
 	// SSE subscribers and ETags later) can compare generations instead of
 	// re-querying to find out whether anything changed.
 	Generation uint64
-
-	// instance identifies the project the record was read from. A project
-	// replaced under the same name gets a new one.
-	instance uint64
 }
-
-// instances numbers every project the registry creates.
-var instances atomic.Uint64
-
-// Reachability is one of NotChecked, Up and Down.
-type Reachability int
-
-const (
-	// NotChecked is a project the registry has not probed yet. Reachable is
-	// false, so the first read resolves it, and Reason is "not checked yet".
-	NotChecked Reachability = iota
-	// Up is a project whose database answered its last probe.
-	Up
-	// Down is a project whose last probe or read failed; Reason says why.
-	Down
-)
-
-const notCheckedReason = "not checked yet"
 
 // Addr is the host:port the project last resolved to, or "" if unresolved.
 func (p Project) Addr() string {
@@ -241,44 +214,24 @@ func New(cfg *config.Config, detectors ...Detector) *Registry {
 		log:          slog.Default(),
 	}
 	for _, pc := range cfg.Projects {
-		r.byName[pc.Name] = r.newProject(pc, SourceConfig)
+		p := &project{
+			Project: Project{
+				Name:      pc.Name,
+				Workdir:   pc.Workdir,
+				Database:  pc.Database,
+				Source:    SourceConfig,
+				Server:    pc.Server,
+				Reachable: false,
+				Reason:    "not checked yet",
+				Writable:  true,
+			},
+			cfg:    pc,
+			active: true,
+		}
+		r.byName[pc.Name] = p
 		r.order = append(r.order, pc.Name)
 	}
 	return r
-}
-
-func (r *Registry) newProject(pc config.Project, source string) *project {
-	p := &project{
-		Project: Project{
-			Name:     pc.Name,
-			Workdir:  pc.Workdir,
-			Database: pc.Database,
-			Source:   source,
-			Server:   pc.Server,
-			Writable: true,
-			instance: instances.Add(1),
-		},
-		cfg:    pc,
-		active: true,
-	}
-	r.setReachability(p, NotChecked, "")
-	return p
-}
-
-func (r *Registry) setReachability(p *project, state Reachability, reason string) {
-	p.Reachability = state
-	p.Reachable = state == Up
-	switch state {
-	case NotChecked:
-		p.Reason = notCheckedReason
-		p.LastCheck = time.Time{}
-	case Up:
-		p.Reason = ""
-		p.LastCheck = r.nowFunc()
-	case Down:
-		p.Reason = reason
-		p.LastCheck = r.nowFunc()
-	}
 }
 
 // SetDiscovered replaces the set of discovered projects. Entries whose Name or
@@ -351,7 +304,18 @@ func (r *Registry) SetDiscovered(ps []config.Project) (added, removed []string) 
 		if !ok {
 			continue
 		}
-		r.byName[name] = r.newProject(pc, SourceDiscovered)
+		r.byName[name] = &project{
+			Project: Project{
+				Name:      pc.Name,
+				Workdir:   pc.Workdir,
+				Source:    SourceDiscovered,
+				Reachable: false,
+				Reason:    "not checked yet",
+				Writable:  true,
+			},
+			cfg:    pc,
+			active: true,
+		}
 		added = append(added, name)
 	}
 
@@ -398,8 +362,8 @@ func (r *Registry) Names() []string {
 }
 
 // Refresh re-resolves and health-checks every project concurrently. One
-// project's failure never affects another: failures are recorded as Down with
-// a reason.
+// project's failure never affects another: failures are recorded as
+// Reachable=false with a reason.
 func (r *Registry) Refresh(ctx context.Context) {
 	r.mu.RLock()
 	ps := make([]*project, 0, len(r.order))
@@ -457,44 +421,6 @@ func (r *Registry) Generation(name string) (uint64, bool) {
 		return 0, false
 	}
 	return p.Generation, true
-}
-
-// MarkDown records that a probe of rec, the record read before the probe,
-// failed with reason, and returns the reason the registry holds the project
-// down for. A failure the registry recorded itself keeps its own reason; one
-// it did not, such as a query error from a server that still answers its
-// ping, is recorded with reason until a later check finds the project up.
-// held is false, and nothing is recorded, when the name no longer holds the
-// project rec was read from: it was removed, or replaced under the same name,
-// while the probe was in flight.
-func (r *Registry) MarkDown(rec Project, reason string) (down string, held bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	p, ok := r.holderLocked(rec)
-	if !ok {
-		return "", false
-	}
-	if p.Reachability != Down {
-		r.setReachability(p, Down, reason)
-	}
-	return p.Reason, true
-}
-
-// Holds reports whether the name still holds the project rec was read from:
-// it was neither removed nor replaced under the same name since.
-func (r *Registry) Holds(rec Project) bool {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	_, ok := r.holderLocked(rec)
-	return ok
-}
-
-func (r *Registry) holderLocked(rec Project) (*project, bool) {
-	p, ok := r.byName[rec.Name]
-	if !ok || p.instance != rec.instance || !p.active || r.closed {
-		return nil, false
-	}
-	return p, true
 }
 
 // RefreshProject re-resolves a single project.
@@ -580,7 +506,9 @@ func (r *Registry) refreshOne(ctx context.Context, p *project) {
 	p.Embedded = false
 	p.embedded = nil
 	p.Integrations = integrations
-	r.setReachability(p, Up, "")
+	p.Reachable = true
+	p.Reason = ""
+	p.LastCheck = r.nowFunc()
 	r.mu.Unlock()
 }
 
@@ -613,7 +541,9 @@ func (r *Registry) markUnreachable(p *project, res resolved, integrations map[st
 	p.Embedded = res.Embedded != nil
 	p.embedded = nil
 	p.Integrations = integrations
-	r.setReachability(p, Down, reason)
+	p.Reachable = false
+	p.Reason = reason
+	p.LastCheck = r.nowFunc()
 }
 
 // resolve determines host, port and database for a project. A non-empty reason
@@ -834,7 +764,9 @@ func (r *Registry) Do(ctx context.Context, name string, fn func(context.Context,
 			// Same liveness guard as markUnreachable: a project removed by
 			// SetDiscovered mid-query must not have its detached record mutated.
 			if p.active && !r.closed {
-				r.setReachability(p, Down, reason)
+				p.Reachable = false
+				p.Reason = reason
+				p.LastCheck = r.nowFunc()
 			}
 			r.mu.Unlock()
 			return fmt.Errorf("%w: %s: %s", ErrUnreachable, name, reason)

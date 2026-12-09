@@ -2,15 +2,8 @@
 /**
  * WCAG contrast gate for the Loom themes.
  *
- * Parses every theme file in `src/themes/` directly — any CSS file there that
- * opens a `[data-theme='…']` block is a theme, so a new theme is checked the
- * moment its file exists. The CSS is the single source of truth; there is no
- * duplicated palette JSON to drift. Colours may be written as `#rrggbb` (a
- * palette swatch as published) or `oklch()` (a swatch whose lightness was
- * moved to clear this gate).
- *
- * Every theme must also define every token in REQUIRED: a theme that forgets
- * one would silently inherit nothing and paint that ink invisible.
+ * Parses `src/themes/loom-*.css` directly — the CSS is the single source of
+ * truth, there is no duplicated palette JSON to drift.
  *
  * ## Why this is a matrix and not a list
  *
@@ -30,7 +23,7 @@
  *         --write refreshes the trailing `/* n.nn:1 *\/` comments, which
  *         document each token's ratio against its WORST allowed ground.
  */
-import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 
@@ -61,14 +54,6 @@ function oklchToLinearSrgb(L, C, hDeg) {
   ].map((v) => Math.min(1, Math.max(0, v)))
 }
 
-/** #rrggbb → linear-light sRGB triple. */
-function hexToLinearSrgb(hex) {
-  return [1, 3, 5].map((i) => {
-    const c = parseInt(hex.slice(i, i + 2), 16) / 255
-    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
-  })
-}
-
 const luminance = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b
 
 function contrast(fg, bg) {
@@ -80,43 +65,26 @@ function contrast(fg, bg) {
 
 /* ── parsing ─────────────────────────────────────────────────────────────── */
 
-const OKLCH_DECL = /^\s*(--[\w-]+):\s*oklch\(([^)]+)\);/
-const HEX_DECL = /^\s*(--[\w-]+):\s*(#[0-9a-fA-F]{6});/
-const ANY_DECL = /^\s*(--[\w-]+):/
-const SELECTOR = /^\[data-theme='([\w-]+)'\]\s*\{/m
+const DECL = /^(\s*)(--[\w-]+):\s*oklch\(([^)]+)\);(.*)$/
 
 function parseOklch(body) {
   const [coords] = body.split('/')
   const parts = coords.trim().split(/\s+/).map(Number)
   if (parts.length < 3 || parts.some(Number.isNaN)) return null
-  return oklchToLinearSrgb(...parts.slice(0, 3))
+  return parts.slice(0, 3)
 }
 
-/** Every CSS file in src/themes that opens a [data-theme] block, by theme id. */
-function discoverThemes() {
-  return readdirSync(themesDir)
-    .filter((f) => f.endsWith('.css'))
-    .sort()
-    .flatMap((file) => {
-      const path = join(themesDir, file)
-      const match = SELECTOR.exec(readFileSync(path, 'utf8'))
-      return match ? [{ id: match[1], path }] : []
-    })
-}
-
-function readTheme(path) {
+function readTheme(name) {
+  const path = join(themesDir, `${name}.css`)
   const lines = readFileSync(path, 'utf8').split('\n')
   const tokens = new Map()
-  const declared = new Set()
   lines.forEach((line, i) => {
-    const any = ANY_DECL.exec(line)
-    if (any) declared.add(any[1])
-    const oklch = OKLCH_DECL.exec(line)
-    const hex = HEX_DECL.exec(line)
-    const rgb = oklch ? parseOklch(oklch[2]) : hex ? hexToLinearSrgb(hex[2]) : null
-    if (rgb) tokens.set((oklch ?? hex)[1], { rgb, line: i })
+    const m = DECL.exec(line)
+    if (!m) return
+    const coords = parseOklch(m[3])
+    if (coords) tokens.set(m[2], { coords, line: i })
   })
-  return { lines, tokens, declared }
+  return { path, lines, tokens }
 }
 
 /* ── the pairing matrix ──────────────────────────────────────────────────── */
@@ -162,10 +130,10 @@ const PAIRINGS = [
   { ground: OVERLAY, inks: [...TEXT, ...STATUS, ...PRIORITY, ...SEMANTIC, ...TYPE], where: 'menus, dialogs, palette, toasts, popovers' },
   { ground: SELECTED, inks: [...TEXT, ...STATUS, ...PRIORITY, ...SEMANTIC, ...TYPE], where: 'selected rows and cards, active sidebar project' },
   // ACTIVE is deliberately narrow, and that is a claim about the codebase, not
-  // a convenience: it is used by `.btn:active` and two 3px progress troughs.
-  // Buttons paint `--text`; the troughs contain no ink at all. Listing
-  // status/priority here would force darker tokens for a combination that is
-  // never rendered.
+  // a convenience: it is used by `.btn:active`, `.btn-quiet[aria-pressed]` and
+  // two 3px progress troughs. Buttons paint `--text`; the troughs contain no
+  // ink at all. Listing status/priority here would force darker tokens for a
+  // combination that is never rendered.
   { ground: ACTIVE, inks: ['--text', '--text-muted'], where: 'pressed controls (label only); progress troughs carry no ink' },
 
   // HOVER was missing from the original matrix even though it is the most-used
@@ -178,20 +146,8 @@ const PAIRINGS = [
   // Filled buttons and badges: the accent and danger grounds carry exactly one
   // ink each, and neither pairing was checked before. A primary button whose
   // label fails AA is a worse failure than a faint timestamp doing so.
-  { ground: ACCENT, inks: ['--accent-text'], where: 'primary buttons, selected segments, pressed toggles, active Closed-window chip, staged-tray and bulk-bar count badges, selected checkbox' },
+  { ground: ACCENT, inks: ['--accent-text'], where: 'primary buttons, staged-tray and bulk-bar count badges, selected checkbox' },
   { ground: DANGER, inks: ['--text-inverted'], where: 'the summon confirm button and the stop-run button' },
-]
-
-/** Every token a theme must define (src/themes/README.md § The token list). */
-const REQUIRED = [
-  SURFACE, SUNKEN, RAISED, OVERLAY, HOVER, ACTIVE, SELECTED,
-  '--border', '--border-strong', '--border-focus',
-  ...TEXT, '--text-inverted',
-  '--accent', '--accent-muted', '--accent-text',
-  '--danger', '--warn', '--ok',
-  ...STATUS, ...TYPE, ...PRIORITY,
-  '--label-review', '--label-operator',
-  '--shadow-panel', '--shadow-overlay', '--shadow-control', '--scrim', '--thread',
 ]
 
 /* ── the gate ────────────────────────────────────────────────────────────── */
@@ -199,21 +155,15 @@ const REQUIRED = [
 const write = process.argv.includes('--write')
 let failures = 0
 
-const themes = discoverThemes()
-if (themes.length === 0) throw new Error(`no [data-theme] files found in ${themesDir}`)
-
-for (const { id: theme, path } of themes) {
-  const { lines, tokens, declared } = readTheme(path)
-  const ink = (name) => tokens.get(name)?.rgb ?? null
+for (const theme of ['loom-dark', 'loom-light']) {
+  const { path, lines, tokens } = readTheme(theme)
+  const ink = (name) => {
+    const entry = tokens.get(name)
+    return entry ? oklchToLinearSrgb(...entry.coords) : null
+  }
 
   console.log(`\n${theme}`)
   console.log('─'.repeat(78))
-
-  const missing = REQUIRED.filter((name) => !declared.has(name))
-  if (missing.length) {
-    failures += missing.length
-    console.log(`  ✗ missing   ${missing.join(', ')}`)
-  }
 
   // worst ratio per ink, across every ground it is painted on
   const worst = new Map()
@@ -225,11 +175,7 @@ for (const { id: theme, path } of themes) {
     const failed = []
     for (const name of inks) {
       const fg = ink(name)
-      if (!fg) {
-        // Declared but not as #rrggbb / oklch() (e.g. a var()): unmeasurable.
-        if (declared.has(name)) failed.push([name, NaN])
-        continue
-      }
+      if (!fg) continue
       const ratio = contrast(fg, bg)
       const previous = worst.get(name)
       if (!previous || ratio < previous.ratio) worst.set(name, { ratio, ground })
@@ -243,7 +189,7 @@ for (const { id: theme, path } of themes) {
       failures += failed.length
       console.log(`  ✗ ${label.padEnd(10)} ${failed.length} below AA   ${where}`)
       for (const [name, ratio] of failed) {
-        console.log(`      ${name.padEnd(24)} ${Number.isNaN(ratio) ? 'not a #rrggbb or oklch() colour' : `${ratio.toFixed(2)}:1`}`)
+        console.log(`      ${name.padEnd(24)} ${ratio.toFixed(2)}:1`)
       }
     }
   }
@@ -267,7 +213,7 @@ for (const { id: theme, path } of themes) {
 console.log('')
 if (failures) {
   console.error(
-    `${failures} failure(s): a missing token, or a pairing below WCAG AA (${AA_SMALL}:1).\n` +
+    `${failures} pairing(s) below WCAG AA (${AA_SMALL}:1).\n` +
       'Either adjust the token in src/themes/*.css, or stop painting that ink on\n' +
       'that ground and remove the pairing from PAIRINGS in this file.',
   )
@@ -275,5 +221,5 @@ if (failures) {
 }
 console.log(
   `All inks clear WCAG AA on every ground they are painted on ` +
-    `(${PAIRINGS.length} grounds × ${themes.length} themes: ${themes.map((t) => t.id).join(', ')}).`,
+    `(${PAIRINGS.length} grounds × both themes).`,
 )

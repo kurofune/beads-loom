@@ -174,39 +174,3 @@ func TestSchemaForReadsTheProjectsCustomRows(t *testing.T) {
 		t.Errorf("last status = %#v, want in_review:active", last)
 	}
 }
-
-func TestSchemaForReportsTheProjectsIdPrefix(t *testing.T) {
-	db, _ := openConfigFixture(t, [2]string{"issue_prefix", " bp "})
-
-	got, err := queries.SchemaFor(context.Background(), db)
-	if err != nil {
-		t.Fatalf("SchemaFor: %v", err)
-	}
-	if got.Prefix != "bp" {
-		t.Errorf("prefix = %q, want bp", got.Prefix)
-	}
-}
-
-func TestSchemaForWithNoIdPrefixReportsNone(t *testing.T) {
-	db, _ := openConfigFixture(t)
-
-	got, err := queries.SchemaFor(context.Background(), db)
-	if err != nil {
-		t.Fatalf("SchemaFor: %v", err)
-	}
-	if got.Prefix != "" {
-		t.Errorf("prefix = %q, want empty", got.Prefix)
-	}
-}
-
-func TestSchemaForReportsTheProjectsAllowedPrefixes(t *testing.T) {
-	db, _ := openConfigFixture(t, [2]string{"issue_prefix", "bp"}, [2]string{"allowed_prefixes", " gt, hq- ,,"})
-
-	got, err := queries.SchemaFor(context.Background(), db)
-	if err != nil {
-		t.Fatalf("SchemaFor: %v", err)
-	}
-	if want := []string{"gt", "hq"}; !reflect.DeepEqual(got.AllowedPrefixes, want) {
-		t.Errorf("allowed prefixes = %#v, want %#v", got.AllowedPrefixes, want)
-	}
-}

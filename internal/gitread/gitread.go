@@ -39,31 +39,6 @@ type Runner interface {
 	Run(ctx context.Context, workdir string, args ...string) (stdout, stderr string, err error)
 }
 
-// WorkdirRunner is a Runner that can also run git with the workdir as the only
-// thing that selects the repository, whatever the caller's environment says.
-type WorkdirRunner interface {
-	Runner
-	RunInWorkdirRepository(ctx context.Context, workdir string, args ...string) (stdout, stderr string, err error)
-}
-
-// BoundedWorkdirRunner is a WorkdirRunner that can also stop reading git's
-// standard output once it passes limit bytes, so an over-size answer is never
-// held in memory in full. Truncated reports that the limit was passed; stdout
-// is then empty.
-type BoundedWorkdirRunner interface {
-	WorkdirRunner
-	RunInWorkdirRepositoryBounded(ctx context.Context, workdir string, limit int, args ...string) (stdout, stderr string, truncated bool, err error)
-}
-
-// ExactObjectRunner is a BoundedWorkdirRunner that can give a runner on which
-// git applies no replacement refs (refs/replace) and no legacy grafts
-// (info/grafts): an object id then reads the object stored under that id, with
-// the parents it records, never what a replacement or graft puts in its place.
-type ExactObjectRunner interface {
-	BoundedWorkdirRunner
-	WithoutReplacementsOrGrafts() BoundedWorkdirRunner
-}
-
 // Commit is one non-merge commit from git log.
 type Commit struct {
 	SHA        string
@@ -109,29 +84,18 @@ func (c *Client) Log(ctx context.Context, workdir, branch string, limit int) ([]
 		if len(fields) != 4 {
 			return nil, fmt.Errorf("parse git log record: got %d fields", len(fields))
 		}
-		commit, err := parseCommit(fields)
+		authoredAt, err := time.Parse(time.RFC3339, fields[1])
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("parse git authored date %q: %w", fields[1], err)
 		}
-		commits = append(commits, commit)
+		commits = append(commits, Commit{
+			SHA: fields[0], AuthoredAt: authoredAt.UTC(), Author: fields[2], Subject: fields[3],
+		})
 	}
 	return commits, nil
 }
 
-// parseCommit reads the sha, author date, author and subject fields of one
-// git log record.
-func parseCommit(fields []string) (Commit, error) {
-	authoredAt, err := time.Parse(time.RFC3339, fields[1])
-	if err != nil {
-		return Commit{}, fmt.Errorf("parse git authored date %q: %w", fields[1], err)
-	}
-	return Commit{
-		SHA: fields[0], AuthoredAt: authoredAt.UTC(), Author: fields[2], Subject: fields[3],
-	}, nil
-}
-
-// Client exposes only Loom's bounded git reads: the reconciliation sweep's
-// history, the commits that name a bead and what one commit changed.
+// Client exposes only the git reads used by reconciliation sweeps.
 type Client struct {
 	runner Runner
 }
@@ -140,58 +104,12 @@ type Client struct {
 func New(runner Runner) *Client { return &Client{runner: runner} }
 
 func (c *Client) run(ctx context.Context, workdir string, args ...string) (string, string, error) {
-	return c.runWith(ctx, c.runner.Run, workdir, args)
-}
-
-// withoutReplacementsOrGrafts is a Client whose reads apply no replacement
-// refs and no legacy grafts.
-func (c *Client) withoutReplacementsOrGrafts() (*Client, error) {
-	r, ok := c.runner.(ExactObjectRunner)
-	if !ok {
-		return nil, errors.New("git runner cannot turn replacement objects and grafts off")
-	}
-	return New(r.WithoutReplacementsOrGrafts()), nil
-}
-
-// runInWorkdirRepository is run with the workdir as the only thing that
-// selects the repository, when the runner supports that.
-func (c *Client) runInWorkdirRepository(ctx context.Context, workdir string, args ...string) (string, string, error) {
-	if r, ok := c.runner.(WorkdirRunner); ok {
-		return c.runWith(ctx, r.RunInWorkdirRepository, workdir, args)
-	}
-	return c.runWith(ctx, c.runner.Run, workdir, args)
-}
-
-// runInWorkdirRepositoryBounded is runInWorkdirRepository reading at most
-// limit bytes of git's output; truncated reports that git wrote more.
-func (c *Client) runInWorkdirRepositoryBounded(ctx context.Context, workdir string, limit int, args ...string) (stdout string, truncated bool, err error) {
-	if !allowedSubcommand(args) {
-		return "", false, ErrForbiddenSubcommand
-	}
-	r, ok := c.runner.(BoundedWorkdirRunner)
-	if !ok {
-		return "", false, errors.New("git runner cannot bound a read")
-	}
-	stdout, stderr, truncated, err := r.RunInWorkdirRepositoryBounded(ctx, workdir, limit, args...)
-	if err != nil {
-		return stdout, false, &CommandError{Args: append([]string(nil), args...), Stderr: stderr, err: err}
-	}
-	return stdout, truncated, nil
-}
-
-func (c *Client) runWith(ctx context.Context, run func(context.Context, string, ...string) (string, string, error), workdir string, args []string) (string, string, error) {
-	if !allowedSubcommand(args) {
+	if len(args) == 0 || (args[0] != "log" && args[0] != "rev-parse" && args[0] != "symbolic-ref") {
 		return "", "", ErrForbiddenSubcommand
 	}
-	stdout, stderr, err := run(ctx, workdir, args...)
+	stdout, stderr, err := c.runner.Run(ctx, workdir, args...)
 	if err != nil {
 		return stdout, stderr, &CommandError{Args: append([]string(nil), args...), Stderr: stderr, err: err}
 	}
 	return stdout, stderr, nil
-}
-
-// allowedSubcommand reports whether args run one of the read-only git
-// subcommands Loom uses: log, rev-parse and symbolic-ref.
-func allowedSubcommand(args []string) bool {
-	return len(args) > 0 && (args[0] == "log" || args[0] == "rev-parse" || args[0] == "symbolic-ref")
 }

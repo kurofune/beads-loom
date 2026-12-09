@@ -30,19 +30,6 @@ describe('recent issues', () => {
     ])
   })
 
-  it('keeps the saved status and priority when a visit is recorded before its detail arrives (lm-z64)', () => {
-    rememberIssue('loom', 'loom-1', 'One', { status: 'blocked', priority: 0 })
-    // Reopening the sheet records the visit again before the detail loads, and
-    // the load may never land.
-    rememberIssue('loom', 'loom-1', '', { status: undefined, priority: undefined })
-    const [entry] = readRecentIssues('loom')
-    expect(entry?.status).toBe('blocked')
-    expect(entry?.priority).toBe(0)
-    // Detail data, once it arrives, still wins.
-    rememberIssue('loom', 'loom-1', 'One', { status: 'closed', priority: 3 })
-    expect(readRecentIssues('loom')[0]).toMatchObject({ status: 'closed', priority: 3 })
-  })
-
   it('caps the list', () => {
     for (let i = 0; i < 20; i += 1) rememberIssue('loom', `id-${i}`, `Title ${i}`)
     expect(readRecentIssues('loom').length).toBeLessThanOrEqual(8)

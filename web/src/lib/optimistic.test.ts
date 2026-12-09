@@ -43,10 +43,9 @@ const detail = (over: Partial<IssueDetail> = {}): IssueDetail =>
     notes: 'old notes',
     closeReason: '',
     owner: '',
-    deps: { blocks: [], blockedBy: [], children: [], discoveredFrom: [], followUps: [], parent: null },
+    deps: { blocks: [], blockedBy: [], children: [], discoveredFrom: [], parent: null },
     comments: [],
     events: [],
-    timing: { statusSince: null, firstStartedAt: null, closedAt: null, attempts: 0 },
     ...over,
   }) as IssueDetail
 
@@ -251,17 +250,6 @@ describe('boardDropIntent', () => {
     expect(boardDropIntent('all::closed', 'open')).toEqual({ kind: 'close' })
     expect(boardDropIntent('all::open', 'closed')).toEqual({ kind: 'reopen', then: null })
     expect(boardDropIntent('all::open', 'open')).toEqual({ kind: 'none' })
-  })
-
-  it('writes a project step the way it writes any other column', () => {
-    expect(boardDropIntent('all::reviewing', 'implementing')).toEqual({
-      kind: 'patch',
-      patch: { status: 'reviewing' },
-    })
-    expect(boardDropIntent('epic-a::implementing', 'closed')).toEqual({
-      kind: 'reopen',
-      then: { status: 'implementing' },
-    })
   })
 
   it('does nothing for a drop that lands nowhere actionable', () => {

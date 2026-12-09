@@ -23,8 +23,6 @@ export interface SavedView {
   group: GroupMode
   includeClosed: boolean
   staleOnly: boolean
-  /** undefined on records saved before the toggle existed → treat as false. */
-  readyOnly?: boolean
   /** undefined on records saved before the toggle existed → treat as 'all'. */
   hierarchy?: HierarchyMode
   /** For ordering; also lets the UI show "saved 3d ago". */
@@ -113,7 +111,6 @@ export function matchesView(view: SavedView, current: SavedViewInput): boolean {
     view.group === current.group &&
     view.includeClosed === current.includeClosed &&
     view.staleOnly === current.staleOnly &&
-    (view.readyOnly ?? false) === (current.readyOnly ?? false) &&
     (view.hierarchy ?? 'all') === (current.hierarchy ?? 'all')
   )
 }
@@ -126,7 +123,6 @@ export function describeView(view: SavedView): string {
   if (view.group !== 'status') parts.push(`grouped by ${view.group}`)
   if (view.includeClosed) parts.push('including closed')
   if (view.staleOnly) parts.push('stale only')
-  if (view.readyOnly) parts.push('ready only')
   if (view.hierarchy === 'top') parts.push('top-level only')
   if (view.hierarchy === 'leaf') parts.push('leaves only')
   return parts.length ? parts.join(' · ') : 'the default backlog'

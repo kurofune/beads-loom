@@ -15,15 +15,10 @@ type StatusDef struct {
 }
 
 // Schema is the status and type vocabulary a project accepts: bd's built-ins
-// first, then the project's own `status.custom` / `types.custom`. Prefix is the
-// project's `issue_prefix`, the part of a bead id before its hash; "" when the
-// project has none recorded. AllowedPrefixes are the secondary prefixes bd also
-// accepts in the project (`allowed_prefixes`).
+// first, then the project's own `status.custom` / `types.custom`.
 type Schema struct {
-	Statuses        []StatusDef `json:"statuses"`
-	Types           []string    `json:"types"`
-	Prefix          string      `json:"prefix"`
-	AllowedPrefixes []string    `json:"allowedPrefixes,omitempty"`
+	Statuses []StatusDef `json:"statuses"`
+	Types    []string    `json:"types"`
 }
 
 // BuiltinStatuses is `bd statuses --json` → built_in_statuses (bd 1.3.2), in
@@ -47,20 +42,7 @@ var CoreTypes = []string{
 const (
 	ConfigStatusCustom = "status.custom"
 	ConfigTypesCustom  = "types.custom"
-	ConfigIssuePrefix  = "issue_prefix"
-	ConfigAllowed      = "allowed_prefixes"
 )
-
-// ParseAllowedPrefixes reads bd's `allowed_prefixes` value: `gt,hq,...`.
-func ParseAllowedPrefixes(v string) []string {
-	var out []string
-	for _, part := range strings.Split(v, ",") {
-		if p := strings.TrimSuffix(strings.TrimSpace(part), "-"); p != "" {
-			out = append(out, p)
-		}
-	}
-	return out
-}
 
 // ParseCustomStatuses reads bd's `status.custom` value: `name:category,...`.
 // A bare name (no colon) is bd's legacy form and stays valid with no category.
@@ -118,31 +100,18 @@ func BuildSchema(statusCustom, typesCustom string) Schema {
 	return s
 }
 
-// WorkingStatuses names the statuses that mean work is under way: every
-// status of category wip except blocked, which is waiting rather than working.
-func (s Schema) WorkingStatuses() []string {
-	var out []string
-	for _, st := range s.Statuses {
-		if st.Category == "wip" && st.Name != StatusBlocked {
-			out = append(out, st.Name)
-		}
-	}
-	return out
-}
-
-// SchemaFor reads the project's custom statuses and types, and its id
-// prefixes, from its Dolt `config` table in one query. A project with neither vocabulary
-// row gets the built-ins.
-func SchemaFor(ctx context.Context, db queryer) (*Schema, error) {
+// SchemaFor reads the project's custom statuses and types from its Dolt
+// `config` table in one query. A project with neither row gets the built-ins.
+func SchemaFor(ctx context.Context, db *sql.DB) (*Schema, error) {
 	rows, err := db.QueryContext(ctx,
-		"SELECT `key`, `value` FROM config WHERE `key` IN (?, ?, ?, ?)",
-		ConfigStatusCustom, ConfigTypesCustom, ConfigIssuePrefix, ConfigAllowed)
+		"SELECT `key`, `value` FROM config WHERE `key` IN (?, ?)",
+		ConfigStatusCustom, ConfigTypesCustom)
 	if err != nil {
 		return nil, fmt.Errorf("schema: %w", err)
 	}
 	defer rows.Close()
 
-	var statusCustom, typesCustom, prefix, allowed string
+	var statusCustom, typesCustom string
 	for rows.Next() {
 		var key string
 		var value sql.NullString
@@ -154,10 +123,6 @@ func SchemaFor(ctx context.Context, db queryer) (*Schema, error) {
 			statusCustom = value.String
 		case ConfigTypesCustom:
 			typesCustom = value.String
-		case ConfigIssuePrefix:
-			prefix = strings.TrimSpace(value.String)
-		case ConfigAllowed:
-			allowed = value.String
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -165,7 +130,5 @@ func SchemaFor(ctx context.Context, db queryer) (*Schema, error) {
 	}
 
 	s := BuildSchema(statusCustom, typesCustom)
-	s.Prefix = prefix
-	s.AllowedPrefixes = ParseAllowedPrefixes(allowed)
 	return &s, nil
 }

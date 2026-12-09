@@ -143,10 +143,9 @@ func integrationsOf(t *testing.T, p map[string]any) map[string]any {
 	return m
 }
 
-// projectKeys is the whole wire shape of one GET /api/projects entry, less
-// pending, which is left out unless true. The deprecated djinn alias boolean is
-// gone: integrations.djinn replaced it, and any other key outside this set
-// fails the test.
+// projectKeys is the whole wire shape of one GET /api/projects entry. The
+// deprecated djinn alias boolean is gone: integrations.djinn replaced it, and
+// any key outside this set fails the test.
 var projectKeys = []string{
 	"db", "health", "integrations", "name", "reachable", "reason",
 	"source", "workdir", "writable", "writeReason",
@@ -156,9 +155,6 @@ func assertProjectKeys(t *testing.T, name string, p map[string]any) {
 	t.Helper()
 	got := make([]string, 0, len(p))
 	for k := range p {
-		if k == "pending" {
-			continue
-		}
 		got = append(got, k)
 	}
 	sort.Strings(got)

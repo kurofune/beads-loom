@@ -28,7 +28,7 @@ const project: Project = {
   writable: true,
   writeReason: '',
   integrations: {},
-  health: { ready: 0, inProgress: 0, blocked: 0, open: 0, notClosed: 0, total: 0 },
+  health: { ready: 0, inProgress: 0, blocked: 0, open: 0, total: 0 },
 }
 
 let root: Root | undefined

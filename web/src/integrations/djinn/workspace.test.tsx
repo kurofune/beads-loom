@@ -30,19 +30,13 @@ const issue = (id: string, status: Issue['status']): Issue =>
     closed: null,
     due: null,
     deferUntil: null,
-    statusSince: null,
     ready: status === 'open',
     missingAcceptance: false,
     missingCloseReason: false,
     pinned: false,
     depCounts: { blockedBy: 0, blocks: 0 },
-    blockedBy: [],
     parent: null,
     childStats: null,
-    lastActivity: null,
-    lease: { state: 'none', heartbeatAt: null, expiresAt: null },
-    activity: null,
-    isContainer: false,
   }) as Issue
 
 let root: Root | undefined

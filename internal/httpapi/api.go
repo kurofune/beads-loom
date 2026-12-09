@@ -15,7 +15,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
@@ -54,7 +53,7 @@ type Options struct {
 	Integrations integration.Set
 	// Hub is the live-update channel. Nil disables /api/events.
 	Hub *sse.Hub
-	// Monitor supplies each project's health view and the snapshot a new SSE
+	// Monitor supplies cached per-project health and the snapshot a new SSE
 	// subscriber receives. Nil falls back to computing health per request.
 	Monitor HealthSource
 	// ReadCache keeps heavy read results keyed by each project's
@@ -71,13 +70,12 @@ type Options struct {
 	Logger *slog.Logger
 }
 
-// HealthSource is the project health view httpapi needs from the SSE monitor.
+// HealthSource is the cached-health view httpapi needs from the SSE monitor.
 // Keeping it an interface means the API does not depend on the poller's
 // internals, and a nil Monitor simply falls back to a live query.
 type HealthSource interface {
-	// View returns a project's health as the SSE snapshot reports it, or
-	// false if the project is not watched.
-	View(project string) (sse.HealthView, bool)
+	// Health returns cached counts, or false if none are known yet.
+	Health(project string) (queries.Health, bool)
 	// Snapshot returns the current health of every project, for replay to a
 	// newly connected SSE client.
 	Snapshot() []sse.ProjectHealth
@@ -91,17 +89,11 @@ type Server struct {
 	// deps are the core services handed to every integration's Mount.
 	deps     integration.Deps
 	git      sweep.GitReader
-	commits  CommitSearcher
-	counter  CommitCounter
-	changes  CommitChangesReader
 	sweepRun func(context.Context, string, string, string, int, bool) (sweep.Report, error)
 	// queryDB is the registry's per-project SQL accessor, held as a field so a
 	// transport test can substitute a scripted database.
 	queryDB func(context.Context, string, func(context.Context, *sql.DB) error) error
 	cache   *readcache.Cache
-
-	memoryWrites workdirLocks
-	reviewWrites workdirLocks
 
 	hub          *sse.Hub
 	monitor      HealthSource
@@ -146,21 +138,6 @@ func New(opts Options) *Server {
 	if s.git == nil {
 		s.git = gitread.New(&gitread.ExecRunner{})
 	}
-	if searcher, ok := s.git.(CommitSearcher); ok {
-		s.commits = searcher
-	} else {
-		s.commits = gitread.New(&gitread.ExecRunner{})
-	}
-	if counter, ok := s.git.(CommitCounter); ok {
-		s.counter = counter
-	} else {
-		s.counter = gitread.New(&gitread.ExecRunner{})
-	}
-	if reader, ok := s.git.(CommitChangesReader); ok {
-		s.changes = reader
-	} else {
-		s.changes = gitread.New(&gitread.ExecRunner{})
-	}
 	if s.sweepRun == nil {
 		s.sweepRun = s.assembleSweepReport
 	}
@@ -179,7 +156,7 @@ func (s *Server) routes() chi.Router {
 		AllowedOrigins: DevOrigins,
 		AllowedMethods: []string{
 			http.MethodGet, http.MethodHead, http.MethodOptions,
-			http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete,
+			http.MethodPost, http.MethodPatch, http.MethodDelete,
 		},
 		AllowedHeaders: []string{"Accept", "Content-Type"},
 		MaxAge:         300,
@@ -198,7 +175,6 @@ func (s *Server) routes() chi.Router {
 		r.Get("/health", s.handleHealth)
 		r.Get("/projects", s.handleProjects)
 		r.Get("/now", s.handleNow)
-		r.Get("/shipped", s.handleShipped)
 		s.discoveryRoutes(r)
 		if s.hub != nil {
 			r.Get("/events", s.handleEvents)
@@ -206,8 +182,6 @@ func (s *Server) routes() chi.Router {
 		r.Route("/projects/{project}", func(r chi.Router) {
 			r.Get("/issues", s.handleIssues)
 			r.Get("/issues/{id}", s.handleIssue)
-			r.Get("/issues/{id}/commits", s.handleIssueCommits)
-			r.Get("/commits/{sha}", s.handleCommitChanges)
 			r.Get("/stats", s.handleStats)
 			r.Get("/schema", s.handleSchema)
 			r.Get("/dolt", s.handleDoltStatus)
@@ -218,8 +192,6 @@ func (s *Server) routes() chi.Router {
 				r.Get("/query", s.handleQuery)
 				s.sweepRoutes(r)
 				s.updateRoutes(r)
-				s.memoryRoutes(r)
-				s.reviewRoutes(r)
 			}
 
 			// Writes only exist when a bd client is configured, so a
@@ -269,15 +241,11 @@ type projectResponse struct {
 	// project has and what each can do here. Never null.
 	Integrations map[string]registry.Capabilities `json:"integrations"`
 	Health       *queries.Health                  `json:"health"`
-	// Pending is true exactly when the project is reported reachable and its
-	// health is null: not checked yet, or up with its counts not known yet.
-	Pending bool `json:"pending,omitempty"`
 }
 
 // handleProjects reports every configured project. An unreachable project is a
 // normal, per-project degraded state: it comes back with reachable=false, a
-// reason, and a null health block, never a failed request. Each project's
-// health is the sse.ComposeHealth view the SSE snapshot reports too.
+// reason, and a null health block, never a failed request.
 func (s *Server) handleProjects(w http.ResponseWriter, r *http.Request) {
 	snap := s.reg.Snapshot()
 	out := make([]projectResponse, 0, len(snap))
@@ -287,59 +255,49 @@ func (s *Server) handleProjects(w http.ResponseWriter, r *http.Request) {
 		if source == "" {
 			source = registry.SourceConfig
 		}
-		h := s.projectHealth(r.Context(), p)
-		out = append(out, projectResponse{
-			Name:    p.Name,
-			DB:      p.Database,
-			Workdir: p.Workdir,
-			Source:  source,
+		item := projectResponse{
+			Name:      p.Name,
+			DB:        p.Database,
+			Workdir:   p.Workdir,
+			Source:    source,
+			Reachable: p.Reachable,
+			Reason:    p.Reason,
 
-			Reachable:    h.Reachable,
-			Reason:       h.Reason,
-			Writable:     h.Writable,
-			WriteReason:  h.WriteReason,
-			Integrations: integrationsResponse(p.Integrations),
-			Health:       h.Counts,
-			Pending:      h.Pending,
-		})
+			Writable:    p.Writable,
+			WriteReason: p.WriteReason,
+		}
+		item.Integrations = integrationsResponse(p.Integrations)
+		if p.Reachable {
+			// Prefer the poller's cache: it is recomputed on every hash change
+			// and reachability transition, so it is fresh without this handler
+			// running a stats query per project per request.
+			if s.monitor != nil {
+				if h, ok := s.monitor.Health(p.Name); ok {
+					item.Health = &h
+					out = append(out, item)
+					continue
+				}
+			}
+
+			// Cache miss (no poller, or it has not completed a cycle yet).
+			stats, err := s.stats(r.Context(), p.Name)
+			if errors.Is(err, registry.ErrQueryTimeout) {
+				// The server answered but the counts are slow: the project is
+				// up, its health is just not known yet.
+				s.log.Warn("project health query timed out", "project", p.Name, "err", err)
+			} else if err != nil {
+				// Degrade this one project; the rest of the list still renders.
+				s.log.Warn("project health query failed", "project", p.Name, "err", err)
+				item.Reachable = false
+				item.Reason = err.Error()
+			} else {
+				h := stats.Health()
+				item.Health = &h
+			}
+		}
+		out = append(out, item)
 	}
 	writeJSON(w, http.StatusOK, out)
-}
-
-// projectHealth is a project's health view: the monitor's when there is one,
-// otherwise composed from the registry and a counts read made for this
-// request.
-func (s *Server) projectHealth(ctx context.Context, p registry.Project) sse.HealthView {
-	if s.monitor == nil {
-		return s.readHealth(ctx, p)
-	}
-	if h, ok := s.monitor.View(p.Name); ok {
-		return h
-	}
-	return sse.ComposeHealth(p, "", nil)
-}
-
-// readHealth composes a project's health from the registry and a counts read
-// of its own. A project not checked yet is not read, and one found down needs
-// no counts. A read that is slow, or finds the store busy, leaves the project
-// up with its counts pending; any other failure reports it down with the
-// error.
-func (s *Server) readHealth(ctx context.Context, p registry.Project) sse.HealthView {
-	if p.Reachability != registry.Up {
-		return sse.ComposeHealth(p, "", nil)
-	}
-	stats, err := s.stats(ctx, p.Name)
-	switch {
-	case errors.Is(err, registry.ErrQueryTimeout) || errors.Is(err, registry.ErrStoreBusy):
-		s.log.Warn("project health query not ready", "project", p.Name, "err", err)
-		return sse.ComposeHealth(p, "", nil)
-	case err != nil:
-		// Degrade this one project; the rest of the list still renders.
-		s.log.Warn("project health query failed", "project", p.Name, "err", err)
-		return sse.ComposeHealth(p, err.Error(), nil)
-	}
-	h := stats.Health()
-	return sse.ComposeHealth(p, "", &h)
 }
 
 func (s *Server) handleIssues(w http.ResponseWriter, r *http.Request) {
@@ -359,7 +317,7 @@ func (s *Server) handleIssues(w http.ResponseWriter, r *http.Request) {
 		s.writeRegistryError(w, project, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, list.WithActivity(time.Now()))
+	writeJSON(w, http.StatusOK, list)
 }
 
 func (s *Server) handleIssue(w http.ResponseWriter, r *http.Request) {
@@ -378,7 +336,7 @@ func (s *Server) handleIssue(w http.ResponseWriter, r *http.Request) {
 		s.writeRegistryError(w, project, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, detail.WithStale(time.Now()))
+	writeJSON(w, http.StatusOK, detail)
 }
 
 func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
@@ -426,10 +384,6 @@ const storeBusyRetryAfter = "1"
 // its deadline on a live server.
 const ErrCodeQueryTimeout = "query_timeout"
 
-// ErrCodeWriteSucceeded is the error code on a 503 from a write that bd made
-// but whose read-back failed: the change is in, only the fresh copy is missing.
-const ErrCodeWriteSucceeded = "write_succeeded"
-
 // writeRegistryError maps registry and query failures onto status codes:
 // an unknown project is the client's mistake (404), an unreachable dolt server
 // is ours to report as a temporary outage (503), an embedded store bd is
@@ -465,7 +419,7 @@ func (s *Server) writeRegistryError(w http.ResponseWriter, project string, err e
 // unfiltered page with 200 is worse than an error (review finding N7).
 var knownIssueParams = map[string]bool{
 	"status": true, "type": true, "label": true, "assignee": true,
-	"q": true, "sort": true, "includeClosed": true, "epic": true, "noReceipt": true, "ready": true,
+	"q": true, "sort": true, "includeClosed": true, "epic": true, "noReceipt": true,
 	"priority": true, "priorityMin": true, "priorityMax": true,
 	"limit": true, "offset": true,
 }
@@ -505,13 +459,6 @@ func filterFromQuery(r *http.Request) (queries.Filter, error) {
 			return f, errInvalid("noReceipt", v, "expected true or false")
 		}
 		f.NoReceipt = b
-	}
-	if v := strings.TrimSpace(q.Get("ready")); v != "" {
-		b, err := strconv.ParseBool(v)
-		if err != nil {
-			return f, errInvalid("ready", v, "expected true or false")
-		}
-		f.Ready = b
 	}
 
 	// priority accepts either an explicit list (priority=0,1) or a range

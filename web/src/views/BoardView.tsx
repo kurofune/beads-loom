@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import {
   DndContext,
@@ -13,8 +13,7 @@ import {
 } from '@dnd-kit/core'
 import clsx from 'clsx'
 import type { Issue, IssueStatus, Project } from '@/api/types'
-import { useInitiatives, useIssues, useProjectSchema } from '@/api/hooks'
-import { ACTIVITY_LOOK } from '@/components/ActivityMark'
+import { useInitiatives, useIssues } from '@/api/hooks'
 import { usePatchIssue, useReopenIssue } from '@/api/mutations'
 import { TopBar } from '@/components/TopBar'
 import { BoardCard } from '@/components/BoardCard'
@@ -25,7 +24,6 @@ import { CloseDialog } from '@/components/CloseDialog'
 import { useToast } from '@/components/Toast'
 import { useInteractionLock } from '@/components/Live'
 import { StaleBanner } from '@/components/StaleBanner'
-import { SampleNotice } from '@/components/SampleNotice'
 import { StatusDot } from '@/components/primitives'
 import { useShortcuts } from '@/keyboard/useShortcuts'
 import { quickFilter } from '@/lib/grouping'
@@ -37,18 +35,17 @@ import {
   boardOrder,
   BOARD_PAGE_SIZE,
   boardScope,
-  boardStatuses,
   countLabel,
-  DEFAULT_HIERARCHY_MODE,
   filterByHierarchy,
   HIERARCHY_MODES,
   laneShowsColumns,
+  sampleSummary,
   showsReady,
   stepColumn,
   stepRow,
   SWIMLANE_MODES,
+  visibleStatuses,
   type BoardScope,
-  type ColumnDivider,
   type HierarchyMode,
   type SwimlaneMode,
 } from '@/lib/board'
@@ -58,13 +55,10 @@ import {
   filterByCloseWindow,
   type ClosedWindow,
 } from '@/lib/closed-window'
-import { useTextScale } from '@/lib/text-size'
-import { workingStatuses } from '@/lib/stale'
-import { containerCount, type ContainerCount } from '@/lib/activity'
 
 /**
  * The narrowest a board column goes — and, below the width where every column
- * fits at it, the width they all sit at. Closed sits at it at every width.
+ * fits at it, the width they all sit at.
  *
  * This was the column's fixed width. As a floor it keeps every narrow-window
  * behavior exactly as it was: the columns stop shrinking here and the board
@@ -93,7 +87,7 @@ export function BoardView({ projects }: { projects: Project[] }) {
   const toast = useToast()
 
   const [lanesMode, setLanesMode] = useState<SwimlaneMode>('none')
-  const [hierarchy, setHierarchy] = useState<HierarchyMode>(DEFAULT_HIERARCHY_MODE)
+  const [hierarchy, setHierarchy] = useState<HierarchyMode>('all')
   const [showClosed, setShowClosed] = useState(true)
   /** How far back the Closed column reaches. Board-level, because every
    *  swimlane's Closed column answers the same question. */
@@ -141,19 +135,12 @@ export function BoardView({ projects }: { projects: Project[] }) {
     () => filterByCloseWindow(scoped, closedWindow),
     [scoped, closedWindow],
   )
-  const projectSchema = useProjectSchema(projectName)
-  const schema = projectSchema.statuses
-  const working = useMemo(() => workingStatuses(projectSchema), [projectSchema])
-  const statuses = useMemo(() => boardStatuses(windowed, schema), [windowed, schema])
+  const statuses = useMemo(() => visibleStatuses(windowed), [windowed])
   const lanes = useMemo(
-    () => buildLanes(windowed, lanesMode, statuses, working),
-    [windowed, lanesMode, statuses, working],
+    () => buildLanes(windowed, lanesMode, statuses),
+    [windowed, lanesMode, statuses],
   )
   const order = useMemo(() => boardOrder(lanes), [lanes])
-  const containerCounts = useMemo(
-    () => new Map(issues.filter((i) => i.isContainer).map((c) => [c.id, containerCount(c, issues, working)])),
-    [issues, working],
-  )
 
   const toRoute = useCallback(
     (id?: string) =>
@@ -489,9 +476,6 @@ export function BoardView({ projects }: { projects: Project[] }) {
                         status={column.status}
                         label={column.label}
                         ready={column.ready}
-                        active={column.active}
-                        dividers={column.dividers}
-                        containerCounts={containerCounts}
                         scope={scope}
                         closedWindow={closedWindow}
                         onClosedWindow={setClosedWindow}
@@ -518,11 +502,7 @@ export function BoardView({ projects }: { projects: Project[] }) {
         <DragOverlay dropAnimation={null}>
           {dragged && (
             <div className="w-[248px] rotate-[1.5deg] opacity-95" style={{ boxShadow: 'var(--shadow-overlay)' }}>
-              <BoardCard
-                issue={dragged}
-                staged={ws.isStaged(dragged.id)}
-                containerCount={containerCounts.get(dragged.id)}
-              />
+              <BoardCard issue={dragged} staged={ws.isStaged(dragged.id)} />
             </div>
           )}
         </DragOverlay>
@@ -543,9 +523,8 @@ export function BoardView({ projects }: { projects: Project[] }) {
       {scope.truncated && (
         <SampleNotice
           scope={scope}
-          note="Column and lane counts describe this sample, not the project."
-          hint="narrow it with Filter, or Top-level / Leaves"
-          {...(showClosed ? { onHideClosed: () => setShowClosed(false) } : {})}
+          showClosed={showClosed}
+          onHideClosed={() => setShowClosed(false)}
         />
       )}
 
@@ -585,15 +564,66 @@ export function BoardView({ projects }: { projects: Project[] }) {
   )
 }
 
+/**
+ * The board admitting it is showing a sample.
+ *
+ * Deliberately not a "load more": a kanban of 6,030 cards is not a useful
+ * artifact at any page size, so the honest end state is a board that names the
+ * subset and hands over the controls that choose a better one. Every control
+ * this names is visible in the top bar a few pixels above it (SCARS.md,
+ * "invisible affordances") — and `hide closed` is here as a button because it
+ * is the one that changes the *request*: closed work is the bulk of a mature
+ * project, and dropping it is what can bring the fetch back under the page.
+ */
+function SampleNotice({
+  scope,
+  showClosed,
+  onHideClosed,
+}: {
+  scope: BoardScope
+  showClosed: boolean
+  onHideClosed: () => void
+}) {
+  return (
+    <div
+      className="flex shrink-0 items-center gap-2.5 border-b border-line px-4 py-1.5"
+      data-notice="sample"
+      data-tone="warn"
+      style={{ background: 'color-mix(in oklab, var(--warn) 12%, transparent)' }}
+      role="status"
+    >
+      <span className="dot" data-status="blocked" data-filled="true" aria-hidden="true" />
+
+      <span className="text-[11.5px] font-medium text-ink">{sampleSummary(scope)}</span>
+
+      <span className="min-w-0 flex-1 truncate text-[10.5px] text-muted">
+        Column and lane counts describe this sample, not the project.
+      </span>
+
+      <span className="shrink-0 text-[10.5px] text-faint">
+        narrow it with Filter, or Top-level / Leaves
+      </span>
+
+      {showClosed && (
+        <button
+          type="button"
+          className="btn btn-quiet h-5 shrink-0 px-2 text-[10.5px]"
+          onClick={onHideClosed}
+          title="Ask the server for open work only — the one control here that fetches fewer rows rather than hiding rows already fetched."
+        >
+          hide closed
+        </button>
+      )}
+    </div>
+  )
+}
+
 function Column({
   laneKey,
   fill,
   status,
   label,
   ready,
-  active,
-  dividers,
-  containerCounts,
   scope,
   closedWindow,
   onClosedWindow,
@@ -613,13 +643,6 @@ function Column({
   status: IssueStatus
   label: string
   ready: number
-  /** Cards being worked on with activity `active`; null outside a working column. */
-  active: number | null
-  /** Where the list breaks into labelled groups, top to bottom. */
-  dividers: ColumnDivider[]
-  /** Each container's 'N of M in work', read from every row the board loaded
-   *  and the project's working statuses. */
-  containerCounts: ReadonlyMap<string, ContainerCount>
   /** Whether the board's rows are the project or a page of it — the column's
    *  count and its "N ready" figure are both derived from `issues`. */
   scope: BoardScope
@@ -641,7 +664,6 @@ function Column({
   ) => void
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: `${laneKey}::${status}` })
-  const minWidth = COLUMN_MIN_W * useTextScale()
 
   return (
     <div
@@ -656,11 +678,9 @@ function Column({
         // Equal shares of whatever the window gives, never below the floor.
         // `basis: 0` rather than `auto` is what makes the shares equal: with
         // `auto` a column holding a long card would start wider and stay wider,
-        // and the board would stop reading as a grid. Closed is the exception:
-        // it is finished work, so it sits at the floor and leaves its share to
-        // the columns still in flight.
-        flex: status === 'closed' ? `0 0 ${minWidth}px` : `1 1 0`,
-        minWidth,
+        // and the board would stop reading as a grid.
+        flex: `1 1 0`,
+        minWidth: COLUMN_MIN_W,
         boxShadow: isOver ? 'inset 0 0 0 1px var(--accent)' : 'inset 0 0 0 1px var(--border)',
       }}
     >
@@ -668,18 +688,8 @@ function Column({
         <StatusDot status={status} />
         <span className="text-[11px] font-semibold tracking-[0.04em]" style={{ color: 'var(--c)' }}>
           {label}
-        </span>{' '}
-        <span className="mono text-[10.5px] text-faint" data-column-count="">
-          {countLabel(issues.length, scope)}
-          {active !== null && (
-            <>
-              {' · '}
-              <span style={{ color: active > 0 ? ACTIVITY_LOOK.active.color : undefined }} data-active-count={active}>
-                {active} active
-              </span>
-            </>
-          )}
         </span>
+        <span className="mono text-[10.5px] text-faint">{countLabel(issues.length, scope)}</span>
         {status === 'open' && showsReady(ready, scope) && (
           <span className="mono ml-auto text-[10.5px]" style={{ color: 'var(--accent)' }}>
             {ready} ready
@@ -709,11 +719,12 @@ function Column({
                         : 'Every closed issue the board holds'
                   }
                   className={clsx(
-                    'option-chip mono text-[10.5px] leading-none',
+                    'mono text-[10.5px] leading-none transition-colors duration-[--dur-fast]',
                     // Weight as well as colour: which chip is active has to be
                     // readable without hovering, and colour alone is not.
-                    active && 'font-semibold',
+                    active ? 'font-semibold' : 'text-faint hover:text-ink',
                   )}
+                  {...(active ? { style: { color: 'var(--accent)' } } : {})}
                 >
                   {w.label}
                 </button>
@@ -730,26 +741,19 @@ function Column({
         data-scroll="column"
         className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto px-1.5 pb-2"
       >
-        {issues.map((issue, row) => (
-          <Fragment key={issue.id}>
-            {dividers
-              .filter((d) => d.at === row)
-              .map((d) => (
-                <Divider key={d.kind} divider={d} scope={scope} />
-              ))}
-            <BoardCard
-              issue={issue}
-              focused={issue.id === focusId}
-              selected={isSelected(issue.id)}
-              staged={isStaged(issue.id)}
-              containerCount={containerCounts.get(issue.id)}
-              dragging={issue.id === dragId}
-              onOpen={() => onOpen(issue.id)}
-              onFocus={() => onFocus(issue.id)}
-              onToggleSelect={(shift) => onToggleSelect(issue.id, shift)}
-              onOpenMenu={(kind, anchor) => onOpenMenu(kind, anchor, issue.id)}
-            />
-          </Fragment>
+        {issues.map((issue) => (
+          <BoardCard
+            key={issue.id}
+            issue={issue}
+            focused={issue.id === focusId}
+            selected={isSelected(issue.id)}
+            staged={isStaged(issue.id)}
+            dragging={issue.id === dragId}
+            onOpen={() => onOpen(issue.id)}
+            onFocus={() => onFocus(issue.id)}
+            onToggleSelect={(shift) => onToggleSelect(issue.id, shift)}
+            onOpenMenu={(kind, anchor) => onOpenMenu(kind, anchor, issue.id)}
+          />
         ))}
 
         {issues.length === 0 && (
@@ -760,45 +764,6 @@ function Column({
           </p>
         )}
       </div>
-    </div>
-  )
-}
-
-const DIVIDER_LOOK: Record<ColumnDivider['kind'], { label: string; color: string; title?: string }> = {
-  blocked: { label: 'Blocked', color: 'var(--danger)' },
-  quiet: {
-    label: 'Quiet',
-    color: ACTIVITY_LOOK.quiet.color,
-    title: 'No live lease, and no bead write or heartbeat for 2 to 24 hours',
-  },
-  stale: {
-    label: 'Stale',
-    color: ACTIVITY_LOOK.stale.color,
-    title: 'No live lease, and no bead write or heartbeat for 24 hours or more',
-  },
-  containers: {
-    label: 'Containers',
-    color: 'var(--text-muted)',
-    title: 'In progress with open children: their work is the children’s',
-  },
-}
-
-function Divider({ divider, scope }: { divider: ColumnDivider; scope: BoardScope }) {
-  const look = DIVIDER_LOOK[divider.kind]
-  const count = countLabel(divider.count, scope)
-  return (
-    <div
-      className="flex shrink-0 items-center gap-2 px-1 pt-1.5"
-      data-divider={divider.kind}
-      role="separator"
-      aria-label={`${look.label} ${count}`}
-      title={look.title}
-    >
-      <span className="text-[10.5px] font-semibold tracking-[0.04em]" style={{ color: look.color }}>
-        {look.label}
-      </span>{' '}
-      <span className="mono text-[10.5px] text-faint">{count}</span>
-      <span className="hairline flex-1 opacity-60" aria-hidden="true" />
     </div>
   )
 }

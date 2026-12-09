@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { absoluteTime, dateOnly, exactTime, relativeTime } from './time'
+import { absoluteTime, dateOnly, relativeTime } from './time'
 
 const NOW = Date.parse('2026-08-02T12:00:00Z')
 const minus = (ms: number) => new Date(NOW - ms).toISOString()
@@ -47,16 +47,5 @@ describe('absoluteTime / dateOnly', () => {
   it('renders a real timestamp when given one', () => {
     expect(absoluteTime('2026-08-02T12:00:00Z')).not.toBe('—')
     expect(dateOnly('2026-08-02T12:00:00Z')).toMatch(/2026/)
-  })
-})
-
-describe('exactTime', () => {
-  it('tells apart two times within the same minute', () => {
-    expect(exactTime('2026-08-02T10:00:01Z')).not.toBe(exactTime('2026-08-02T10:00:59Z'))
-  })
-
-  it('degrades to an em dash rather than "Invalid Date"', () => {
-    expect(exactTime(null)).toBe('—')
-    expect(exactTime('nope')).toBe('—')
   })
 })

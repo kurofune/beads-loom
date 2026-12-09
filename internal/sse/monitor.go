@@ -166,31 +166,59 @@ func (m *Monitor) startLocked(project string, p *poller) {
 	}()
 }
 
-// View returns a project's health as every surface reports it, and whether
-// the project is watched.
-func (m *Monitor) View(project string) (HealthView, bool) {
+// Health returns the cached counts for a project, and whether any are known.
+// A cache miss means "no poller result yet" and callers should fall back to
+// computing the counts themselves.
+func (m *Monitor) Health(project string) (queries.Health, bool) {
 	m.mu.RLock()
 	p, ok := m.pollers[project]
 	m.mu.RUnlock()
 	if !ok {
-		return HealthView{}, false
+		return queries.Health{}, false
 	}
-	return p.view(), true
+	return p.cachedHealth()
 }
 
 // Snapshot returns the current health of every project. It is sent to a new SSE
 // subscriber so a reconnecting UI resyncs without needing event replay.
+//
+// A project whose first probe has not completed is reported as pending rather
+// than unreachable: "no cached health yet" and "the server is down" are
+// different states, and conflating them made a healthy project flash as down
+// during startup (review finding N1).
 func (m *Monitor) Snapshot() []ProjectHealth {
 	m.mu.RLock()
-	ps := make([]*poller, 0, len(m.order))
+	type snapshotEntry struct {
+		name string
+		p    *poller
+	}
+	entries := make([]snapshotEntry, 0, len(m.order))
 	for _, name := range m.order {
-		ps = append(ps, m.pollers[name])
+		entries = append(entries, snapshotEntry{name: name, p: m.pollers[name]})
 	}
 	m.mu.RUnlock()
 
-	out := make([]ProjectHealth, 0, len(ps))
-	for _, p := range ps {
-		out = append(out, p.snapshot())
+	out := make([]ProjectHealth, 0, len(entries))
+	for _, entry := range entries {
+		name, p := entry.name, entry.p
+		health, haveHealth := p.cachedHealth()
+
+		item := ProjectHealth{Project: name}
+		item.Writable, item.WriteReason = p.prober.Writable(name)
+		switch {
+		case haveHealth:
+			item.Reachable = true
+			item.Health = health
+		case !p.probed(), p.isReachable():
+			// Not checked yet, or up with counts still being read or too slow
+			// to arrive. Reachability never waits on the counts.
+			item.Reachable = true
+			item.Pending = true
+		default:
+			item.Reachable = false
+			item.Reason = p.prober.Reason(name)
+		}
+		out = append(out, item)
 	}
 	return out
 }
@@ -325,23 +353,6 @@ func (p *RegistryProber) Writable(project string) (bool, string) {
 		return true, ""
 	}
 	return proj.Writable, proj.WriteReason
-}
-
-// Project returns the registry's record of the project.
-func (p *RegistryProber) Project(name string) (registry.Project, error) {
-	return p.reg.Get(name)
-}
-
-// MarkDown records in the registry that a probe of rec failed, and returns
-// the reason the registry holds it down for, and whether the name still holds
-// rec.
-func (p *RegistryProber) MarkDown(rec registry.Project, reason string) (string, bool) {
-	return p.reg.MarkDown(rec, reason)
-}
-
-// Holds reports whether the name still holds the project rec was read from.
-func (p *RegistryProber) Holds(rec registry.Project) bool {
-	return p.reg.Holds(rec)
 }
 
 // Reason returns the registry's current unreachability reason.

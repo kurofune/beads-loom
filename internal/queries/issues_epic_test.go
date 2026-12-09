@@ -38,12 +38,6 @@ func (epicScopeConn) Close() error { return nil }
 func (epicScopeConn) Begin() (driver.Tx, error) {
 	return nil, errors.New("transactions are not supported")
 }
-func (epicScopeConn) BeginTx(_ context.Context, opts driver.TxOptions) (driver.Tx, error) {
-	if !opts.ReadOnly {
-		return nil, errors.New("only read-only transactions are supported")
-	}
-	return readOnlyTx{}, nil
-}
 
 func (c epicScopeConn) QueryContext(_ context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
 	switch {
@@ -69,22 +63,9 @@ func (c epicScopeConn) QueryContext(_ context.Context, query string, args []driv
 			return nil, errors.New("label query was not scoped to the two descendant ids")
 		}
 		return &scriptedRows{columns: []string{"issue_id", "label"}}, nil
-	case strings.HasPrefix(query, statusChangesQueryPrefix):
-		if !startsWithDescendantIDs(args) || len(args) != 2 {
-			return nil, errors.New("status-change query was not scoped to the two descendant ids")
-		}
-		return &scriptedRows{columns: []string{"issue_id", "created_at"}}, nil
-	case strings.HasPrefix(query, blockersQueryPrefix):
-		if !startsWithDescendantIDs(args) || len(args) != 2 {
-			return nil, errors.New("blocker query was not scoped to the two descendant ids")
-		}
-		return &scriptedRows{columns: []string{"issue_id", "id", "title"}}, nil
 	case strings.Contains(query, "WITH RECURSIVE subtree"):
 		return nil, errors.New("epic descendants were materialized in a separate query")
 	default:
-		if rows, ok := livenessReads(query); ok {
-			return rows, nil
-		}
 		return nil, errors.New("unexpected query: " + query)
 	}
 }
@@ -140,13 +121,6 @@ func TestListIssuesEpicScopeRejectsNonEpicTarget(t *testing.T) {
 }
 
 var _ driver.QueryerContext = epicScopeConn{}
-
-// readOnlyTx is the transaction a scripted driver hands GetIssue: every read
-// is scripted, so there is nothing to commit or roll back.
-type readOnlyTx struct{}
-
-func (readOnlyTx) Commit() error   { return nil }
-func (readOnlyTx) Rollback() error { return nil }
 
 type scriptedRows struct {
 	columns []string

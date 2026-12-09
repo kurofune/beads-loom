@@ -47,28 +47,6 @@ type Issue struct {
 	Parent *ParentRef `json:"parent"`
 	// ChildStats is nil unless this issue has children.
 	ChildStats *ChildStats `json:"childStats"`
-
-	// Liveness is how recently the issue was worked on, while its status is a
-	// working one (Schema.WorkingStatuses). It is judged when the issue is
-	// read and again by WithActivity or WithStale when it is served.
-	Liveness
-	// IsContainer is true for an issue in a working status with open direct
-	// children (ChildStats.Total above ChildStats.Closed): its work is its
-	// children's, so views can list it apart from the beads being worked.
-	IsContainer bool `json:"isContainer"`
-}
-
-func (iss *Issue) workingFacts(working bool, lease Lease, now time.Time) {
-	iss.Liveness = judgeLiveness(working, iss.Updated, lease, now)
-	iss.IsContainer = working && iss.ChildStats != nil && iss.ChildStats.Total > iss.ChildStats.Closed
-}
-
-func (iss *Issue) judgedAt(now time.Time) {
-	if iss.LastActivity == nil {
-		iss.Liveness = notWorking()
-		return
-	}
-	iss.Liveness = judgeLiveness(true, iss.Updated, iss.Lease, now)
 }
 
 // DepCounts summarizes an issue's blocking relationships.
@@ -108,11 +86,6 @@ type IssueRef struct {
 	Status   string `json:"status"`
 	Priority int    `json:"priority"`
 	Ready    bool   `json:"ready"`
-	// NotReady says why an open related issue is not ready, as Issue.NotReady.
-	NotReady *string `json:"notReady"`
-	Assignee string  `json:"assignee"`
-	// CloseReason is the related issue's close reason; empty unless it is closed.
-	CloseReason string `json:"closeReason"`
 }
 
 // IssueDetail is a single issue with its prose, dependencies and history.
@@ -134,35 +107,16 @@ type IssueDetail struct {
 	Deps     Deps      `json:"deps"`
 	Comments []Comment `json:"comments"`
 	Events   []Event   `json:"events"`
-	// Timing sums up the bead's events: time in status, time taken, attempts.
-	Timing IssueTiming `json:"timing"`
-
-	// Working is whether the status is one of the project's working statuses
-	// (Schema.WorkingStatuses).
-	Working bool `json:"working"`
-	// Stale is whether the issue's activity is ActivityStale at the time of
-	// the response. It depends on the clock, so it is set by WithStale when
-	// the detail is served, never cached.
-	Stale bool `json:"stale"`
-}
-
-// WithStale returns a copy of d with its Liveness and Stale judged at now.
-func (d IssueDetail) WithStale(now time.Time) *IssueDetail {
-	d.judgedAt(now)
-	d.Stale = d.Activity == ActivityStale
-	return &d
 }
 
 // Deps groups an issue's dependencies by kind. The kinds render differently:
 // blocks drives readiness, parent-child is hierarchy, discovered-from is
-// provenance and never blocks anything. FollowUps is discovered-from read the
-// other way: the issues that were discovered from this one.
+// provenance and never blocks anything.
 type Deps struct {
 	Blocks         []IssueRef `json:"blocks"`
 	BlockedBy      []IssueRef `json:"blockedBy"`
 	Children       []IssueRef `json:"children"`
 	DiscoveredFrom []IssueRef `json:"discoveredFrom"`
-	FollowUps      []IssueRef `json:"followUps"`
 	Parent         *IssueRef  `json:"parent"`
 }
 
@@ -187,39 +141,8 @@ type Event struct {
 // IssueList is the /issues response: the page of issues plus the total number
 // matching the filter, ignoring limit and offset.
 type IssueList struct {
-	Issues []ListedIssue `json:"issues"`
-	Total  int           `json:"total"`
-}
-
-// WithActivity returns a copy of l with every issue's Liveness judged at now.
-// It leaves l unchanged, so a cached list stays as it was read.
-func (l IssueList) WithActivity(now time.Time) *IssueList {
-	issues := make([]ListedIssue, len(l.Issues))
-	copy(issues, l.Issues)
-	l.Issues = issues
-	for i := range l.Issues {
-		l.Issues[i].judgedAt(now)
-	}
-	return &l
-}
-
-// ListedIssue is an Issue as the list responses carry it.
-type ListedIssue struct {
-	Issue
-	// StatusSince is the time of the issue's most recent move into a status:
-	// a status_changed or claimed event. Nil when it has none. It equals
-	// IssueTiming.StatusSince.
-	StatusSince *time.Time `json:"statusSince"`
-	// BlockedBy names the unresolved blockers DepCounts.BlockedBy counts, in
-	// id order; never nil. The detail lists blockers as Deps.BlockedBy instead:
-	// resolved ones too, infra beads not, each with its status.
-	BlockedBy []BlockerRef `json:"blockedBy"`
-}
-
-// BlockerRef names an issue that blocks a listed one.
-type BlockerRef struct {
-	ID    string `json:"id"`
-	Title string `json:"title"`
+	Issues []Issue `json:"issues"`
+	Total  int     `json:"total"`
 }
 
 // Stats is the /stats response.
@@ -261,7 +184,7 @@ type TrendPoint struct {
 
 // StaleIssue is one issue that has not been touched recently.
 type StaleIssue struct {
-	ListedIssue
+	Issue
 	// StaleDays is how long since updated_at, in whole days.
 	StaleDays int `json:"staleDays"`
 }
@@ -275,11 +198,7 @@ type Health struct {
 	// "blocked" status.
 	Blocked int `json:"blocked"`
 	Open    int `json:"open"`
-	// NotClosed is every visible bead whose status is not closed: open, in
-	// progress, blocked, deferred and the rest. Open counts status open only,
-	// so a project with all its work in progress reads zero there.
-	NotClosed int `json:"notClosed"`
-	Total     int `json:"total"`
+	Total   int `json:"total"`
 }
 
 // Health derives the project-switcher rollup from a Stats result.
@@ -293,7 +212,6 @@ func (s Stats) Health() Health {
 		InProgress: s.ByStatus[StatusInProgress],
 		Blocked:    s.DepBlocked,
 		Open:       s.ByStatus[StatusOpen],
-		NotClosed:  total - s.ByStatus[StatusClosed],
 		Total:      total,
 	}
 }

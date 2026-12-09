@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { api, ApiError } from '@/api/client'
@@ -7,8 +7,6 @@ import type { DoltStatus, DoltSyncResult } from '@/api/types'
 import { relativeTime, absoluteTime } from '@/lib/time'
 import { useInteractionLock } from './Live'
 import { CloseGlyph } from './CheatSheet'
-import { useTextScale } from '@/lib/text-size'
-import { placeAnchored, useAnchorRect } from '@/lib/anchor'
 
 /**
  * Dolt sync, in the top bar.
@@ -86,7 +84,7 @@ export function DoltSync({ project, enabled }: { project: string; enabled: boole
         <SyncPopover
           project={project}
           status={s}
-          anchorRef={anchorRef}
+          anchor={anchorRef.current?.getBoundingClientRect()}
           onClose={() => setOpen(false)}
         />
       )}
@@ -102,17 +100,15 @@ type Outcome =
 function SyncPopover({
   project,
   status,
-  anchorRef,
+  anchor,
   onClose,
 }: {
   project: string
   status: DoltStatus
-  anchorRef: RefObject<HTMLElement | null>
+  anchor: DOMRect | undefined
   onClose: () => void
 }) {
-  const anchor = useAnchorRect(anchorRef)
   const qc = useQueryClient()
-  const scale = useTextScale()
   const [outcome, setOutcome] = useState<Outcome | null>(null)
   const [expanded, setExpanded] = useState(false)
 
@@ -140,20 +136,8 @@ function SyncPopover({
     },
   })
 
-  const panelRef = useRef<HTMLDivElement>(null)
-  const [naturalHeight, setNaturalHeight] = useState(0)
-  useLayoutEffect(() => {
-    const natural = panelRef.current?.scrollHeight ?? 0
-    if (natural !== naturalHeight) setNaturalHeight(natural)
-  })
-  const { top, left, width, maxHeight } = placeAnchored({
-    anchor: anchor ?? { top: 48, bottom: 48, left: 320, right: 320 },
-    width: 340 * scale,
-    height: naturalHeight,
-    gap: 6,
-    margin: 8,
-    align: 'end',
-  })
+  const top = (anchor?.bottom ?? 48) + 6
+  const left = Math.min(Math.max(8, (anchor?.right ?? 320) - 340), window.innerWidth - 348)
 
   return (
     <>
@@ -166,9 +150,8 @@ function SyncPopover({
       <div
         role="dialog"
         aria-label="Dolt sync"
-        ref={panelRef}
-        className="panel-in fixed overflow-x-hidden overflow-y-auto rounded-md bg-overlay"
-        style={{ top, left, width, maxHeight, zIndex: 'var(--z-modal)', boxShadow: 'var(--shadow-overlay)' }}
+        className="panel-in fixed w-[340px] overflow-hidden rounded-md bg-overlay"
+        style={{ top, left, zIndex: 'var(--z-modal)', boxShadow: 'var(--shadow-overlay)' }}
       >
         <header className="flex items-center gap-2 border-b border-line px-3 py-2">
           <span className="legend">Dolt sync</span>

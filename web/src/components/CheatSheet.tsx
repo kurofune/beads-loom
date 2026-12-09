@@ -17,7 +17,7 @@ import { SHORTCUTS, SURFACE_LABEL, type Shortcut, type Surface } from '@/keyboar
  * The current project's mounted integrations add their shortcuts and their
  * views' sections; an integration the project lacks adds no row.
  */
-const SURFACE_ORDER: Surface[] = ['*', 'work', 'backlog', 'board', 'graph', 'memories', 'now', 'detail']
+const SURFACE_ORDER: Surface[] = ['*', 'backlog', 'board', 'graph', 'now', 'detail']
 
 interface SheetSection {
   id: string
@@ -96,7 +96,7 @@ export function CheatSheet({ project, onClose }: { project: Project | undefined;
                 <ul className="space-y-1">
                   {section.rows.map((s) => (
                     <li key={s.id} className="flex items-baseline gap-3 py-0.5">
-                      <span className="flex w-[72px] shrink-0 items-center gap-1">
+                      <span className="flex shrink-0 items-center gap-1" style={{ width: 72 }}>
                         {(s.display ?? s.keys).map((k, i) => (
                           <kbd key={i} className="kbd">
                             {k === 'Escape' ? 'esc' : k === 'Enter' ? '↵' : k}

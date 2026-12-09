@@ -36,8 +36,10 @@ export function fuzzyMatch(query: string, text: string): FuzzyResult | null {
   if (!q) return { score: 0, matches: [] }
 
   const haystack = text.toLowerCase()
+  if (haystack === q) return { score: SCORE_EXACT, matches: range(q.length) }
+
   const matches: number[] = []
-  let score = haystack === q ? SCORE_EXACT : haystack.startsWith(q) ? SCORE_PREFIX : 0
+  let score = haystack.startsWith(q) ? SCORE_PREFIX : 0
   let cursor = 0
   let previous = -2
 
@@ -100,3 +102,5 @@ export function rank<T>(query: string, items: Searchable<T>[], limit = 20): Rank
     .slice(0, limit)
     .map(({ entry }) => entry)
 }
+
+const range = (n: number): number[] => Array.from({ length: n }, (_, i) => i)

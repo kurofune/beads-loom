@@ -123,10 +123,3 @@ export class RollupRefetch {
 
 /** The app-wide instance. One QueryClient, one rollup budget. */
 export const initiativesRefetch = new RollupRefetch()
-
-/**
- * The memories list costs a `bd kv list` process per read, and the top bar
- * keeps it mounted in every project view, so a run's burst of writes asks for
- * it once rather than once per write.
- */
-export const memoriesRefetch = new RollupRefetch()

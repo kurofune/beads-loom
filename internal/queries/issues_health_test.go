@@ -31,12 +31,6 @@ func (issueHealthConn) Close() error { return nil }
 func (issueHealthConn) Begin() (driver.Tx, error) {
 	return nil, errors.New("transactions are not supported")
 }
-func (issueHealthConn) BeginTx(_ context.Context, opts driver.TxOptions) (driver.Tx, error) {
-	if !opts.ReadOnly {
-		return nil, errors.New("only read-only transactions are supported")
-	}
-	return readOnlyTx{}, nil
-}
 
 var _ driver.QueryerContext = issueHealthConn{}
 
@@ -51,15 +45,13 @@ func (issueHealthConn) QueryContext(_ context.Context, query string, _ []driver.
 	case strings.Contains(query, "epics AS ("):
 		return &scriptedRows{columns: initiativeColumns()}, nil
 	case strings.Contains(query, "SELECT kind, t.id"):
-		return &scriptedRows{columns: []string{"kind", "id", "title", "status", "priority", "ready", "assignee", "close_reason"}}, nil
+		return &scriptedRows{columns: []string{"kind", "id", "title", "status", "priority", "ready"}}, nil
 	case strings.HasPrefix(query, "SELECT label FROM labels"):
 		return &scriptedRows{columns: []string{"label"}}, nil
 	case strings.Contains(query, "FROM comments"):
 		return &scriptedRows{columns: []string{"id", "author", "text", "created_at"}}, nil
 	case strings.Contains(query, "FROM events"):
 		return &scriptedRows{columns: []string{"event_type", "actor", "old_value", "new_value", "comment", "created_at"}}, nil
-	case strings.Contains(query, "FROM config"):
-		return &scriptedRows{columns: []string{"key", "value"}}, nil
 	default:
 		return nil, errors.New("unexpected query: " + query)
 	}
@@ -81,65 +73,5 @@ func TestGetIssueDegradesWhenInitiativeHealthIsNotVisible(t *testing.T) {
 	}
 	if got.Health != nil {
 		t.Fatalf("health = %#v, want nil when initiative enrichment is not visible", got.Health)
-	}
-}
-
-const snapshotDriverName = "loom-issue-snapshot"
-
-func init() {
-	sql.Register(snapshotDriverName, &snapshotDriver{})
-}
-
-// snapshotDriver answers like issueHealthDriver and records whether each read
-// ran inside a read-only transaction.
-type snapshotDriver struct {
-	inTx             bool
-	reads, outsideTx int
-}
-
-func (d *snapshotDriver) Open(string) (driver.Conn, error) { return &snapshotConn{d: d}, nil }
-
-type snapshotConn struct {
-	issueHealthConn
-	d *snapshotDriver
-}
-
-func (c *snapshotConn) BeginTx(_ context.Context, opts driver.TxOptions) (driver.Tx, error) {
-	if !opts.ReadOnly {
-		return nil, errors.New("only read-only transactions are supported")
-	}
-	c.d.inTx = true
-	return snapshotTx{d: c.d}, nil
-}
-
-func (c *snapshotConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
-	c.d.reads++
-	if !c.d.inTx {
-		c.d.outsideTx++
-	}
-	return c.issueHealthConn.QueryContext(ctx, query, args)
-}
-
-type snapshotTx struct{ d *snapshotDriver }
-
-func (t snapshotTx) Commit() error   { t.d.inTx = false; return nil }
-func (t snapshotTx) Rollback() error { t.d.inTx = false; return nil }
-
-func TestGetIssueReadsOneSnapshot(t *testing.T) {
-	db, err := sql.Open(snapshotDriverName, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { db.Close() })
-	d := db.Driver().(*snapshotDriver)
-
-	if _, err := queries.GetIssue(context.Background(), db, "ephemeral-epic"); err != nil {
-		t.Fatalf("GetIssue: %v", err)
-	}
-	if d.reads == 0 || d.outsideTx != 0 {
-		t.Fatalf("%d of %d reads ran outside a read-only transaction, want none", d.outsideTx, d.reads)
-	}
-	if d.inTx {
-		t.Fatal("the transaction was left open")
 	}
 }

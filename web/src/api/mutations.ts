@@ -1,4 +1,3 @@
-import { useCallback, useState } from 'react'
 import {
   useMutation,
   useQueryClient,
@@ -20,9 +19,6 @@ import type {
   IssueList,
   IssuePatch,
   IssueStatus,
-  Memory,
-  ForgetMemoryResult,
-  CreateMemoryRequest,
   PublishUpdateResult,
 } from './types'
 import { applyDetailPatch, patchList } from '@/lib/optimistic'
@@ -245,7 +241,7 @@ async function beginOptimistic(
  * rollup goes through its own coalescing window (loom-zx1) and the burst pays
  * for one.
  */
-export function invalidateAfterWrite(qc: QueryClient, project: string) {
+function invalidateAfterWrite(qc: QueryClient, project: string) {
   for (const due of writes.end(project)) {
     void qc.invalidateQueries({ queryKey: ['issues', due] })
     void qc.invalidateQueries({ queryKey: qk.stats(due) })
@@ -432,98 +428,4 @@ export function cachedIssue(qc: QueryClient, project: string, id: string): Issue
     }
   }
   return undefined
-}
-
-function memoryWrite<T, V>(
-  qc: QueryClient,
-  project: string,
-  mutationFn: (vars: V) => Promise<T>,
-  apply: (list: Memory[], result: T) => Memory[],
-) {
-  return {
-    mutationFn,
-    onMutate: () => {
-      writes.begin()
-    },
-    onSuccess: (result: T) => {
-      qc.setQueryData<Memory[]>(qk.memories(project), (old) => (old ? apply(old, result) : old))
-    },
-    onSettled: () => {
-      void qc.invalidateQueries({ queryKey: qk.memories(project) })
-      invalidateAfterWrite(qc, project)
-    },
-  }
-}
-
-const byKey = (a: Memory, b: Memory) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)
-
-const upsert = (list: Memory[], memory: Memory) =>
-  [...list.filter((m) => m.key !== memory.key), memory].sort(byKey)
-
-export function useCreateMemory(project: string) {
-  const qc = useQueryClient()
-  return useMutation<Memory, ApiError, CreateMemoryRequest>(
-    memoryWrite(qc, project, (body: CreateMemoryRequest) => api.createMemory(project, body), upsert),
-  )
-}
-
-export function useSaveMemory(project: string) {
-  const qc = useQueryClient()
-  return useMutation<Memory, ApiError, Memory>(
-    memoryWrite(qc, project, ({ key, content }: Memory) => api.saveMemory(project, key, content), upsert),
-  )
-}
-
-export function useForgetMemory(project: string) {
-  const qc = useQueryClient()
-  return useMutation<ForgetMemoryResult, ApiError, string>(
-    memoryWrite(qc, project, (key: string) => api.forgetMemory(project, key), (list, result: ForgetMemoryResult) =>
-      list.filter((m) => m.key !== result.key),
-    ),
-  )
-}
-
-/** One project's review mark to store: the RFC 3339 time it moves to. */
-export interface ReviewMarkWrite {
-  project: string
-  at: string
-}
-
-const NO_PROJECTS: ReadonlySet<string> = new Set()
-
-/**
- * Mark reviewed, for one project or several at once: each project's own mark
- * is written through `bd kv set` and nothing moves on screen until it is
- * stored. Then every shipped answer is read again. A refused write is kept by
- * project, with its message, until that project is marked again.
- */
-export function useMarkReviewed() {
-  const qc = useQueryClient()
-  const [pending, setPending] = useState<ReadonlySet<string>>(NO_PROJECTS)
-  const [failed, setFailed] = useState<Readonly<Record<string, string>>>({})
-
-  const mark = useCallback(
-    async (marks: readonly ReviewMarkWrite[]) => {
-      if (marks.length === 0) return
-      const names = marks.map((m) => m.project)
-      const without = <T,>(from: Readonly<Record<string, T>>) =>
-        Object.fromEntries(Object.entries(from).filter(([name]) => !names.includes(name)))
-      setPending((now) => new Set([...now, ...names]))
-      setFailed((now) => without(now))
-      const results = await Promise.allSettled(marks.map((m) => api.markReviewed(m.project, m.at)))
-      const refused: Record<string, string> = {}
-      results.forEach((result, i) => {
-        if (result.status === 'rejected') {
-          const err: unknown = result.reason
-          refused[names[i]!] =
-            err instanceof ApiError && err.stderr ? `${err.message}: ${err.stderr}` : err instanceof Error ? err.message : String(err)
-        }
-      })
-      if (results.some((r) => r.status === 'fulfilled')) await qc.invalidateQueries({ queryKey: ['shipped'] })
-      setFailed((now) => ({ ...now, ...refused }))
-      setPending((now) => new Set([...now].filter((name) => !names.includes(name))))
-    },
-    [qc],
-  )
-  return { mark, pending, failed }
 }

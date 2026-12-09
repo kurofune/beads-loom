@@ -47,21 +47,6 @@ export function absoluteTime(iso: string | null | undefined): string {
   })
 }
 
-/** absoluteTime to the second — for the exact times a reader compares within a minute. */
-export function exactTime(iso: string | null | undefined): string {
-  if (!iso) return '—'
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return '—'
-  return d.toLocaleString(undefined, {
-    year: 'numeric',
-    month: 'short',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  })
-}
-
 /** Date only — for due / defer-until, which have no meaningful time part. */
 export function dateOnly(iso: string | null | undefined): string {
   if (!iso) return '—'

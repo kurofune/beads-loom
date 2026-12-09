@@ -72,7 +72,7 @@ func InitiativesFor(ctx context.Context, db *sql.DB, includeClosed bool) ([]Init
 
 // InitiativeFor returns one epic using the same transitive rollup and health
 // classifier as InitiativesFor.
-func InitiativeFor(ctx context.Context, db queryer, id string) (*Initiative, error) {
+func InitiativeFor(ctx context.Context, db *sql.DB, id string) (*Initiative, error) {
 	now := time.Now().UTC()
 	initiatives, err := initiativesFor(ctx, db, true, &id, now)
 	if err != nil {
@@ -86,7 +86,7 @@ func InitiativeFor(ctx context.Context, db queryer, id string) (*Initiative, err
 
 func initiativesFor(
 	ctx context.Context,
-	db queryer,
+	db *sql.DB,
 	includeClosed bool,
 	rootID *string,
 	now time.Time,

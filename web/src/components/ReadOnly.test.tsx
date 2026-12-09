@@ -8,7 +8,6 @@ import { CloseDialog } from './CloseDialog'
 import { EditMenu } from './EditMenu'
 import { QuickCreate } from './QuickCreate'
 import { Sidebar } from './Sidebar'
-import { DEFAULT_THEME } from '@/lib/theme'
 import { TopBar } from './TopBar'
 
 // jsdom has no layout, so it has no scrollIntoView; Menu keeps its cursor row in view.
@@ -69,9 +68,10 @@ describe.each([
         projects={[project]}
         loading={false}
         onReorder={() => undefined}
+        view="backlog"
         currentProject="loom"
-        theme={DEFAULT_THEME}
-        onSetTheme={() => undefined}
+        theme="loom-dark"
+        onToggleTheme={() => undefined}
         onShowHelp={() => undefined}
         onOpenPalette={() => undefined}
         onOpenSettings={() => undefined}

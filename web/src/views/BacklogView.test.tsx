@@ -1,16 +1,14 @@
 import { act } from 'react'
-import { flushSync } from 'react-dom'
 import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { api, ApiError } from '@/api/client'
 import { qk } from '@/api/hooks'
-import { applyActions } from '@/api/sse'
 import type { Issue, IssueDetail, IssueList, Project } from '@/api/types'
 import { ToastProvider } from '@/components/Toast'
 import { IntegrationRoots } from '@/integrations'
-import { clearViews, loadViews, saveView } from '@/lib/saved-views'
+import { clearViews, saveView } from '@/lib/saved-views'
 import { BacklogView } from './BacklogView'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
@@ -45,7 +43,7 @@ const project: Project = {
   writable: true,
   writeReason: '',
   integrations: {},
-  health: { ready: 1, inProgress: 0, blocked: 0, open: 1, notClosed: 1, total: 1 },
+  health: { ready: 1, inProgress: 0, blocked: 0, open: 1, total: 1 },
 }
 
 const issue = (id: string, parent: Issue['parent']): Issue => ({
@@ -62,19 +60,13 @@ const issue = (id: string, parent: Issue['parent']): Issue => ({
   closed: null,
   due: null,
   deferUntil: null,
-  statusSince: null,
   ready: true,
   missingAcceptance: false,
   missingCloseReason: false,
   pinned: false,
   depCounts: { blockedBy: 0, blocks: 0 },
-  blockedBy: [],
   parent,
   childStats: null,
-  lastActivity: null,
-  lease: { state: 'none', heartbeatAt: null, expiresAt: null },
-  activity: null,
-  isContainer: false,
 })
 
 let root: Root | undefined
@@ -115,7 +107,7 @@ async function renderPagedBacklog(
   vi.spyOn(api, 'issue').mockResolvedValue({
     ...issue('scale-001', null),
     title: 'Scale epic 001',
-  } as unknown as IssueDetail)
+  } as IssueDetail)
   vi.spyOn(api, 'stats').mockResolvedValue({ byStatus: {}, ready: 1, depBlocked: 0, closedLast7d: 0 })
   vi.spyOn(api, 'stale').mockResolvedValue({ issues: [], days: 14 })
 
@@ -218,7 +210,7 @@ describe('BacklogView', () => {
     const issueSpy = vi.spyOn(api, 'issue').mockResolvedValue({
       ...issue('scale-001', null),
       title: 'Scale epic 001',
-    } as unknown as IssueDetail)
+    } as IssueDetail)
     vi.spyOn(api, 'stats').mockResolvedValue({ byStatus: {}, ready: 1, depBlocked: 0, closedLast7d: 0 })
     vi.spyOn(api, 'stale').mockResolvedValue({ issues: [], days: 14 })
 
@@ -664,7 +656,7 @@ describe('BacklogView', () => {
     vi.spyOn(api, 'issue').mockResolvedValue({
       ...issue('scale-001', null),
       title: 'Scale epic 001',
-    } as unknown as IssueDetail)
+    } as IssueDetail)
     vi.spyOn(api, 'stats').mockResolvedValue({ byStatus: {}, ready: 1, depBlocked: 0, closedLast7d: 0 })
     vi.spyOn(api, 'stale').mockResolvedValue({ issues: [], days: 14 })
 
@@ -783,7 +775,7 @@ describe('BacklogView', () => {
     vi.spyOn(api, 'issue').mockResolvedValue({
       ...issue('scale-001', null),
       title: 'Scale epic 001',
-    } as unknown as IssueDetail)
+    } as IssueDetail)
     vi.spyOn(api, 'stats').mockResolvedValue({ byStatus: {}, ready: 1, depBlocked: 0, closedLast7d: 0 })
     vi.spyOn(api, 'stale').mockResolvedValue({ issues: [], days: 14 })
 
@@ -890,408 +882,6 @@ describe('BacklogView', () => {
     expect(container.querySelector('[data-row="scale-001.001"]')).not.toBeNull()
     expect(header()?.textContent).toContain('scale-001')
     expect(container.textContent).not.toContain('No epic')
-  })
-})
-
-describe('BacklogView ready filter', () => {
-  const readyButton = (container: HTMLElement) => {
-    const button = [...container.querySelectorAll('[data-testid="stats-strip"] button')].find((b) =>
-      b.textContent?.includes('ready'),
-    )
-    if (!(button instanceof HTMLButtonElement)) throw new Error('no ready count in the stats strip')
-    return button
-  }
-  const shownRows = (container: HTMLElement) =>
-    [...container.querySelectorAll('[data-row]')].map((row) => row.getAttribute('data-row'))
-  const settle = () =>
-    act(async () => {
-      await new Promise((resolve) => window.setTimeout(resolve, 20))
-    })
-  const click = async (button: HTMLButtonElement) => {
-    await act(async () => button.click())
-    await settle()
-  }
-  const buttonNamed = (container: HTMLElement, text: string) => {
-    const button = [...container.querySelectorAll('button')].find((b) => b.textContent === text)
-    if (!(button instanceof HTMLButtonElement)) throw new Error(`no button named ${text}`)
-    return button
-  }
-  const type = async (container: HTMLElement, text: string) => {
-    const search = container.querySelector<HTMLInputElement>('input[type="search"]')!
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
-    await act(async () => {
-      setter.call(search, text)
-      search.dispatchEvent(new Event('input', { bubbles: true }))
-    })
-    await settle()
-    return search
-  }
-
-  /**
-   * A backlog answered the way the server answers it: `ready` and the closed
-   * toggle narrow the rows before the page is cut, and `total` counts what matched.
-   */
-  async function renderBacklogOf(all: Issue[], initial = '/loom-scale/backlog') {
-    vi.spyOn(api, 'issues').mockImplementation((_project, filter = {}) => {
-      const matching = all.filter((i) => (!filter.ready || i.ready) && (filter.includeClosed || i.status !== 'closed'))
-      const offset = filter.offset ?? 0
-      return Promise.resolve({
-        issues: matching.slice(offset, offset + (filter.limit ?? matching.length)),
-        total: matching.length,
-      })
-    })
-    vi.spyOn(api, 'stats').mockResolvedValue({
-      byStatus: { open: all.length },
-      ready: all.filter((i) => i.ready).length,
-      depBlocked: 0,
-      closedLast7d: 0,
-    })
-    vi.spyOn(api, 'stale').mockResolvedValue({ issues: [], days: 14 })
-    vi.spyOn(api, 'issue').mockRejectedValue(new Error('not needed'))
-
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    client = qc
-    const container = document.createElement('div')
-    document.body.append(container)
-    root = createRoot(container)
-    await act(async () => {
-      root?.render(
-        <QueryClientProvider client={qc}>
-          <ToastProvider>
-            <IntegrationRoots>
-              <MemoryRouter initialEntries={[initial]}>
-                <Routes>
-                  <Route path="/:project/backlog" element={<BacklogView projects={[project]} />} />
-                </Routes>
-              </MemoryRouter>
-            </IntegrationRoots>
-          </ToastProvider>
-        </QueryClientProvider>,
-      )
-    })
-    await settle()
-    return container
-  }
-
-  const unready = (id: string): Issue => ({ ...issue(id, null), ready: false, notReady: 'deps' })
-
-  it('filters the list to ready issues and shows the filter as on, and a second click clears it', async () => {
-    const container = await renderBacklogOf([
-      issue('scale-1', null),
-      { ...unready('scale-2'), depCounts: { blockedBy: 1, blocks: 0 } },
-      { ...issue('scale-3', null), status: 'in_progress', ready: false },
-      issue('scale-4', null),
-    ])
-    expect(shownRows(container).sort()).toEqual(['scale-1', 'scale-2', 'scale-3', 'scale-4'])
-    expect(readyButton(container).getAttribute('aria-pressed')).toBe('false')
-
-    await click(readyButton(container))
-    expect(shownRows(container).sort()).toEqual(['scale-1', 'scale-4'])
-    expect(readyButton(container).getAttribute('aria-pressed')).toBe('true')
-
-    await click(readyButton(container))
-    expect(shownRows(container).sort()).toEqual(['scale-1', 'scale-2', 'scale-3', 'scale-4'])
-    expect(readyButton(container).getAttribute('aria-pressed')).toBe('false')
-  })
-
-  it('asks the server for ready issues, so a ready bead past the first page is shown', async () => {
-    const all = [
-      ...Array.from({ length: 200 }, (_, n) => unready(`scale-${String(n + 1).padStart(3, '0')}`)),
-      issue('scale-201', null),
-    ]
-    const container = await renderBacklogOf(all)
-    expect(shownRows(container)).toHaveLength(200)
-    expect(shownRows(container)).not.toContain('scale-201')
-    expect(readyButton(container).textContent).toContain('1')
-
-    await click(readyButton(container))
-    expect(api.issues).toHaveBeenLastCalledWith('loom-scale', { ready: true, limit: 200 })
-    expect(shownRows(container)).toEqual(['scale-201'])
-    expect(container.textContent).not.toContain('Nothing ready')
-  })
-
-  it('keeps a ready task under its in-progress epic when grouped by epic', async () => {
-    const epic: Issue = {
-      ...issue('scale-ep', null),
-      title: 'Scale epic',
-      type: 'epic',
-      status: 'in_progress',
-      ready: false,
-    }
-    const container = await renderBacklogOf([
-      epic,
-      issue('scale-1', { id: 'scale-ep', title: 'Scale epic' }),
-      { ...unready('scale-2'), parent: { id: 'scale-ep', title: 'Scale epic' } },
-    ])
-    await click(buttonNamed(container, 'Epic'))
-    const epicHeader = () =>
-      [...container.querySelectorAll('button[aria-expanded]')].find((b) =>
-        b.textContent?.includes('Scale epic'),
-      )
-    expect(epicHeader()).toBeDefined()
-
-    await click(readyButton(container))
-    expect(shownRows(container)).toEqual(['scale-1'])
-    expect(epicHeader()?.textContent).toContain('scale-ep')
-    expect(container.textContent).not.toContain('No epic')
-  })
-
-  it('keeps a ready task under its epic when grouped by epic and the epic is past the loaded pages', async () => {
-    const epic: Issue = {
-      ...issue('scale-ep', null),
-      title: 'Scale epic',
-      type: 'epic',
-      status: 'in_progress',
-      ready: false,
-    }
-    const container = await renderBacklogOf([
-      ...Array.from({ length: 200 }, (_, n) => unready(`scale-${String(n + 1).padStart(3, '0')}`)),
-      epic,
-      issue('scale-201', { id: 'scale-ep', title: 'Scale epic' }),
-    ])
-    vi.mocked(api.issue).mockImplementation((_project, id) =>
-      id === epic.id
-        ? Promise.resolve({ ...epic, deps: { blockedBy: [], blocks: [], children: [] } } as unknown as IssueDetail)
-        : Promise.reject(new ApiError('not found', 404)),
-    )
-    await click(buttonNamed(container, 'Epic'))
-    await click(readyButton(container))
-
-    const epicHeader = () =>
-      [...container.querySelectorAll('button[aria-expanded]')].find((b) => b.textContent?.includes('Scale epic'))
-    await act(async () => {
-      await vi.waitFor(() => {
-        flushSync(() => {})
-        expect(container.textContent).toContain('Scale epic')
-      })
-    })
-    expect(epicHeader()?.textContent).toContain('scale-ep')
-    expect(shownRows(container)).toEqual(['scale-201'])
-    expect(container.textContent).not.toContain('No epic')
-    expect(api.issue).toHaveBeenCalledWith('loom-scale', 'scale-ep')
-  })
-
-  describe('with ancestors past the loaded pages', () => {
-    const filler = (prefix: string) =>
-      Array.from({ length: 200 }, (_, n) => unready(`${prefix}-${String(n + 1).padStart(3, '0')}`))
-    const epicOf = (id: string, title: string, status: Issue['status'] = 'open'): Issue => ({
-      ...issue(id, null),
-      title,
-      type: 'epic',
-      status,
-      ready: false,
-    })
-    const detail = (i: Issue) => ({ ...i, deps: { blockedBy: [], blocks: [], children: [] } }) as unknown as IssueDetail
-    const serveDetails = (byId: () => ReadonlyMap<string, Issue>, failing: ReadonlySet<string> = new Set()) =>
-      vi.mocked(api.issue).mockImplementation((_project, id) => {
-        if (failing.has(id)) return Promise.reject(new ApiError('boom', 500))
-        const found = byId().get(id)
-        return found ? Promise.resolve(detail(found)) : Promise.reject(new ApiError('not found', 404))
-      })
-    const groupHeaders = (container: HTMLElement) =>
-      [...container.querySelectorAll('button[aria-expanded]')].map((b) => b.textContent ?? '')
-    const eventually = (check: () => void) =>
-      act(async () => {
-        await vi.waitFor(() => {
-          flushSync(() => {})
-          check()
-        })
-      })
-
-    it('still finds the epic through an off-page parent once a filter drops the epic from the page', async () => {
-      const epic = epicOf('g-ep', 'Closed epic', 'closed')
-      const parent: Issue = { ...unready('g-task'), parent: { id: epic.id, title: epic.title } }
-      const all = [epic, ...filler('g'), parent, issue('g-ready', { id: parent.id, title: parent.title })]
-      const container = await renderBacklogOf(all)
-      serveDetails(() => new Map(all.map((i) => [i.id, i])))
-      await click(buttonNamed(container, 'Closed'))
-      await click(buttonNamed(container, 'Epic'))
-      await click(readyButton(container))
-      await eventually(() => expect(groupHeaders(container).join()).toContain('Closed epic'))
-
-      await click(buttonNamed(container, 'Closed'))
-
-      await eventually(() => expect(groupHeaders(container).join()).toContain('Closed epic'))
-      expect(shownRows(container)).toEqual(['g-ready'])
-      expect(container.textContent).not.toContain('No epic')
-    })
-
-    it('moves a ready bead to its new epic when a change event says its off-page parent moved', async () => {
-      const first = epicOf('m-ep1', 'First epic')
-      const second = epicOf('m-ep2', 'Second epic')
-      let parent: Issue = { ...unready('m-task'), parent: { id: first.id, title: first.title } }
-      const container = await renderBacklogOf([
-        ...filler('m'),
-        first,
-        second,
-        parent,
-        issue('m-ready', { id: parent.id, title: parent.title }),
-      ])
-      serveDetails(() => new Map([first, second, parent].map((i) => [i.id, i])))
-      await click(buttonNamed(container, 'Epic'))
-      await click(readyButton(container))
-      await eventually(() => expect(groupHeaders(container).join()).toContain('First epic'))
-
-      parent = { ...parent, parent: { id: second.id, title: second.title } }
-      await act(async () => applyActions(client!, [{ kind: 'invalidate-project', project: project.name }]))
-
-      await eventually(() => expect(groupHeaders(container).join()).toContain('Second epic'))
-      expect(groupHeaders(container).join()).not.toContain('First epic')
-    })
-
-    it('stops grouping under the old epic, and says so, when the refresh of a moved off-page parent fails', async () => {
-      const first = epicOf('r-ep1', 'First epic')
-      const second = epicOf('r-ep2', 'Second epic')
-      let parent: Issue = { ...unready('r-task'), parent: { id: first.id, title: first.title } }
-      const container = await renderBacklogOf([
-        ...filler('r'),
-        first,
-        second,
-        parent,
-        issue('r-ready', { id: parent.id, title: parent.title }),
-      ])
-      const failing = new Set<string>()
-      serveDetails(() => new Map([first, second, parent].map((i) => [i.id, i])), failing)
-      await click(buttonNamed(container, 'Epic'))
-      await click(readyButton(container))
-      await eventually(() => expect(groupHeaders(container).join()).toContain('First epic'))
-
-      parent = { ...parent, parent: { id: second.id, title: second.title } }
-      failing.add(parent.id)
-      await act(async () => applyActions(client!, [{ kind: 'invalidate-project', project: project.name }]))
-
-      await eventually(() => expect(container.querySelector('[data-error="ancestors"]')?.textContent).toContain('boom'))
-      expect(groupHeaders(container).join()).not.toContain('First epic')
-      expect(shownRows(container)).toEqual(['r-ready'])
-
-      failing.delete(parent.id)
-      await click(container.querySelector<HTMLButtonElement>('[data-error="ancestors"] button')!)
-      await eventually(() => expect(groupHeaders(container).join()).toContain('Second epic'))
-      expect(container.querySelector('[data-error="ancestors"]')).toBeNull()
-    })
-
-    it('groups the beads whose parents were read when another parent read fails, and says so', async () => {
-      const good = epicOf('f-ep1', 'Good epic')
-      const bad = epicOf('f-ep2', 'Bad epic')
-      const goodParent: Issue = { ...unready('f-task1'), parent: { id: good.id, title: good.title } }
-      const badParent: Issue = { ...unready('f-task2'), parent: { id: bad.id, title: bad.title } }
-      const container = await renderBacklogOf([
-        ...filler('f'),
-        good,
-        bad,
-        goodParent,
-        badParent,
-        issue('f-ready1', { id: goodParent.id, title: goodParent.title }),
-        issue('f-ready2', { id: badParent.id, title: badParent.title }),
-      ])
-      serveDetails(() => new Map([good, bad, goodParent, badParent].map((i) => [i.id, i])), new Set([badParent.id]))
-      await click(buttonNamed(container, 'Epic'))
-      await click(readyButton(container))
-
-      await eventually(() => expect(groupHeaders(container).join()).toContain('Good epic'))
-      expect(container.querySelector('[data-error="ancestors"]')?.textContent).toContain('boom')
-    })
-  })
-
-  it('leaves the search text alone when the ready filter is toggled', async () => {
-    const container = await renderBacklogOf([issue('scale-1', null), unready('scale-2')])
-    const search = await type(container, 'scale')
-
-    await click(readyButton(container))
-    expect(search.value).toBe('scale')
-    expect(shownRows(container)).toEqual(['scale-1'])
-  })
-
-  it('says nothing is ready, and offers the way back, when the backlog has no ready issue', async () => {
-    const container = await renderBacklogOf([unready('scale-2')])
-    await click(readyButton(container))
-    expect(shownRows(container)).toEqual([])
-    expect(container.textContent).toContain('Nothing ready')
-    expect(container.textContent).not.toContain('No issues match')
-
-    await click(buttonNamed(container, 'Show every issue'))
-    expect(shownRows(container)).toEqual(['scale-2'])
-    expect(readyButton(container).getAttribute('aria-pressed')).toBe('false')
-  })
-
-  it('blames the search, not readiness, when ready issues exist but none matches the text', async () => {
-    const container = await renderBacklogOf([issue('scale-1', null), unready('scale-2')])
-    await click(readyButton(container))
-    await type(container, 'no-such-id')
-
-    expect(shownRows(container)).toEqual([])
-    expect(container.textContent).not.toContain('Nothing ready')
-    expect(container.textContent).toContain('No ready issues match')
-    expect(container.textContent).toContain('no-such-id')
-
-    await click(buttonNamed(container, 'Clear filter'))
-    expect(shownRows(container)).toEqual(['scale-1'])
-    expect(readyButton(container).getAttribute('aria-pressed')).toBe('true')
-  })
-
-  it('in bd query mode, says the results exist but none is ready, and brings them back', async () => {
-    vi.spyOn(api, 'query').mockResolvedValue({
-      issues: [unready('scale-2'), unready('scale-3')],
-      total: 2,
-      query: 'status=open',
-    })
-    const container = await renderBacklogOf([issue('scale-1', null), unready('scale-2'), unready('scale-3')])
-    await type(container, '>status=open')
-    expect(shownRows(container).sort()).toEqual(['scale-2', 'scale-3'])
-
-    await click(readyButton(container))
-    expect(shownRows(container)).toEqual([])
-    expect(container.textContent).not.toContain('returned nothing')
-    expect(container.textContent).toContain('matched 2 issues, and none of them is ready')
-
-    await click(buttonNamed(container, 'Show every result'))
-    expect(shownRows(container).sort()).toEqual(['scale-2', 'scale-3'])
-    expect(readyButton(container).getAttribute('aria-pressed')).toBe('false')
-  })
-
-  it('keeps only the ready issues of a bd query result while the filter is on', async () => {
-    vi.spyOn(api, 'query').mockResolvedValue({
-      issues: [issue('scale-1', null), unready('scale-2')],
-      total: 2,
-      query: 'status=open',
-    })
-    const container = await renderBacklogOf([issue('scale-1', null), unready('scale-2')])
-    await type(container, '>status=open')
-    await click(readyButton(container))
-    expect(shownRows(container)).toEqual(['scale-1'])
-  })
-
-  it('saves the ready filter with a view and restores it when the view is opened', async () => {
-    clearViews(project.name)
-    const container = await renderBacklogOf([issue('scale-1', null), unready('scale-2')])
-    const save = buttonNamed(container, 'Save view')
-    expect(save.disabled).toBe(true)
-
-    await click(readyButton(container))
-    expect(save.disabled).toBe(false)
-
-    saveView(project.name, {
-      name: 'Ready now',
-      query: '',
-      raw: false,
-      group: 'status',
-      includeClosed: false,
-      staleOnly: false,
-      readyOnly: true,
-      hierarchy: 'all',
-    })
-    const id = loadViews(project.name)[0]!.id
-    if (root) act(() => root?.unmount())
-    document.body.replaceChildren()
-
-    const reopened = await renderBacklogOf(
-      [issue('scale-1', null), unready('scale-2')],
-      `/loom-scale/backlog?view=${id}`,
-    )
-    await settle()
-    expect(readyButton(reopened).getAttribute('aria-pressed')).toBe('true')
-    expect(shownRows(reopened)).toEqual(['scale-1'])
-    clearViews(project.name)
   })
 })
 

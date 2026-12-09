@@ -21,7 +21,6 @@ const mk = (over: Partial<Issue> = {}): Issue =>
     ready: false,
     pinned: false,
     depCounts: { blockedBy: 0, blocks: 0 },
-    blockedBy: [],
     parent: null,
     childStats: null,
     ...over,

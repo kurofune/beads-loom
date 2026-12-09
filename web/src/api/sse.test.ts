@@ -38,7 +38,7 @@ describe('project-health write state', () => {
     if (!event) throw new Error('frame did not parse')
     applyActions(qc, actionsFor(event))
   }
-  const health = { ready: 1, inProgress: 0, blocked: 0, open: 1, notClosed: 1, total: 1 }
+  const health = { ready: 1, inProgress: 0, blocked: 0, open: 1, total: 1 }
   const loom = (qc: QueryClient) => qc.getQueryData<Project[]>(qk.projects)?.find((p) => p.name === 'loom')
 
   it('disables a writable project and re-enables it when repaired', () => {
@@ -84,7 +84,7 @@ describe('project-health recovery', () => {
 
   it('a pending frame keeps counts the cache already holds', () => {
     const qc = new QueryClient()
-    const health = { ready: 2, inProgress: 1, blocked: 0, open: 3, notClosed: 4, total: 9 }
+    const health = { ready: 2, inProgress: 1, blocked: 0, open: 3, total: 9 }
     qc.setQueryData<Project[]>(qk.projects, [{ ...testProject('loom'), health }])
 
     deliver(qc, { project: 'loom', reachable: true, health: null, writable: true, pending: true })

@@ -6,10 +6,6 @@ command line; Loom is for the person who manages the backlog: see every
 workspace at once, filter and group issues, groom and prioritise them, drag
 them across a board and follow their dependencies.
 
-**Live demo:** [kurofune.github.io/beads-loom](https://kurofune.github.io/beads-loom/)
-runs in your browser on sample data, with no server and no beads workspace;
-edits to the sample issues stay in the page and are lost on reload.
-
 Loom is one local binary with the web UI inside it. Point it at any `bd init`
 workspace and it reads the issues straight from that workspace's Dolt database.
 Every write goes through `bd`, so bd stays the only thing that changes your
@@ -25,42 +21,6 @@ data.
 | **Detail** — four prose fields, AC checklist, typed deps | **Light theme** |
 
 ## Quick start
-
-Loom needs `bd` **1.3.2** on `PATH` ([install beads](https://github.com/gastownhall/beads)).
-Install Loom from a release archive, or build it from source.
-
-### From a release archive
-
-Each release on
-[github.com/kurofune/beads-loom/releases](https://github.com/kurofune/beads-loom/releases)
-has one archive per platform, holding the `loom` binary with the web UI inside,
-`LICENSE` and `README.md`:
-
-| Platform | Archive |
-|---|---|
-| macOS, Apple silicon | `loom-<version>-darwin-arm64.tar.gz` |
-| macOS, Intel | `loom-<version>-darwin-amd64.tar.gz` |
-| Linux, x86-64 | `loom-<version>-linux-amd64.tar.gz` |
-| Linux, ARM64 | `loom-<version>-linux-arm64.tar.gz` |
-
-There is no Windows build. Each archive has a `.sha256` file beside it
-(`shasum -a 256 -c loom-<version>-<os>-<arch>.tar.gz.sha256` checks it).
-After downloading, extract the archive and run the binary:
-
-```bash
-tar -xzf loom-<version>-<os>-<arch>.tar.gz   # → ./loom, LICENSE, README.md
-./loom                                       # → open http://127.0.0.1:7333
-```
-
-**macOS:** the binary is not signed, so if a browser downloaded the archive,
-macOS quarantines `loom` and refuses to open it. Clear the quarantine flag once,
-before the first `./loom`:
-
-```bash
-xattr -d com.apple.quarantine ./loom
-```
-
-### From source
 
 **Requirements:**
 
@@ -81,6 +41,11 @@ make build              # build the UI, embed it, build ./loom
 The startup log says `serving embedded frontend` when the UI is inside the
 binary. If it says `no frontend embedded; serving the API only`, the web build
 did not run: run `npm ci --prefix web`, then `make build` again.
+
+A release archive from
+[github.com/kurofune/beads-loom/releases](https://github.com/kurofune/beads-loom/releases)
+holds the same binary with the UI inside. Extract it and run `./loom`; you need
+only `bd` on `PATH`.
 
 Do not install with `go install`: it does not run the web build, so the binary
 it makes serves the API only.
@@ -223,9 +188,7 @@ discovery:                      # finds beads workspaces you did not list
   roots: [".", "~"]             # required when enabled; "." = working directory, ~ expanded
   depth: 3                      # directory levels below each root (1-10), default 3
   exclude: []                   # extra globs; dot-dirs, node_modules, vendor, dist,
-                                #   build, target and .Trash are always skipped, and
-                                #   so is every linked git worktree (list one under
-                                #   projects: to keep it)
+                                #   build, target and .Trash are always skipped
   interval: 5m                  # rescan cadence, minimum 30s, default 5m
 ```
 
@@ -294,16 +257,12 @@ no body — that requirement is what forces a CORS preflight and is the backbone
 of the CSRF defence.
 
 ```
-GET    /api/health · /api/projects · /api/now · /api/shipped · /api/events (SSE)
-GET    /api/projects/{p}/issues · /issues/{id} · /issues/{id}/commits · /commits/{sha} · /stats · /dolt · /graph · /stale · /query
+GET    /api/health · /api/projects · /api/now · /api/events (SSE)
+GET    /api/projects/{p}/issues · /issues/{id} · /stats · /dolt · /graph · /stale · /query
 POST   /api/projects/{p}/issues · /issues/bulk · /issues/close · /deps · /dolt/{push,pull}
 PATCH  /api/projects/{p}/issues/{id}
-POST   /api/projects/{p}/issues/{id}/{close,reopen,comments,release}
+POST   /api/projects/{p}/issues/{id}/{close,reopen,comments}
 DELETE /api/projects/{p}/deps
-GET    /api/projects/{p}/memories              (bd kv list, memory.* keys)
-POST   /api/projects/{p}/memories              (bd remember --key, key optional)
-PUT    /api/projects/{p}/memories/{key}        (bd remember --key)
-DELETE /api/projects/{p}/memories/{key}        (bd forget)
 ```
 
 Optional integrations live under `/api/projects/{p}/x/{provider}/`.
@@ -347,24 +306,6 @@ body has changed since, then sets `status` to `published` with `bd kv set`.
 Reads: `GET /api/projects/{p}/initiative-updates` (one summary per epic, one
 request for the whole table) and `GET /api/projects/{p}/initiatives/{epic}/updates`
 (one epic's history, newest first, each with its `bodySha`).
-
-### Steps on the Board
-
-The Board has one column per status. To see each step your work goes through
-rather than a single **In progress** column, define the steps as custom
-statuses in the project, then move beads through them with
-`bd update <id> --status=<step>`:
-
-```bash
-bd config set status.custom "implementing:wip,checking:wip,reviewing:wip,landing:wip"
-```
-
-Columns run left to right: Open, your `active` statuses, In progress, your
-`wip` statuses (the steps), Blocked, Hooked (only while a bead is hooked),
-Closed, your `done` statuses, then any other status a bead uses, by name. Custom
-statuses keep the order you list them in, and an `active`, `wip` or `done`
-status has a column even with no bead in it. Reload the page after changing
-the list. Deferred and pinned beads stay off the Board; the Backlog shows them.
 
 ## Troubleshooting
 
@@ -423,7 +364,6 @@ make test           # go test ./... + vitest
 make check          # everything CI runs: go vet, go test, tsc, token and contrast gates, vitest
 make build          # single binary with the UI inside
 make release        # the same, version-stamped and stripped
-make dist           # the release binary packed as dist/loom-<version>-<os>-<arch>.tar.gz
 make seed           # load a realistic test backlog into this repo's Dolt database
 make clean
 ```
@@ -439,29 +379,18 @@ live-database tests skip.
 
 ### Releases
 
-Pushing a version tag (`v*`) runs `.github/workflows/release.yml`. It builds
-each platform's archive on a runner of that platform (darwin/arm64,
-darwin/amd64, linux/amd64, linux/arm64) with `make dist VERSION=<tag>`, then
-publishes one GitHub release for the tag with every archive, every checksum and
-generated release notes. Published releases are at
+Published releases are at
 [github.com/kurofune/beads-loom/releases](https://github.com/kurofune/beads-loom/releases).
 
-The embedded-Dolt driver includes C code (zstd), so loom builds with cgo and
-`CGO_ENABLED=0` does not compile; that is why each archive is built natively.
-To build the archive for your own machine:
+`.goreleaser.yaml` builds `loom` for darwin and linux on amd64 and arm64, with
+the UI embedded, and publishes to the `kurofune/beads-loom` GitHub repository: its `before` hooks run `npm ci --prefix web` and
+`make build-web`, so a release machine needs Node as well as Go.
 
-```bash
-npm ci --prefix web
-make dist     # → dist/loom-<version>-<os>-<arch>.tar.gz and its .sha256
-```
-
-`make dist` fails, and writes no archive, when the web UI did not get built into the binary.
-
-`.goreleaser.yaml` is an alternative local build of all four targets from one
-Mac: darwin with the host's clang, linux cross-compiled with
-[zig](https://ziglang.org) (`zig` on `PATH`) into static musl binaries. Its
-`before` hooks run `npm ci --prefix web` and `make build-web`. Releases are
-published by the tag workflow, not by goreleaser.
+The embedded-Dolt driver includes C code (zstd), so the release builds with
+cgo. The darwin binaries use the host's clang, so run a release on macOS; the
+linux binaries cross-compile with [zig](https://ziglang.org) (`zig` on `PATH`)
+into static musl binaries with no libc dependency. To build every target
+locally without publishing:
 
 ```bash
 goreleaser release --snapshot --clean   # binaries and archives under dist/

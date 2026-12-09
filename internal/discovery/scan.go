@@ -96,9 +96,7 @@ func scanDir(root, dir string, depth, maxDepth int, patterns []string, taken, fo
 		return
 	}
 	if hasMetadata(workdir) {
-		if !isLinkedWorktree(workdir) {
-			found[workdir] = true
-		}
+		found[workdir] = true
 		return
 	}
 	if depth >= maxDepth {
@@ -122,35 +120,6 @@ func scanDir(root, dir string, depth, maxDepth int, patterns []string, taken, fo
 func hasMetadata(workdir string) bool {
 	info, err := os.Stat(filepath.Join(workdir, ".beads", "metadata.json"))
 	return err == nil && info.Mode().IsRegular()
-}
-
-// isLinkedWorktree reports whether workdir is a checkout made by `git worktree
-// add`: its .git is a file naming an admin dir under the main repo's
-// .git/worktrees/ that holds a commondir file. A submodule's .git file names a
-// dir under .git/modules/ with no commondir, so it is not one.
-func isLinkedWorktree(workdir string) bool {
-	dotgit := filepath.Join(workdir, ".git")
-	info, err := os.Lstat(dotgit)
-	if err != nil || !info.Mode().IsRegular() {
-		return false
-	}
-	raw, err := os.ReadFile(dotgit)
-	if err != nil {
-		return false
-	}
-	gitdir, ok := strings.CutPrefix(strings.TrimRight(string(raw), "\r\n"), "gitdir: ")
-	if !ok || gitdir == "" {
-		return false
-	}
-	if !filepath.IsAbs(gitdir) {
-		gitdir = filepath.Join(workdir, gitdir)
-	}
-	gitdir = filepath.Clean(gitdir)
-	if filepath.Base(filepath.Dir(gitdir)) != "worktrees" {
-		return false
-	}
-	commondir, err := os.Stat(filepath.Join(gitdir, "commondir"))
-	return err == nil && commondir.Mode().IsRegular()
 }
 
 func validPatterns(patterns []string) []string {

@@ -178,20 +178,6 @@ func (c *Client) Reopen(ctx context.Context, workdir string, ids []string, reaso
 	return c.exec(ctx, workdir, args)
 }
 
-// Unclaim releases one claimed issue: bd clears the assignee and sets the
-// status back to open. ifAssignee is the holder the caller saw; bd releases
-// only while that name still holds the claim and otherwise exits non-zero
-// naming the current holder, changing nothing. bd requires it non-empty.
-func (c *Client) Unclaim(ctx context.Context, workdir, id, ifAssignee string) error {
-	if err := checkIssueID("unclaim", id); err != nil {
-		return err
-	}
-	if strings.TrimSpace(ifAssignee) == "" {
-		return errors.New("unclaim: an assignee to compare against is required")
-	}
-	return c.exec(ctx, workdir, []string{"unclaim", id, "--if-assignee", ifAssignee})
-}
-
 // Comment adds a comment, piping the text through stdin so arbitrary prose —
 // quotes, newlines, leading dashes — cannot be mistaken for flags.
 func (c *Client) Comment(ctx context.Context, workdir, id, text string) error {
@@ -207,33 +193,6 @@ func (c *Client) Comment(ctx context.Context, workdir, id, text string) error {
 		return newBdError(args, stdout, stderr, err)
 	}
 	return nil
-}
-
-// HumanRespond answers a bead that asks for a person: bd adds the text as a
-// comment and closes the bead with reason "Responded". The text goes through
-// stdin for the same reason Comment's does.
-func (c *Client) HumanRespond(ctx context.Context, workdir, id, text string) error {
-	if err := checkIssueID("human respond", id); err != nil {
-		return err
-	}
-	if strings.TrimSpace(text) == "" {
-		return errors.New("human respond: empty text")
-	}
-	args := []string{"human", "respond", id, "--stdin"}
-	stdout, stderr, err := c.runner.RunStdin(ctx, workdir, text, args...)
-	if err != nil {
-		return newBdError(args, stdout, stderr, err)
-	}
-	return nil
-}
-
-// HumanDismiss dismisses a bead that asks for a person without answering it:
-// bd closes it with reason "Dismissed".
-func (c *Client) HumanDismiss(ctx context.Context, workdir, id string) error {
-	if err := checkIssueID("human dismiss", id); err != nil {
-		return err
-	}
-	return c.exec(ctx, workdir, []string{"human", "dismiss", id})
 }
 
 // Dep is one dependency edge to create alongside a new issue.

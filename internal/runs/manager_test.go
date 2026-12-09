@@ -654,11 +654,9 @@ func TestShutdownStopsEverything(t *testing.T) {
 	m := newTestManager(t, &recordingHub{})
 	t.Setenv("FAKE_SUMMONER_MODE", "long")
 
-	run, err := m.Summon(context.Background(), p.Name, p.Workdir, SummonRequest{})
-	if err != nil {
+	if _, err := m.Summon(context.Background(), p.Name, p.Workdir, SummonRequest{}); err != nil {
 		t.Fatal(err)
 	}
-	waitForConsole(t, m, p.Name, run.ID, "trap installed", 5*time.Second)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

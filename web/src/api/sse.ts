@@ -5,7 +5,7 @@ import { qk } from './hooks'
 import type { Project, ProjectHealth } from './types'
 import type { SseHost, SseSlot } from '@/integrations'
 import { backoffDelay } from '@/lib/backoff'
-import { initiativesRefetch, memoriesRefetch } from '@/lib/rollup-refetch'
+import { initiativesRefetch } from '@/lib/rollup-refetch'
 import {
   actionsFor,
   actionsForConnect,
@@ -89,10 +89,6 @@ export function applyActions(qc: QueryClient, actions: StreamCacheAction[]): voi
         })
         void qc.invalidateQueries({ queryKey: ['issue', action.project] })
         void qc.invalidateQueries({ queryKey: qk.dolt(action.project) })
-        memoriesRefetch.request(action.project, {
-          run: () => void qc.invalidateQueries({ queryKey: qk.memories(action.project) }),
-          hold: uiIsBusy,
-        })
         break
 
       case 'patch-health':

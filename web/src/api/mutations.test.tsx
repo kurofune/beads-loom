@@ -151,19 +151,13 @@ describe('optimistic writes over a paged list cache', () => {
       closed: null,
       due: null,
       deferUntil: null,
-      statusSince: null,
       ready: true,
       missingAcceptance: false,
       missingCloseReason: false,
       pinned: false,
       depCounts: { blockedBy: 0, blocks: 0 },
-      blockedBy: [],
       parent: null,
       childStats: null,
-      lastActivity: null,
-      lease: { state: 'none', heartbeatAt: null, expiresAt: null },
-      activity: null,
-      isContainer: false,
     }) as Issue
 
   /** Populate the cache the way the app does — through `useIssues`, two pages
@@ -225,7 +219,7 @@ describe('optimistic writes over a paged list cache', () => {
     expect(issues().issues.find((i) => i.id === 'page1-a')?.priority).toBe(2)
 
     await act(async () => {
-      resolve({ ...row('page2-b'), priority: 0 } as unknown as IssueDetail)
+      resolve({ ...row('page2-b'), priority: 0 } as IssueDetail)
       await new Promise((r) => window.setTimeout(r, 0))
     })
   })

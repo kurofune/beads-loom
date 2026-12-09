@@ -31,7 +31,7 @@ function stubFetch(answer: () => Promise<Response>) {
     if (url.endsWith('/api/projects/loom/schema')) return answer()
     if (url.endsWith('/api/projects/loom/issues/loom-7') && init?.method === 'PATCH') {
       patches.push(JSON.parse(String(init.body)))
-      return reply(200, { ...issue, status: 'in_review' } as unknown as IssueDetail)
+      return reply(200, { ...issue, status: 'in_review' } as IssueDetail)
     }
     return reply(404, { error: 'unexpected ' + url })
   })
