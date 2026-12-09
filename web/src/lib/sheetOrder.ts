@@ -117,7 +117,7 @@ export type ChildGroup = 'working' | 'blocked' | 'ready' | 'deferred' | 'other' 
 export const CHILD_GROUPS: readonly ChildGroup[] = ['working', 'blocked', 'ready', 'deferred', 'other', 'closed']
 
 export const CHILD_GROUP_LABEL: Record<ChildGroup, string> = {
-  working: 'in work',
+  working: 'in progress',
   blocked: 'blocked',
   ready: 'ready',
   deferred: 'deferred',

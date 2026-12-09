@@ -86,7 +86,7 @@ const isOpen = (issue: Issue) => issue.status !== 'closed' && issue.status !== '
 const SERVER_STARTED: ReadonlySet<string> = new Set(['in_progress', 'hooked'])
 
 /**
- * A container's 'N of M in work': its direct children in a working status, of
+ * A container's 'N of M in progress': its direct children in a working status, of
  * its open direct children. The list may be a page that lacks some children:
  * the server's started count covers the in_progress and hooked ones off the
  * page, and the page's own rows add those in the project's other working
@@ -108,3 +108,5 @@ export function containerCount(
 }
 
 export const containerWords = ({ inWork, of }: ContainerCount) => `${inWork} of ${of} in work`
+
+export const containerProgressWords = ({ inWork, of }: ContainerCount) => `${inWork} of ${of} in progress`

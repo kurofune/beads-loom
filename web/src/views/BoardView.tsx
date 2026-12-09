@@ -617,7 +617,7 @@ function Column({
   active: number | null
   /** Where the list breaks into labelled groups, top to bottom. */
   dividers: ColumnDivider[]
-  /** Each container's 'N of M in work', read from every row the board loaded
+  /** Each container's 'N of M in progress', read from every row the board loaded
    *  and the project's working statuses. */
   containerCounts: ReadonlyMap<string, ContainerCount>
   /** Whether the board's rows are the project or a page of it — the column's

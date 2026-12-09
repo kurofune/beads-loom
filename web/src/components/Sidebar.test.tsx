@@ -100,9 +100,9 @@ describe('Sidebar project source', () => {
         health: { ready: 2, inProgress: 3, blocked: 1, open: 4, notClosed: 9, total: 20 },
       },
     ])
-    const count = (name: string) => row(name)?.querySelector('[title$="not closed — open, in work or blocked"]')
+    const count = (name: string) => row(name)?.querySelector('[title$="not closed — open, in progress or blocked"]')
     expect(count('alpha')?.textContent).toBe('1')
-    expect(count('alpha')?.getAttribute('title')).toBe('1 not closed — open, in work or blocked')
+    expect(count('alpha')?.getAttribute('title')).toBe('1 not closed — open, in progress or blocked')
     expect(count('beta')?.textContent).toBe('9')
     unmount()
   })
@@ -114,7 +114,7 @@ describe('Sidebar project source', () => {
         health: { ready: 2, inProgress: 3, blocked: 1, open: 4, notClosed: 9, total: 20 },
       },
     ])
-    const numbers = row('beta')?.querySelector('[title="2 ready · 3 in work · 1 blocked"]')
+    const numbers = row('beta')?.querySelector('[title="2 ready · 3 in progress · 1 blocked"]')
     expect(numbers?.textContent).toBe('231')
     unmount()
   })

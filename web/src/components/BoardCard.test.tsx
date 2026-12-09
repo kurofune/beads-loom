@@ -156,7 +156,7 @@ describe('BoardCard last activity said once (lm-p9c2)', () => {
     expect(updated(container).textContent).toBe('2h')
   })
 
-  it('keeps the updated time on a container, which reads N of M in work instead', () => {
+  it('keeps the updated time on a container, which reads N of M in progress instead', () => {
     const container = render(issue({ type: 'epic', isContainer: true, activity: 'active', lastActivity: ago(60 * 60_000) }))
     expect(container.querySelector('[data-last-activity]')).toBeNull()
     expect(updated(container).textContent).toBe('2h')

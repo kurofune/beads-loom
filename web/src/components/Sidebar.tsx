@@ -155,7 +155,7 @@ function ProjectRow({
             {reachable && health ? (
               <span
                 className="mono text-[10.5px] text-faint"
-                title={`${health.notClosed} not closed — open, in work or blocked`}
+                title={`${health.notClosed} not closed — open, in progress or blocked`}
               >
                 {health.notClosed}
               </span>
@@ -187,7 +187,7 @@ function ProjectRow({
               <HealthBar health={health} />
               <span
                 className="mono flex shrink-0 items-center gap-1.5 text-[10px]"
-                title={`${health.ready} ready · ${health.inProgress} in work · ${health.blocked} blocked`}
+                title={`${health.ready} ready · ${health.inProgress} in progress · ${health.blocked} blocked`}
               >
                 <span style={{ color: 'var(--accent)' }}>{health.ready}</span>
                 <span style={{ color: 'var(--status-in-progress)' }}>{health.inProgress}</span>

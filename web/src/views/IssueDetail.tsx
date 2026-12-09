@@ -1093,7 +1093,7 @@ function ChildrenProgress({ issue }: { issue: Detail }) {
         <span className="block h-full" style={{ width: pct(started), background: 'var(--status-in-progress)' }} data-segment="started" />
       </div>
       <p className="mt-1.5 text-[11.5px] text-muted" data-progress-counts="">
-        {groups.working.length} in work · {groups.blocked.length} blocked · {groups.ready.length} ready
+        {groups.working.length} in progress · {groups.blocked.length} blocked · {groups.ready.length} ready
         {groups.deferred.length > 0 && ` · ${groups.deferred.length} deferred`}
       </p>
       {issue.due && issue.health && (
