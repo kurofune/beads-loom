@@ -25,9 +25,10 @@ export function isStaleClaim(
 }
 
 /**
- * Now's needs-you list, split by who has to act. Anything flagged for a person
- * or blocked was asked of the owner, stale or not; a ticket whose only reason
- * is that it went stale is a claim to release.
+ * Now's needs-you list, split by who has to act. A bead labelled human asks
+ * the owner something, stale or not; a ticket whose only reason is that it
+ * went stale is a claim to release. A blocked bead is neither: Waiting on
+ * lists it.
  */
 export function splitNeedsYou(list: NeedsYouEntry[]): {
   askedOfYou: NeedsYouEntry[]
@@ -36,8 +37,8 @@ export function splitNeedsYou(list: NeedsYouEntry[]): {
   const askedOfYou: NeedsYouEntry[] = []
   const staleClaims: NeedsYouEntry[] = []
   for (const entry of list) {
-    if (entry.reasons.length > 0 && entry.reasons.every((r) => r === 'stale')) staleClaims.push(entry)
-    else askedOfYou.push(entry)
+    if (entry.reasons.includes('human')) askedOfYou.push(entry)
+    else if (entry.reasons.length > 0 && entry.reasons.every((r) => r === 'stale')) staleClaims.push(entry)
   }
   return { askedOfYou, staleClaims }
 }

@@ -34,6 +34,9 @@ export interface Blocker {
   status: IssueStatus | null
   /** How many of this block's tickets wait on it. */
   waiting: number
+  /** The row is a blocked bead that names no unresolved blocker: it stands
+   *  for the bead itself, and `waiting` is 0. */
+  held?: true
 }
 
 export interface WorkBlock {
@@ -69,7 +72,7 @@ export interface WorkBlock {
   /** Closed in the Shipped window, the epic itself included, newest first. */
   shipped: ShippedTicket[]
   /** What this project asks of the owner, the epic itself included, in the
-   *  order Now lists it: a bead labelled human, or one held blocked. */
+   *  order Now lists it: each a bead labelled human. */
   asked: NeedsYouEntry[]
 }
 
@@ -435,18 +438,23 @@ export function readyNext(members: readonly Issue[], parents: ReadonlySet<string
 
 /**
  * The distinct tickets these members wait on, with how many wait on each:
- * most-blocking first, ties by id. A dependency-blocked ticket waits on its own
- * `blockedBy` and on that of every ancestor the list holds, since the server
- * passes a blocked parent's state down to its children while each `blockedBy`
- * names direct edges only. A blocker's status comes from the list when the
- * list holds it.
+ * most-blocking first, ties by id. A dependency-blocked ticket, or one with
+ * status blocked, waits on its own `blockedBy` and on that of every ancestor
+ * the list holds, since the server passes a blocked parent's state down to its
+ * children while each `blockedBy` names direct edges only. A blocker's status
+ * comes from the list when the list holds it. A blocked ticket that names no
+ * blocker comes after them as a held row of its own, in the board's order, so
+ * it is listed somewhere; one the list already names as a blocker is not
+ * listed twice.
  */
 export function waitingOn(members: readonly Issue[], byId: ReadonlyMap<string, Issue>): Blocker[] {
   const blockers = new Map<string, Blocker>()
+  const held: Issue[] = []
   for (const issue of members) {
-    if (!waitsOnDependency(issue)) continue
+    if (!waitsOnDependency(issue) && issue.status !== 'blocked') continue
     const refs = new Map<string, BlockerRef>()
     for (const node of [issue, ...ancestors(issue, byId)]) for (const ref of node.blockedBy) refs.set(ref.id, ref)
+    if (refs.size === 0 && issue.status === 'blocked') held.push(issue)
     for (const ref of refs.values()) {
       const known = blockers.get(ref.id)
       if (known) {
@@ -463,7 +471,12 @@ export function waitingOn(members: readonly Issue[], byId: ReadonlyMap<string, I
       })
     }
   }
-  return [...blockers.values()].sort((a, b) => b.waiting - a.waiting || a.id.localeCompare(b.id))
+  const named = [...blockers.values()].sort((a, b) => b.waiting - a.waiting || a.id.localeCompare(b.id))
+  const own = held
+    .filter((issue) => !blockers.has(issue.id))
+    .sort(byWorkOrder)
+    .map((issue): Blocker => ({ id: issue.id, title: issue.title, type: issue.type, status: issue.status, waiting: 0, held: true }))
+  return [...named, ...own]
 }
 
 /** A block all four of whose tabs are empty (nothing shipped in the window,

@@ -60,7 +60,7 @@ export const EMPTY_TAB: Record<WorkTab, string> = {
   shipped: 'Nothing shipped in this window.',
   work: 'Nothing is in progress.',
   ready: 'Nothing is ready next.',
-  waiting: 'Nothing waits on another bead.',
+  waiting: 'Nothing is blocked or waiting.',
 }
 
 /** A tab's size: it grows by its share of the beads from its floor, which it
@@ -445,7 +445,7 @@ export function WorkTabs({
   const title = (t: WorkTab) => {
     if (!onTab && t !== 'shipped') return 'Clear the no-commits filter to see this list'
     if (t === 'waiting' && blocked > 0) {
-      return `${plural(blocked, 'bead here is', 'beads here are')} blocked; these are the beads they wait on`
+      return `${plural(blocked, 'bead here is', 'beads here are')} blocked; this lists the beads they wait on, then any blocked bead that names none`
     }
     return undefined
   }
@@ -869,7 +869,7 @@ const idChars = (shown: ReturnType<typeof shownRows>) =>
 export const staleLine = (line: InWorkLine) => line.kind !== 'container' && line.issue.activity === 'stale'
 
 export const holdsActions = (shown: ReturnType<typeof shownRows>) =>
-  shown.inWorkLines.some(staleLine) || shown.asked.some(answerable)
+  shown.inWorkLines.some(staleLine) || shown.asked.length > 0
 
 /**
  * What the page's tree tells .work-fit-box (index.css) of its lines: the
@@ -955,8 +955,6 @@ function RowActions({ children }: { children: ReactNode }) {
   )
 }
 
-const answerable = (entry: NeedsYouEntry) => entry.reasons.includes('human')
-
 function AskedLine({
   entry,
   issue,
@@ -972,26 +970,19 @@ function AskedLine({
   const id = entry.issue.id
   const onBusy = useCallback((busy: boolean) => onAnswering(id, busy), [onAnswering, id])
   const answer = useAnswer({ project: entry.project, id, title: entry.issue.title, onBusy })
-  const asks = answerable(entry)
   return (
-    <TicketLine {...row} id={id} depth={1} below={asks ? answer.below : null}>
+    <TicketLine {...row} id={id} depth={1} below={answer.below}>
       <TypeGlyph type={issue?.type ?? ''} className="h-3.5 w-3.5" />
       <LineId id={id} />
       <span className={clsx(TITLE, 'text-ink')} title={entry.issue.title}>
         {entry.issue.title}
       </span>
-      <Extras beside={asks}>
+      <Extras beside>
         <Assignee name={entry.issue.assignee} />
       </Extras>
-      {asks && <RowActions>{answer.buttons}</RowActions>}
+      <RowActions>{answer.buttons}</RowActions>
       <Columns
-        status={
-          asks ? (
-            <StatusWord tone="var(--accent)">Asked</StatusWord>
-          ) : (
-            <StatusWord status="blocked">{statusLabel('blocked')}</StatusWord>
-          )
-        }
+        status={<StatusWord tone="var(--accent)">Asked</StatusWord>}
         priority={entry.issue.priority}
         updated={issue ? updatedOf(issue) : null}
         now={now}
@@ -1000,10 +991,6 @@ function AskedLine({
   )
 }
 
-/**
- * A bead the block waits on. Its status, priority and last update come from
- * the list page; a blocker outside the page is named by id and title alone.
- */
 function BlockerRow({
   blocker,
   issue,
@@ -1022,12 +1009,20 @@ function BlockerRow({
       <span className={clsx(TITLE, 'text-ink')} title={blocker.title}>
         {blocker.title}
       </span>
-      {blocker.status !== null && (
+      {blocker.held ? (
         <Extras>
-          <span className="mono truncate text-[11.5px] text-muted" data-waiting={blocker.waiting}>
-            {blocker.waiting} wait{blocker.waiting === 1 ? 's' : ''} on it
+          <span className="mono truncate text-[11.5px] text-muted" data-held="">
+            no blocker named
           </span>
         </Extras>
+      ) : (
+        blocker.status !== null && (
+          <Extras>
+            <span className="mono truncate text-[11.5px] text-muted" data-waiting={blocker.waiting}>
+              {blocker.waiting} wait{blocker.waiting === 1 ? 's' : ''} on it
+            </span>
+          </Extras>
+        )
       )}
       <Columns
         status={

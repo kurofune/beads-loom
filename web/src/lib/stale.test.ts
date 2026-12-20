@@ -10,7 +10,7 @@ const entry = (id: string, reasons: NeedsYouEntry['reasons']): NeedsYouEntry => 
 })
 
 describe('splitNeedsYou', () => {
-  it('puts anything flagged for a person or blocked under Asked of you, stale or not', () => {
+  it('puts only a bead flagged for a person under Asked of you, stale or not; a blocked bead is in neither list', () => {
     const { askedOfYou, staleClaims } = splitNeedsYou([
       entry('a-human', ['human']),
       entry('a-blocked', ['blocked']),
@@ -18,7 +18,7 @@ describe('splitNeedsYou', () => {
       entry('a-blocked-stale', ['blocked', 'stale']),
       entry('s-only', ['stale']),
     ])
-    expect(askedOfYou.map((e) => e.issue.id)).toEqual(['a-human', 'a-blocked', 'a-human-stale', 'a-blocked-stale'])
+    expect(askedOfYou.map((e) => e.issue.id)).toEqual(['a-human', 'a-human-stale'])
     expect(staleClaims.map((e) => e.issue.id)).toEqual(['s-only'])
   })
 

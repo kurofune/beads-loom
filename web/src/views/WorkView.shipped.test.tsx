@@ -470,6 +470,7 @@ describe('Work: Shipped', () => {
 
   it('ranks No epic by its newest shipped ticket among the epics that shipped', async () => {
     const container = await render([...SHIPPED, ticket('kas-x', 0.75, null)])
+    await click(tabOf(container, 'shipped'))
     expect(blockKeys(container)).toEqual(['kas-d', '', 'kas-p'])
   })
 
@@ -635,6 +636,7 @@ describe('Work: Shipped', () => {
 
   it('walks the shipped rows with j and k, and Enter opens the focused one, under the filter too', async () => {
     const container = await render()
+    await click(tabOf(container, 'shipped'))
     await press('j')
     const focused = () => work(container).querySelector('[data-focused]')
     expect(focused()?.closest('li')?.getAttribute('data-shipped-ticket')).toBe('kas-d.0')
@@ -949,7 +951,7 @@ describe('Work: stepping through Shipped in the sheet', () => {
       issue({ id: 'kas-a.1', ...under('kas-a'), ...waits }),
       issue({ id: 'kas-b', title: 'Beta', type: 'epic', priority: 2 }),
       issue({ id: 'kas-b.1', ...under('kas-b'), ...waits }),
-      issue({ id: 'kas-gate', title: 'Gate', status: 'blocked', ready: false }),
+      issue({ id: 'kas-gate', title: 'Gate', status: 'in_progress', ready: false }),
     ]
     const container = await render([], { issues })
     await click(tabOf(container, 'waiting'))

@@ -215,12 +215,40 @@ describe('waitingOn', () => {
     expect(block && startsCollapsed(block)).toBe(false)
   })
 
-  it('counts only open tickets waiting on a dependency', () => {
+  it('counts a blocked ticket toward its blocker, and leaves out a deferred one', () => {
     const members = [
       issue({ id: 'held', status: 'blocked', blockedBy: [{ id: 'b-one', title: 'One' }] }),
       issue({ id: 'deferred', ready: false, notReady: 'deferred', blockedBy: [{ id: 'b-one', title: 'One' }] }),
     ]
-    expect(waitingOn(members, byId)).toEqual([])
+    const rows = waitingOn(members, byId)
+    expect(rows.map((r) => [r.id, r.waiting, r.held ?? false])).toEqual([['b-one', 1, false]])
+  })
+
+  it('lists a blocked ticket that names no blocker as a held row of its own, after the blockers, in work order', () => {
+    const members = [
+      issue({ id: 'h-1', title: 'One', status: 'blocked', priority: 0 }),
+      issue({ id: 'h-2', title: 'Two', status: 'blocked', priority: 2 }),
+      issue({ id: 'h-10', title: 'Ten', status: 'blocked', priority: 1 }),
+      issue({ id: 'w', ...blockedBy('b-one') }),
+    ]
+    const rows = waitingOn(members, byId)
+    expect(rows.map((r) => [r.id, r.waiting, r.held ?? false])).toEqual([
+      ['b-one', 1, false],
+      ['h-1', 0, true],
+      ['h-10', 0, true],
+      ['h-2', 0, true],
+    ])
+    expect(rows[1]).toMatchObject({ title: 'One', status: 'blocked' })
+  })
+
+  it('lists a held ticket once when another ticket waits on it', () => {
+    const members = [
+      issue({ id: 'h', status: 'blocked' }),
+      issue({ id: 'w', ready: false, notReady: 'deps', blockedBy: [{ id: 'h', title: 'H' }] }),
+    ]
+    expect(waitingOn(members, new Map(members.map((m) => [m.id, m]))).map((r) => [r.id, r.held ?? false])).toEqual([
+      ['h', false],
+    ])
   })
 
   it('caps the block at three named blockers, the rest behind +N more', () => {

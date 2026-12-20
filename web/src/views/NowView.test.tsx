@@ -247,6 +247,13 @@ describe('NowView: Work’s tab bar over every project', () => {
     }
   })
 
+  it('counts a bead the server calls blocked under no project’s Asked of you', async () => {
+    const container = await renderNow({ asks: [ask('kas', 'kas-p.3'), { ...ask('mill', 'mill-b'), reasons: ['blocked'] }] })
+    expect(tabEl(container, 'asked').getAttribute('data-count')).toBe('1')
+    await pickTab(container, 'asked')
+    expect(projectLines(container)).toEqual(['kas'])
+  })
+
   it('draws each reachable project as a top line, in sidebar order, holding its epics', async () => {
     const container = await renderNow()
     expect(projectLines(container)).toEqual(['mill', 'kas'])

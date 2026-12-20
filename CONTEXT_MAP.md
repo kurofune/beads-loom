@@ -49,7 +49,7 @@ Pointers only. The source file always beats this map.
 | Tab row, Sweep link | `web/src/components/TopBar.tsx`, `web/src/lib/views.ts` (core views, home view, Issues List \| Board) |
 | Work view | `web/src/views/WorkView.tsx` (the page), `web/src/views/WorkTree.tsx` (tab bar, column heads, epic tree), `web/src/views/useProjectWork.ts` (one project's reads), `web/src/views/work-choices.ts` (folds, tab kept per session), `web/src/views/ShippedBar.tsx`, `web/src/lib/work.ts` (epic blocks), `web/src/lib/shipped.ts`, `web/src/components/ShippedRow.tsx` |
 | Now | `web/src/views/NowView.tsx`: Work's tab bar and tree over every reachable project, each project a top line, built from `useProjectWork`; `web/src/api/now.ts` (the cross-project read), `internal/queries/now.go` |
-| Asked of you (Work and Now) | `web/src/components/AnswerAsk.tsx`, `web/src/api/human.ts`; `internal/httpapi/writes.go` → `bd human respond` / `dismiss` (`internal/bdexec/client.go`) |
+| Asked of you (Work and Now: beads labelled `human`; blocked beads are on Waiting on, `web/src/lib/stale.ts` splitNeedsYou, `web/src/lib/work.ts` waitingOn) | `web/src/components/AnswerAsk.tsx`, `web/src/api/human.ts`; `internal/httpapi/writes.go` → `bd human respond` / `dismiss` (`internal/bdexec/client.go`) |
 | Shipped (Work and Now) | `web/src/views/ShippedBar.tsx`, `internal/httpapi/shipped.go`, `internal/queries/shipped.go` |
 | Stale claims (Work and Now) | In progress rows with `web/src/components/StaleClaimActions.tsx`; Now's Release every stale claim opens `web/src/components/ReleaseDialog.tsx` |
 | Review mark | `internal/queries/reviewed.go` (`loom.reviewed-at` in bd kv), `internal/httpapi/reviewed.go`, `web/src/components/MarkReviewedButton.tsx` |

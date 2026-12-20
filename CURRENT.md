@@ -2,14 +2,17 @@
 
 **Mode:** post-launch.
 **Goal:** keep Loom working for any beads user: public CI green, review follow-ups worked down.
-**Last change:** Work and Now became one screen (epic loom-hqhz, 20 Dec): one tab bar with All, and one tree. The product it left is below.
+**Direction (20 Dec, DECISIONS.md):** Loom is where the owner sees and decides; the work goes through the owner's agent.
+**Last change:** Asked of you lists only beads labelled `human`; a blocked bead moved to Waiting on (loom-4ikm, 20 Dec). The product it left is below.
 
 ## Product
 
 - A project opens on **Work**: one tab set for the page (All, Asked of you,
   Shipped, In progress, Ready next, Waiting on, each with its count) above one
   tree. It opens on All, then on the last tab picked; on All a bead shows once.
-  Asked of you rows carry Reply and Dismiss. Each epic is a
+  Asked of you lists beads labelled `human` (an agent's question), with Reply
+  and Dismiss. Waiting on lists the beads others wait on, then each blocked
+  bead that names no blocker, marked so. Each epic is a
   top line of the tree, with no box around it; parent lines carry a type icon
   and lines show nesting. Four columns: Bead, Status, Priority, Updated.
   Shipped counts from the review mark. Its Epics table link opens
@@ -72,8 +75,12 @@
 
 ## Next checkpoint
 
-Open: loom-mmnr, a CI flake in the work-columns browser test (one timeout
-in run 50607995423). Otherwise use Loom on real projects and file what it gets wrong. Watch:
+Open: loom-58dt (Copy for agent on a row and the sheet); loom-of3l (agent rule:
+an agent that stops for the owner files a `human` question bead; needs the
+owner's yes, it edits ~/.agents); loom-mmnr, a CI flake in the work-columns
+browser test (one timeout in run 50607995423). Otherwise use Loom on real
+projects and file what it gets wrong; after a week, review the old-tracker
+features (board drag, backlog edits, create forms). Watch:
 Now reads one shipped list per reachable project each minute (10 with 10
 projects), where the old Now read one across all; if that load shows, share one
 cross-project read.

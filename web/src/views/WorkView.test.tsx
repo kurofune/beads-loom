@@ -286,7 +286,9 @@ describe('WorkView', () => {
       'ready: 8Ready next',
       'waiting: 6Waiting on',
     ])
-    expect(tabEl(container, 'waiting').title).toBe('4 beads here are blocked; these are the beads they wait on')
+    expect(tabEl(container, 'waiting').title).toBe(
+      '4 beads here are blocked; this lists the beads they wait on, then any blocked bead that names none',
+    )
   })
 
   it('sizes the tabs by the page’s counts with a floor', async () => {
@@ -1337,19 +1339,38 @@ describe('WorkView: All and Asked of you', () => {
     expect(position()).toBe(`2 of ${walked.length}`)
   })
 
-  it('lists each ask under its epic: one for a person reads Asked with Reply and Dismiss, one held blocked neither', async () => {
+  it('lists each ask under its epic with Reply and Dismiss, and a blocked bead not at all', async () => {
     const container = await renderWork({ asks: [ask('kas-p.2'), ask('kas-loose', ['blocked'])] })
     await pickTab(container, 'asked')
-    expect(listedKeys(container)).toEqual(['kas-p', ''])
+    expect(listedKeys(container)).toEqual(['kas-p'])
+    expect(tabEl(container, 'asked').getAttribute('data-count')).toBe('1')
     const person = askedLine(container, 'kas-p.2')!
     expect(person.querySelector('[data-col="status"]')?.textContent).toContain('Asked')
     expect(person.querySelector('[aria-label="Reply kas-p.2"]')).not.toBeNull()
     expect(person.querySelector('[aria-label="Dismiss kas-p.2"]')).not.toBeNull()
     expect(person.querySelector('[data-stale-actions] [data-answer-action="reply"]')).not.toBeNull()
-    const blocked = askedLine(container, 'kas-loose')!
-    expect(blocked.querySelector('[data-col="status"]')?.textContent).toContain('Blocked')
-    expect(blocked.querySelector('[data-answer-action]')).toBeNull()
+    expect(askedLine(container, 'kas-loose')).toBeNull()
     expect(container.querySelector('.work-fit')?.hasAttribute('data-fit-stale')).toBe(true)
+  })
+
+  it('lists a blocked bead that names no blocker on Waiting on, saying so, and opens it from there', async () => {
+    const container = await renderWork({
+      issues: [
+        issue({ id: 'kas-p', title: 'Pilot', type: 'epic', priority: 1 }),
+        issue({ id: 'kas-p.1', title: 'Hold for sign-off', ...under('kas-p'), status: 'blocked', ready: false }),
+      ],
+      asks: [ask('kas-p.1', ['blocked'])],
+    })
+    expect(tabEl(container, 'asked').getAttribute('data-count')).toBe('0')
+    expect(tabEl(container, 'waiting').getAttribute('data-count')).toBe('1')
+    await pickTab(container, 'waiting')
+    expect(rowIds(blockEl(container, 'kas-p'), 'Waiting on')).toEqual(['kas-p.1'])
+    const row = blockEl(container, 'kas-p').querySelector<HTMLElement>('[data-row="kas-p.1"]')!
+    expect(row.querySelector('[data-held]')?.textContent).toBe('no blocker named')
+    expect(row.querySelector('[data-waiting]')).toBeNull()
+    expect(row.querySelector('[data-col="status"]')?.textContent).toContain('Blocked')
+    await act(async () => row.click())
+    expect(location).toBe('/kas/work/issue/kas-p.1')
   })
 
   it('sends a reply through respond, holds the reply box through a refetch, then drops the ask', async () => {

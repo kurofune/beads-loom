@@ -128,7 +128,7 @@ const LOOM_ISSUES: Issue[] = [
     labels: ['phase-1'],
     updated: ago(60 * 20),
     depCounts: { blockedBy: 0, blocks: 1 },
-    childStats: { total: 5, closed: 2, started: 1 },
+    childStats: { total: 6, closed: 2, started: 1 },
   }),
   issue({
     id: 'loom-3ft.1',
@@ -276,6 +276,17 @@ const LOOM_ISSUES: Issue[] = [
     ready: false,
     parent: BOARD,
     depCounts: { blockedBy: 1, blocks: 0 },
+  }),
+  issue({
+    id: 'loom-3ft.6',
+    title: 'Pick the default port for a second Loom',
+    type: 'task',
+    status: 'blocked',
+    priority: 3,
+    labels: ['layer-api'],
+    updated: ago(60 * 20),
+    ready: false,
+    parent: FOUNDATIONS,
   }),
   issue({
     id: 'loom-0zj',
