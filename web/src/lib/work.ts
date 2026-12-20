@@ -1,8 +1,7 @@
-import type { BlockerRef, Issue, IssueDetail, IssueStatus, IssueType, ShippedTicket } from '@/api/types'
+import type { BlockerRef, Issue, IssueDetail, IssueStatus, IssueType, NeedsYouEntry, ShippedTicket } from '@/api/types'
 import { activityRank, byActivity, containerCount, type ContainerCount } from './activity'
 import { waitsOnDependency } from './board'
 import { byWorkOrder } from './ordering'
-import { compareInstants } from './shipped'
 
 /**
  * The Work view's model: the issue list cut into one block per open top-level
@@ -69,6 +68,9 @@ export interface WorkBlock {
   waitingOn: Blocker[]
   /** Closed in the Shipped window, the epic itself included, newest first. */
   shipped: ShippedTicket[]
+  /** What this project asks of the owner, the epic itself included, in the
+   *  order Now lists it: a bead labelled human, or one held blocked. */
+  asked: NeedsYouEntry[]
 }
 
 /** One line of a block's In progress list. A row is a bead being worked on.
@@ -520,6 +522,7 @@ export function buildWorkBlocks(
   working: ReadonlySet<string>,
   shipped: readonly ShippedTicket[] = [],
   outside: readonly Issue[] = [],
+  asked: readonly NeedsYouEntry[] = [],
 ): WorkBlock[] {
   const byId = new Map([...outside, ...issues].map((i) => [i.id, i]))
   const parents = new Set(issues.flatMap((i) => (i.parent ? [i.parent.id] : [])))
@@ -530,6 +533,13 @@ export function buildWorkBlocks(
   for (const [ticket, home] of homes) {
     shippedIn.get(home !== null && assigned.has(home) ? home : NO_EPIC)?.push(ticket)
   }
+  const blockOf = new Map<string, string>()
+  for (const [key, members] of assigned) {
+    blockOf.set(key, key)
+    for (const member of members) blockOf.set(member.id, key)
+  }
+  const askedIn = new Map<string, NeedsYouEntry[]>([...assigned.keys()].map((key) => [key, []]))
+  for (const entry of asked) askedIn.get(blockOf.get(entry.issue.id) ?? NO_EPIC)?.push(entry)
   const blocks: WorkBlock[] = []
   for (const [key, members] of assigned) {
     const epic = key === NO_EPIC ? null : (byId.get(key) ?? null)
@@ -550,6 +560,7 @@ export function buildWorkBlocks(
       blocked: tickets.filter((i) => i.status === 'blocked' || waitsOnDependency(i)).length,
       waitingOn: waitingOn(tickets, byId),
       shipped: (shippedIn.get(key) ?? []).sort(newestFirst),
+      asked: askedIn.get(key) ?? [],
     })
   }
   const rank = (b: WorkBlock) => (!b.epic ? 2 : b.inWork.length === 0 && b.ready.length === 0 ? 1 : 0)
@@ -593,7 +604,7 @@ export function visibleBlocks(blocks: readonly WorkBlock[], display: Pick<WorkDi
   return display.noCommitsOnly ? blocks.filter((b) => b.shipped.some(hasNoCommits)) : [...blocks]
 }
 
-export type RowSection = 'shipped' | 'work' | 'ready' | 'waiting'
+export type RowSection = 'asked' | 'shipped' | 'work' | 'ready' | 'waiting'
 
 /** One row the keyboard can land on. The same ticket can be a row in two
  *  places (a blocker named by two blocks), so rows are keyed by place. */
@@ -606,11 +617,16 @@ export interface WorkRow {
 
 export const rowKey = (block: string, section: RowSection, id: string) => `${block} ${section} ${id}`
 
-/** The page's status tabs, in the order they stand. A tab is the section
- *  whose rows it lists. */
-export type WorkTab = RowSection
+/** The page's status tabs, in the order they stand. All lists every
+ *  section; each other tab is the section whose rows it lists. */
+export type WorkTab = 'all' | RowSection
+
+/** The sections, in the order a block draws them on All. */
+export const ROW_SECTIONS: readonly RowSection[] = ['asked', 'shipped', 'work', 'ready', 'waiting']
 
 export const WORK_TABS: readonly { id: WorkTab; name: string }[] = [
+  { id: 'all', name: 'All' },
+  { id: 'asked', name: 'Asked of you' },
   { id: 'shipped', name: 'Shipped' },
   { id: 'work', name: 'In progress' },
   { id: 'ready', name: 'Ready next' },
@@ -645,14 +661,31 @@ const tabOf = (display: Pick<WorkDisplay, 'tab' | 'noCommitsOnly'>): WorkTab =>
 export const listedShipped = (block: WorkBlock, display: Pick<WorkDisplay, 'noCommitsOnly'>) =>
   display.noCommitsOnly ? block.shipped.filter(hasNoCommits) : block.shipped
 
-/** How many beads each tab lists in full for one block. */
+/** On All a bead shows once: Ready next and Waiting on leave out a bead an
+ *  earlier section of the block already lists (a blocker in progress, say). */
+export function onAll(block: WorkBlock, display: Pick<WorkDisplay, 'noCommitsOnly'>) {
+  const earlier = new Set([
+    ...block.asked.map((entry) => entry.issue.id),
+    ...listedShipped(block, display).map((ticket) => ticket.id),
+    ...block.inWork.map((issue) => issue.id),
+  ])
+  const ready = block.ready.filter((issue) => !earlier.has(issue.id))
+  for (const issue of ready) earlier.add(issue.id)
+  return { ready, waitingOn: block.waitingOn.filter((blocker) => !earlier.has(blocker.id)) }
+}
+
+/** How many beads each tab lists in full for one block; All counts each bead once. */
 export function tabCounts(block: WorkBlock, display: Pick<WorkDisplay, 'noCommitsOnly'>): Record<WorkTab, number> {
-  return {
+  const sections: Record<RowSection, number> = {
+    asked: block.asked.length,
     shipped: listedShipped(block, display).length,
     work: inProgressCount(block),
     ready: block.ready.length,
     waiting: block.waitingOn.length,
   }
+  const once = onAll(block, display)
+  const all = sections.asked + sections.shipped + sections.work + once.ready.length + once.waitingOn.length
+  return { all, ...sections }
 }
 
 /** The page's tab set: each count summed over every block on the page, 'No
@@ -666,7 +699,7 @@ export interface PageCounts {
 
 export function pageCounts(blocks: readonly WorkBlock[], display: Pick<WorkDisplay, 'noCommitsOnly'>): PageCounts {
   const out: PageCounts = {
-    counts: { shipped: 0, work: 0, ready: 0, waiting: 0 },
+    counts: { all: 0, asked: 0, shipped: 0, work: 0, ready: 0, waiting: 0 },
     active: 0,
     blocked: 0,
   }
@@ -689,33 +722,13 @@ export function listedBlocks(
   return visibleBlocks(blocks, display).filter((block) => tabCounts(block, display)[tab] > 0)
 }
 
-/** Whether something a block shipped closed after the project's review
- *  mark (RFC 3339), or shipped at all when there is no mark. */
-export function hasUnreviewed(block: Pick<WorkBlock, 'shipped'>, mark: string | null): boolean {
-  return block.shipped.some((t) => mark === null || compareInstants(t.closedAt, mark) > 0)
+/** The tab the page lists: the owner's own choice, else All. A stored value
+ *  that is not a tab (an old per-epic record, say) is no choice. */
+export function chosenTab(choice: unknown): WorkTab {
+  return isWorkTab(choice) ? choice : 'all'
 }
 
-/**
- * The tab the page opens on, by what the page holds across every block:
- * Shipped while anything shipped the owner has not reviewed; else the first
- * of In progress, Ready next and Waiting on with rows; else Shipped when
- * reviewed shipped work is all there is; else Waiting on.
- */
-export function openingTab(blocks: readonly WorkBlock[], mark: string | null): WorkTab {
-  if (blocks.some((b) => hasUnreviewed(b, mark))) return 'shipped'
-  if (blocks.some((b) => inProgressCount(b) > 0)) return 'work'
-  if (blocks.some((b) => b.ready.length > 0)) return 'ready'
-  if (blocks.some((b) => b.waitingOn.length > 0)) return 'waiting'
-  return blocks.some((b) => b.shipped.length > 0) ? 'shipped' : 'waiting'
-}
-
-/** The tab the page lists: the owner's own choice wins over the rule. A
- *  stored value that is not a tab (an old per-epic record, say) is no choice. */
-export function chosenTab(choice: unknown, blocks: readonly WorkBlock[], mark: string | null): WorkTab {
-  return isWorkTab(choice) ? choice : openingTab(blocks, mark)
-}
-
-const NOTHING = { shipped: [], inWork: [], inWorkLines: [] as DrawnLine[], ready: [], waitingOn: [] }
+const NOTHING = { asked: [], shipped: [], inWork: [], inWorkLines: [] as DrawnLine[], ready: [], waitingOn: [] }
 
 /** An In progress line as drawn: `at` is its place in the block's whole
  *  list, which folding elsewhere never moves; `holds` is whether lines hang
@@ -741,31 +754,29 @@ export function holdsLines(lines: readonly InWorkLine[], at: number): boolean {
   return line?.kind === 'container' && (lines[at + 1]?.depth ?? -1) > line.depth
 }
 
-/** The rows a block draws right now: the page tab's, none while folded,
- *  none under a folded parent line. Under the no-commits filter it draws
- *  its Shipped tab. */
+/** The rows a block draws right now: the page tab's, every section's on
+ *  All, none while folded, none under a folded parent line. Under the
+ *  no-commits filter it draws its Shipped tab. */
 export function shownRows(block: WorkBlock, display: WorkDisplay) {
-  const tab = tabOf(display)
   if (!display.noCommitsOnly && display.folded(block)) return NOTHING
-  switch (tab) {
-    case 'shipped': {
-      const listed = listedShipped(block, display)
-      return { ...NOTHING, shipped: display.allShipped?.has(block.key) ? listed : listed.slice(0, SHIPPED_SHOWN) }
-    }
-    case 'work': {
-      const lines = openLines(block.inWorkLines, display.foldedParents ?? new Set())
-      if (!display.foldedParents?.size) return { ...NOTHING, inWork: block.inWork, inWorkLines: lines }
-      const drawn = new Set(lines.filter(counted).map((line) => line.issue.id))
-      return { ...NOTHING, inWork: block.inWork.filter((issue) => drawn.has(issue.id)), inWorkLines: lines }
-    }
-    case 'ready':
-      return { ...NOTHING, ready: display.allReady.has(block.key) ? block.ready : block.ready.slice(0, READY_SHOWN) }
-    case 'waiting':
-      return {
-        ...NOTHING,
-        waitingOn: display.allWaiting.has(block.key) ? block.waitingOn : block.waitingOn.slice(0, WAITING_SHOWN),
-      }
+  const tab = tabOf(display)
+  const on = (section: RowSection) => tab === 'all' || tab === section
+  const listed = listedShipped(block, display)
+  const { ready, waitingOn } = tab === 'all' ? onAll(block, display) : block
+  return {
+    asked: on('asked') ? block.asked : [],
+    shipped: !on('shipped') ? [] : display.allShipped?.has(block.key) ? listed : listed.slice(0, SHIPPED_SHOWN),
+    ...(on('work') ? workRows(block, display) : { inWork: [], inWorkLines: [] }),
+    ready: !on('ready') ? [] : display.allReady.has(block.key) ? ready : ready.slice(0, READY_SHOWN),
+    waitingOn: !on('waiting') ? [] : display.allWaiting.has(block.key) ? waitingOn : waitingOn.slice(0, WAITING_SHOWN),
   }
+}
+
+function workRows(block: WorkBlock, display: WorkDisplay): { inWork: Issue[]; inWorkLines: DrawnLine[] } {
+  const lines = openLines(block.inWorkLines, display.foldedParents ?? new Set())
+  if (!display.foldedParents?.size) return { inWork: block.inWork, inWorkLines: lines }
+  const drawn = new Set(lines.filter(counted).map((line) => line.issue.id))
+  return { inWork: block.inWork.filter((issue) => drawn.has(issue.id)), inWorkLines: lines }
 }
 
 /** Every row on screen, top to bottom across blocks: what j and k walk. */
@@ -779,6 +790,7 @@ export function walkOrder(blocks: readonly WorkBlock[], display: WorkDisplay): W
       section,
     })
     return [
+      ...shown.asked.map((entry) => row('asked')(entry.issue)),
       ...shown.shipped.map(row('shipped')),
       ...shown.inWork.map(row('work')),
       ...shown.ready.map(row('ready')),

@@ -13,10 +13,20 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { api, ApiError } from '@/api/client'
-import type { Issue, IssueStatus, Priority, Project, ShippedResponse, ShippedTicket } from '@/api/types'
-import { qk, useIssues, useProjectSchema, useProjectSchemaRead } from '@/api/hooks'
+import type {
+  Issue,
+  IssueStatus,
+  NeedsYouEntry,
+  NowResponse,
+  Priority,
+  Project,
+  ShippedResponse,
+  ShippedTicket,
+} from '@/api/types'
+import { qk, useIssues, useProjectSchema } from '@/api/hooks'
 import { useMarkReviewed } from '@/api/mutations'
 import { ActivityMark, LeaseMark } from '@/components/ActivityMark'
+import { useAnswer } from '@/components/AnswerAsk'
 import { MarkReviewedButton } from '@/components/MarkReviewedButton'
 import { CloseDialog } from '@/components/CloseDialog'
 import { useInteractionLock } from '@/components/Live'
@@ -48,7 +58,7 @@ import {
   shippedWindowLead,
   type ShippedWindow,
 } from '@/lib/shipped'
-import { workingStatuses } from '@/lib/stale'
+import { splitNeedsYou, workingStatuses } from '@/lib/stale'
 import { lastActivityAgo, type ContainerCount } from '@/lib/activity'
 import { absoluteTime } from '@/lib/time'
 import {
@@ -60,11 +70,12 @@ import {
   listedShipped,
   missingAncestors,
   NO_ANCESTRY,
-  openingTab,
+  onAll,
   pageCounts,
   placesAll,
   readAncestors,
   READY_SHOWN,
+  ROW_SECTIONS,
   rowKey,
   SHIPPED_SHOWN,
   shownRows,
@@ -85,6 +96,8 @@ import {
   type WorkRow,
   type WorkTab,
 } from '@/lib/work'
+
+type WalkRow = Omit<WorkRow, 'section'> & { section: WorkTab }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
@@ -164,12 +177,37 @@ function WorkScreen({ projects, projectName }: { projects: Project[]; projectNam
     if (behindPage) void refetchAncestry()
   }, [behindPage, refetchAncestry])
 
+  const [answering, setAnswering] = useState<ReadonlySet<string>>(() => new Set())
+  const markAnswering = useCallback(
+    (id: string, busy: boolean) =>
+      setAnswering((current) => {
+        if (current.has(id) === busy) return current
+        const next = new Set(current)
+        if (busy) next.add(id)
+        else next.delete(id)
+        return next
+      }),
+    [],
+  )
+  const busyAnswering = answering.size > 0
+  const nowQuery = useQuery<NowResponse, ApiError>({
+    queryKey: qk.now,
+    queryFn: () => api.now(),
+    enabled: reachable && !busyAnswering,
+    refetchInterval: busyAnswering ? false : 60_000,
+    staleTime: 10_000,
+  })
+  const needsYou = nowQuery.data?.needsYou
+  const asked = useMemo(
+    () => splitNeedsYou((needsYou ?? []).filter((entry) => entry.project === projectName)).askedOfYou,
+    [needsYou, projectName],
+  )
+
   const schema = useProjectSchema(projectName)
-  const schemaRead = useProjectSchemaRead(projectName)
   const working = useMemo(() => workingStatuses(schema), [schema])
   const allBlocks = useMemo(
-    () => buildWorkBlocks(issues, working, placed, outside),
-    [issues, working, placed, outside],
+    () => buildWorkBlocks(issues, working, placed, outside, asked),
+    [issues, working, placed, outside, asked],
   )
   const summary = useMemo(() => summarizeShipped(allBlocks), [allBlocks])
 
@@ -194,17 +232,6 @@ function WorkScreen({ projects, projectName }: { projects: Project[]; projectNam
     [parentChoices],
   )
   const [tabChoice, setTabChoice] = usePageChoice(TAB_KEY, projectName)
-  const markAt = reviewMark?.at ?? null
-  // The tab the page opened on, kept once the list, the schema and what
-  // shipped are all read in full: a refetch that brings a new closure must
-  // not move a page the owner is reading. Until then, and while a read has
-  // failed, the page follows the rule over what is in hand.
-  const [opened, setOpened] = useState<WorkTab | null>(null)
-  const readInFull =
-    !isLoading && !error && schemaRead && placed !== undefined && !unread && !shippedQuery.error && !placeError
-  useEffect(() => {
-    if (readInFull && opened === null) setOpened(openingTab(allBlocks, markAt))
-  }, [allBlocks, opened, readInFull, markAt])
   const [allReady, setAllReady] = useState<ReadonlySet<string>>(() => new Set())
   const [allWaiting, setAllWaiting] = useState<ReadonlySet<string>>(() => new Set())
   const [allShipped, setAllShipped] = useState<ReadonlySet<string>>(() => new Set())
@@ -213,14 +240,14 @@ function WorkScreen({ projects, projectName }: { projects: Project[]; projectNam
   const display = useMemo<WorkDisplay>(
     () => ({
       folded: (block) => !noCommitsOnly && isFolded(block, choices),
-      tab: noCommitsOnly ? 'shipped' : chosenTab(tabChoice ?? opened, allBlocks, markAt),
+      tab: noCommitsOnly ? 'shipped' : chosenTab(tabChoice),
       allReady,
       allWaiting,
       allShipped,
       foldedParents,
       noCommitsOnly,
     }),
-    [choices, tabChoice, opened, allBlocks, markAt, allReady, allWaiting, allShipped, foldedParents, noCommitsOnly],
+    [choices, tabChoice, allReady, allWaiting, allShipped, foldedParents, noCommitsOnly],
   )
   const page = useMemo(() => pageCounts(visibleBlocks(allBlocks, display), display), [allBlocks, display])
   const blocks = useMemo(() => listedBlocks(allBlocks, display), [allBlocks, display])
@@ -251,20 +278,21 @@ function WorkScreen({ projects, projectName }: { projects: Project[]; projectNam
       ),
     [navigate, projectName],
   )
-  const openRow = (row: WorkRow) => {
+  const openRow = (row: WalkRow) => {
     setFocusKey(row.key)
-    toRoute(row.id, fromList(row.section, row.block))
+    toRoute(row.id, fromList(display.tab === 'all' ? 'all' : row.section, row.block))
   }
+  const walkRows: readonly WalkRow[] = openedFrom === 'all' ? rows.map((r) => ({ ...r, section: 'all' })) : rows
   const walk =
     openId && openedFrom
-      ? (listWalk(rows, openedFrom, (r) => r.id === openId && r.block === openedIn) ??
-        listWalk(rows, openedFrom, (r) => r.id === openId))
+      ? (listWalk(walkRows, openedFrom, (r) => r.id === openId && r.block === openedIn) ??
+        listWalk(walkRows, openedFrom, (r) => r.id === openId))
       : null
   const walkKey = walk?.row.key ?? null
   useEffect(() => {
     if (walkKey) setFocusKey(walkKey)
   }, [walkKey])
-  const stepTo = (row: WorkRow | null) => (row ? () => openRow(row) : null)
+  const stepTo = (row: WalkRow | null) => (row ? () => openRow(row) : null)
   const step = walk && {
     at: walk.at,
     total: walk.total,
@@ -297,7 +325,7 @@ function WorkScreen({ projects, projectName }: { projects: Project[]; projectNam
     },
     'view.backlog': () => navigate(`/${encodeURIComponent(projectName)}/backlog`),
     'view.board': () => navigate(`/${encodeURIComponent(projectName)}/board`),
-  }, releasing === null && closing === null && !overlayOpen)
+  }, releasing === null && closing === null && !busyAnswering && !overlayOpen)
 
   // Keyed on focus alone, as the board's is: a refetch must not drag the
   // viewport back to a row the reader scrolled away from.
@@ -386,10 +414,7 @@ function WorkScreen({ projects, projectName }: { projects: Project[]; projectNam
         >
           <div
             className="work-fit"
-            data-fit-stale={
-              (display.tab === 'work' && blocks.some((b) => shownRows(b, display).inWorkLines.some(staleLine))) ||
-              undefined
-            }
+            data-fit-stale={blocks.some((b) => holdsActions(shownRows(b, display))) || undefined}
           >
             {blocks.length > 0 ? (
               <>
@@ -422,6 +447,7 @@ function WorkScreen({ projects, projectName }: { projects: Project[]; projectNam
                       onFocus={steer}
                       onRelease={(issue) => setReleasing(claimOf(issue))}
                       onCloseIssue={(issue) => setClosing(claimOf(issue))}
+                      onAnswering={markAnswering}
                     />
                   ))}
                 </div>
@@ -749,6 +775,8 @@ function usePageChoice(prefix: string, project: string): [WorkTab | null, (tab: 
 
 /** Each tab's top edge: the hue of the status its beads are in. */
 const TAB_TONE: Record<WorkTab, string> = {
+  all: 'var(--text)',
+  asked: 'var(--danger)',
   shipped: 'var(--status-closed)',
   work: 'var(--status-in-progress)',
   ready: 'var(--accent)',
@@ -757,14 +785,20 @@ const TAB_TONE: Record<WorkTab, string> = {
 
 /** The narrowest a tab gets, so its name stays readable however few beads it holds. */
 const TAB_FLOOR: Record<WorkTab, string> = {
+  all: '5rem',
+  asked: '7.5rem',
   shipped: '7rem',
   work: '11.5rem',
   ready: '7rem',
   waiting: '7rem',
 }
 
+const SECTION_NAME = Object.fromEntries(WORK_TABS.map((t) => [t.id, t.name])) as Record<RowSection, string>
+
 /** What the page says, in one line, when no epic has anything in its tab. */
 const EMPTY_TAB: Record<WorkTab, string> = {
+  all: 'Nothing here.',
+  asked: 'Nothing is asked of you.',
   shipped: 'Nothing shipped in this window.',
   work: 'Nothing is in progress.',
   ready: 'Nothing is ready next.',
@@ -775,8 +809,9 @@ const EMPTY_TAB: Record<WorkTab, string> = {
  *  never shrinks below unless the page is narrower; tabs that do not fit
  *  beside each other wrap. */
 function tabFlex(tab: WorkTab, counts: Record<WorkTab, number>) {
-  const none = WORK_TABS.every((t) => counts[t.id] === 0)
-  return { flex: `${none ? 1 : counts[tab]} 1 0`, minWidth: `min(${TAB_FLOOR[tab]}, 100%)` }
+  const none = ROW_SECTIONS.every((s) => counts[s] === 0)
+  const grow = tab === 'all' ? 0 : none ? 1 : counts[tab]
+  return { flex: `${grow} 1 0`, minWidth: `min(${TAB_FLOOR[tab]}, 100%)` }
 }
 
 /** A block's count for the page's tab, as its top line says it at the Status
@@ -788,6 +823,8 @@ const epicCount = (block: WorkBlock, tab: WorkTab, n: number): [string, string] 
     : [`${n}`, ` ${EPIC_COUNT_WORD[tab]}`]
 
 const EPIC_COUNT_WORD: Record<Exclude<WorkTab, 'work'>, string> = {
+  all: 'in all',
+  asked: 'asked',
   shipped: 'shipped',
   ready: 'ready',
   waiting: 'waiting',
@@ -831,6 +868,7 @@ function EpicGroup({
   onFocus,
   onRelease,
   onCloseIssue,
+  onAnswering,
 }: {
   project: string
   block: WorkBlock
@@ -856,10 +894,13 @@ function EpicGroup({
   onFocus: (key: string) => void
   onRelease: (issue: Issue) => void
   onCloseIssue: (issue: Issue) => void
+  onAnswering: (id: string, busy: boolean) => void
 }) {
   const tab = display.tab
   const shown = shownRows(block, display)
-  const n = tabCounts(block, display)[tab]
+  const counts = tabCounts(block, display)
+  const n = counts[tab]
+  const full = tab === 'all' ? onAll(block, display) : block
   const count = epicCount(block, tab, n)
   const rowProps = (section: RowSection, id: string) => {
     const key = rowKey(block.key, section, id)
@@ -872,11 +913,23 @@ function EpicGroup({
   }
   const label = block.epic ? block.epic.title : 'No epic'
   const listed = listedShipped(block, display)
-  const tabName = WORK_TABS.find((t) => t.id === tab)?.name ?? ''
   const more = (all: boolean, count: number) => (all ? 'Show fewer' : `Show all ${count}`)
+  const listsOnAll = (section: RowSection) =>
+    section === 'ready' ? full.ready.length > 0 : section === 'waiting' ? full.waitingOn.length > 0 : counts[section] > 0
 
-  const list = () => {
-    switch (tab) {
+  const list = (section: RowSection) => {
+    switch (section) {
+      case 'asked':
+        return shown.asked.map((entry) => (
+          <AskedLine
+            key={entry.issue.id}
+            entry={entry}
+            issue={page.get(entry.issue.id)}
+            now={now}
+            onAnswering={onAnswering}
+            {...rowProps('asked', entry.issue.id)}
+          />
+        ))
       case 'shipped':
         return (
           <>
@@ -977,8 +1030,8 @@ function EpicGroup({
                 )}
               </TicketRow>
             ))}
-            {block.ready.length > READY_SHOWN && (
-              <MoreButton onClick={onShowAllReady}>{more(display.allReady.has(block.key), block.ready.length)}</MoreButton>
+            {full.ready.length > READY_SHOWN && (
+              <MoreButton onClick={onShowAllReady}>{more(display.allReady.has(block.key), full.ready.length)}</MoreButton>
             )}
           </>
         )
@@ -995,9 +1048,9 @@ function EpicGroup({
                 {...rowProps('waiting', blocker.id)}
               />
             ))}
-            {block.waitingOn.length > WAITING_SHOWN && (
+            {full.waitingOn.length > WAITING_SHOWN && (
               <MoreButton onClick={onShowAllWaiting}>
-                {more(display.allWaiting.has(block.key), block.waitingOn.length)}
+                {more(display.allWaiting.has(block.key), full.waitingOn.length)}
               </MoreButton>
             )}
           </>
@@ -1073,7 +1126,12 @@ function EpicGroup({
         <span className={COL.updated} aria-hidden="true" data-col-slot="updated" />
       </div>
 
-      {!folded && <ul data-part={tabName}>{list()}</ul>}
+      {!folded &&
+        (tab === 'all' ? ROW_SECTIONS.filter((section) => listsOnAll(section)) : [tab]).map((section) => (
+          <ul key={section} data-part={SECTION_NAME[section]}>
+            {list(section)}
+          </ul>
+        ))}
     </section>
   )
 }
@@ -1467,11 +1525,12 @@ function TicketLine({
   onFocus,
   id,
   depth = 0,
+  below,
   children,
-}: RowProps & { id: string; depth?: number; children: ReactNode }) {
+}: RowProps & { id: string; depth?: number; below?: ReactNode; children: ReactNode }) {
   return (
     <li
-      className="relative flex items-center"
+      className="relative flex flex-wrap items-center"
       style={{ paddingLeft: depth > 0 ? `${depth * INDENT}rem` : undefined, ['--line-depth' as string]: depth }}
       data-nested={depth > 0 || undefined}
       data-depth={depth > 0 ? depth : undefined}
@@ -1495,6 +1554,7 @@ function TicketLine({
       >
         {children}
       </div>
+      {below && <div className="basis-full">{below}</div>}
     </li>
   )
 }
@@ -1539,6 +1599,7 @@ const idChars = (shown: ReturnType<typeof shownRows>) =>
   Math.max(
     0,
     ...[
+      ...shown.asked.map((entry) => entry.issue),
       ...shown.shipped,
       ...shown.inWorkLines.map((line) => line.issue),
       ...shown.ready,
@@ -1548,6 +1609,9 @@ const idChars = (shown: ReturnType<typeof shownRows>) =>
 
 /** An In progress line with a stale claim, which draws release and close. */
 const staleLine = (line: InWorkLine) => line.kind !== 'container' && line.issue.activity === 'stale'
+
+const holdsActions = (shown: ReturnType<typeof shownRows>) =>
+  shown.inWorkLines.some(staleLine) || shown.asked.some(answerable)
 
 /**
  * What the page's tree tells .work-fit-box (index.css) of its lines: the
@@ -1559,7 +1623,7 @@ const fitOf = (blocks: readonly WorkBlock[], display: WorkDisplay): CSSPropertie
   return {
     '--id-ch': Math.max(0, ...shown.map(idChars)),
     '--fit-depth': 1 + Math.max(0, ...shown.flatMap((s) => s.inWorkLines.map((line) => line.depth))),
-    '--fit-toggle': display.tab === 'shipped' ? 1 : 0,
+    '--fit-toggle': shown.some((rows) => rows.shipped.length > 0) ? 1 : 0,
   } as CSSProperties
 }
 
@@ -1614,17 +1678,66 @@ function TicketRow({
         {issue.title}
       </span>
       <Extras beside={!!actions}>{children}</Extras>
-      {actions && (
-        <span className="flex shrink-0 gap-1" onClick={(event) => event.stopPropagation()} data-stale-actions="">
-          <span
-            className="mono min-w-0 shrink text-[11.5px] w-[calc(var(--line-depth)*1.75rem+var(--line-pad)+14px+var(--line-gap)*2+var(--id-ch)*1ch-4px)]"
-            aria-hidden="true"
-            data-stale-lead=""
-          />
-          {actions}
-        </span>
-      )}
+      {actions && <RowActions>{actions}</RowActions>}
       <Columns status={status} priority={issue.priority} updated={updated} now={now} />
+    </TicketLine>
+  )
+}
+
+function RowActions({ children }: { children: ReactNode }) {
+  return (
+    <span className="flex shrink-0 gap-1" onClick={(event) => event.stopPropagation()} data-stale-actions="">
+      <span
+        className="mono min-w-0 shrink text-[11.5px] w-[calc(var(--line-depth)*1.75rem+var(--line-pad)+14px+var(--line-gap)*2+var(--id-ch)*1ch-4px)]"
+        aria-hidden="true"
+        data-stale-lead=""
+      />
+      {children}
+    </span>
+  )
+}
+
+const answerable = (entry: NeedsYouEntry) => entry.reasons.includes('human')
+
+function AskedLine({
+  entry,
+  issue,
+  now,
+  onAnswering,
+  ...row
+}: RowProps & {
+  entry: NeedsYouEntry
+  issue: Issue | undefined
+  now: number
+  onAnswering: (id: string, busy: boolean) => void
+}) {
+  const id = entry.issue.id
+  const onBusy = useCallback((busy: boolean) => onAnswering(id, busy), [onAnswering, id])
+  const answer = useAnswer({ project: entry.project, id, title: entry.issue.title, onBusy })
+  const asks = answerable(entry)
+  return (
+    <TicketLine {...row} id={id} depth={1} below={asks ? answer.below : null}>
+      <TypeGlyph type={issue?.type ?? ''} className="h-3.5 w-3.5" />
+      <LineId id={id} />
+      <span className={clsx(TITLE, 'text-ink')} title={entry.issue.title}>
+        {entry.issue.title}
+      </span>
+      <Extras beside={asks}>
+        <Assignee name={entry.issue.assignee} />
+      </Extras>
+      {asks && <RowActions>{answer.buttons}</RowActions>}
+      <Columns
+        status={
+          asks ? (
+            <StatusWord tone="var(--accent)">Asked</StatusWord>
+          ) : (
+            <StatusWord status="blocked">{statusLabel('blocked')}</StatusWord>
+          )
+        }
+        priority={entry.issue.priority}
+        updated={issue ? updatedOf(issue) : null}
+        now={now}
+      />
     </TicketLine>
   )
 }

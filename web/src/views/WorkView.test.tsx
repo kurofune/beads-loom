@@ -4,7 +4,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { api, ApiError } from '@/api/client'
-import { BUILTIN_SCHEMA, type Issue, type Project } from '@/api/types'
+import { BUILTIN_SCHEMA, type Issue, type IssueDetail, type NeedsYouEntry, type Project } from '@/api/types'
 import { ToastProvider } from '@/components/Toast'
 import { IntegrationRoots } from '@/integrations'
 import { BOARD_PAGE_SIZE } from '@/lib/board'
@@ -23,7 +23,9 @@ vi.mock('@/lib/reveal', async (original) => ({
   reveal: vi.fn(),
 }))
 vi.mock('@/views/IssueDetail', () => ({
-  IssueDetail: ({ id }: { id: string }) => <div data-sheet={id} />,
+  IssueDetail: ({ id, step }: { id: string; step?: { list?: string; at: number; total: number } }) => (
+    <div data-sheet={id} data-step-list={step?.list} data-step={step && `${step.at} of ${step.total}`} />
+  ),
 }))
 
 const project: Project = {
@@ -93,6 +95,7 @@ const PROJECT_ISSUES: Issue[] = [
 ]
 
 let root: Root | undefined
+let client: QueryClient | undefined
 let location = ''
 
 afterEach(() => {
@@ -120,19 +123,28 @@ async function renderWork(
     total = issues.length,
     projects = [project],
     reply,
-  }: { issues?: Issue[]; total?: number; projects?: Project[]; reply?: () => Promise<{ issues: Issue[]; total: number }> } = {},
+    asks = [],
+  }: {
+    issues?: Issue[]
+    total?: number
+    projects?: Project[]
+    reply?: () => Promise<{ issues: Issue[]; total: number }>
+    asks?: NeedsYouEntry[]
+  } = {},
 ): Promise<HTMLElement> {
   vi.spyOn(api, 'issues').mockImplementation(reply ?? (() => Promise.resolve({ issues, total })))
   vi.spyOn(api, 'schema').mockResolvedValue(BUILTIN_SCHEMA)
   vi.spyOn(api, 'shipped').mockResolvedValue({ tickets: [], since: null, more: false, skipped: [], reviewedAt: {}, commitsFailed: [] })
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  vi.spyOn(api, 'now').mockResolvedValue({ entries: [], needsYou: asks, skipped: [] })
+  const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  client = queries
   if (root) act(() => root?.unmount())
   const container = document.createElement('div')
   document.body.append(container)
   root = createRoot(container)
   await act(async () => {
     root?.render(
-      <QueryClientProvider client={client}>
+      <QueryClientProvider client={queries}>
         <ToastProvider>
           <IntegrationRoots>
             <MemoryRouter initialEntries={['/kas/work']}>
@@ -221,7 +233,8 @@ describe('WorkView', () => {
 
   it('lists each epic with something in the tab as a top line of one tree, then No epic, a nested epic inside its parent', async () => {
     const container = await renderWork()
-    expect(pageTab(container)).toBe('work')
+    expect(pageTab(container)).toBe('all')
+    await pickTab(container, 'work')
     expect(listedKeys(container)).toEqual(['kas-p'])
     expect(rowIds(blockEl(container, 'kas-p'), 'In progress')).toEqual(['kas-p.0.1'])
     await pickTab(container, 'ready')
@@ -243,8 +256,10 @@ describe('WorkView', () => {
     expect(line.querySelector('[data-progress]')?.getAttribute('data-progress')).toBe('1/13')
     expect(line.querySelector('[data-progress]')?.textContent).toBe('1 of 13 done')
     expect(line.querySelector('[role="progressbar"]')).not.toBeNull()
-    expect(line.querySelector('[data-epic-count]')?.textContent).toBe('1 of 13 in progress')
-    expect(line.querySelector('[data-epic-count]')?.className).toContain('w-[var(--col-count)]')
+    expect(line.querySelector('[data-epic-count]')?.textContent).toBe('12 in all')
+    await pickTab(container, 'work')
+    expect(epicLine(blockEl(container, 'kas-p')).querySelector('[data-epic-count]')?.textContent).toBe('1 of 13 in progress')
+    expect(epicLine(blockEl(container, 'kas-p')).querySelector('[data-epic-count]')?.className).toContain('w-[var(--col-count)]')
 
     await pickTab(container, 'ready')
     expect(epicLine(blockEl(container, 'kas-p')).querySelector('[data-epic-count]')?.textContent).toBe('7 ready')
@@ -264,6 +279,8 @@ describe('WorkView', () => {
     expect(container.querySelectorAll('[data-scroll="work"] [role="tablist"]')).toHaveLength(1)
     expect(container.querySelector('section[data-block] [role="tablist"], section[data-block] [role="tab"]')).toBeNull()
     expect(tabText(container)).toEqual([
+      'all: 14All',
+      'asked: 0Asked of you',
       'shipped: 0Shipped',
       'work: 1In progress, 0 active',
       'ready: 8Ready next',
@@ -276,6 +293,7 @@ describe('WorkView', () => {
     const container = await renderWork()
     expect(tabEl(container, 'shipped').style.flex).toBe('0 1 0px')
     expect(tabEl(container, 'ready').style.flex).toBe('8 1 0px')
+    expect(tabEl(container, 'all').style.flex).toBe('0 1 0px')
     // A floor never wider than the page, so a narrow window does not scroll sideways.
     expect(tabEl(container, 'shipped').style.minWidth).toBe('min(7rem, 100%)')
     expect(tabEl(container, 'work').style.minWidth).toBe('min(11.5rem, 100%)')
@@ -296,16 +314,16 @@ describe('WorkView', () => {
     ])
   })
 
-  it('opens on In progress, else Ready next, else Waiting on, by what the whole page holds', async () => {
+  it('opens on All when the owner has picked no tab for the project, whatever the page holds', async () => {
     const docs = PROJECT_ISSUES.filter((i) => i.id.startsWith('kas-d'))
-    const ready = await renderWork({ issues: [...docs, issue({ id: 'kas-loose', title: 'Loose end' })] })
-    expect(pageTab(ready)).toBe('ready')
-    expect(listedKeys(ready)).toEqual([''])
+    const loose = await renderWork({ issues: [...docs, issue({ id: 'kas-loose', title: 'Loose end' })] })
+    expect(pageTab(loose)).toBe('all')
+    expect(rowIds(blockEl(loose, ''), 'Ready next')).toEqual(['kas-loose'])
+    expect(rowIds(blockEl(loose, 'kas-d'), 'Waiting on')).toHaveLength(1)
     const waiting = await renderWork({ issues: docs })
-    expect(pageTab(waiting)).toBe('waiting')
+    expect(pageTab(waiting)).toBe('all')
     expect(listedKeys(waiting)).toEqual(['kas-d'])
   })
-
   it('keeps the owner’s one pick for the page, for the project', async () => {
     const container = await renderWork()
     await pickTab(container, 'ready')
@@ -321,10 +339,10 @@ describe('WorkView', () => {
     expect(rowIds(blockEl(again, 'kas-p'), 'Ready next')).toHaveLength(5)
   })
 
-  it('opens by the rule when storage holds an old pick per epic, and the next pick replaces it', async () => {
+  it('opens on All when storage holds an old pick per epic, and the next pick replaces it', async () => {
     sessionStorage.setItem('loom:work:tabs:kas', JSON.stringify({ 'kas-p': 'ready', 'kas-d': 'waiting' }))
     const container = await renderWork()
-    expect(pageTab(container)).toBe('work')
+    expect(pageTab(container)).toBe('all')
     expect(rowIds(blockEl(container, 'kas-p'), 'In progress')).toEqual(['kas-p.0.1'])
     await pickTab(container, 'waiting')
     expect(JSON.parse(sessionStorage.getItem('loom:work:tabs:kas') ?? 'null')).toBe('waiting')
@@ -345,28 +363,45 @@ describe('WorkView', () => {
     const container = await renderWork()
     const list = container.querySelector('[data-scroll="work"] [role="tablist"]') as HTMLElement
     expect(list.getAttribute('aria-label')).toBe('Beads by status')
-    const work = tabEl(container, 'work')
+    const all = tabEl(container, 'all')
     const panel = container.querySelector('[role="tabpanel"]') as HTMLElement
-    expect(work.getAttribute('aria-controls')).toBe(panel.id)
-    expect(panel.getAttribute('aria-labelledby')).toBe(work.id)
-    expect([...list.querySelectorAll('[role="tab"]')].map((t) => t.getAttribute('tabindex'))).toEqual(['-1', '0', '-1', '-1'])
+    expect(all.getAttribute('aria-controls')).toBe(panel.id)
+    expect(panel.getAttribute('aria-labelledby')).toBe(all.id)
+    expect([...list.querySelectorAll('[role="tab"]')].map((t) => t.getAttribute('data-tab'))).toEqual([
+      'all',
+      'asked',
+      'shipped',
+      'work',
+      'ready',
+      'waiting',
+    ])
+    expect([...list.querySelectorAll('[role="tab"]')].map((t) => t.getAttribute('tabindex'))).toEqual([
+      '0',
+      '-1',
+      '-1',
+      '-1',
+      '-1',
+      '-1',
+    ])
 
     const key = async (k: string) =>
       act(async () => {
         ;(document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }))
       })
-    work.focus()
+    all.focus()
     await key('ArrowRight')
-    expect(document.activeElement).toBe(tabEl(container, 'ready'))
-    expect(pageTab(container)).toBe('ready')
-    await key('ArrowRight')
-    await key('ArrowRight')
-    expect(document.activeElement).toBe(tabEl(container, 'shipped'))
+    expect(document.activeElement).toBe(tabEl(container, 'asked'))
+    expect(pageTab(container)).toBe('asked')
+    await key('ArrowLeft')
+    expect(document.activeElement).toBe(tabEl(container, 'all'))
     await key('ArrowLeft')
     expect(document.activeElement).toBe(tabEl(container, 'waiting'))
     expect(rowIds(blockEl(container, 'kas-p'), 'Waiting on')).toEqual(['kas-p.1', 'kas-w', 'kas-x'])
+    await key('ArrowRight')
+    expect(document.activeElement).toBe(tabEl(container, 'all'))
+    await key('End')
     await key('Home')
-    expect(pageTab(container)).toBe('shipped')
+    expect(pageTab(container)).toBe('all')
     await key('End')
     expect(pageTab(container)).toBe('waiting')
     expect(tabEl(container, 'waiting').getAttribute('tabindex')).toBe('0')
@@ -374,13 +409,13 @@ describe('WorkView', () => {
 
   it('marks the chosen tab by more than colour: its name in bold and a bar under it', async () => {
     const container = await renderWork()
-    const work = tabEl(container, 'work')
+    const all = tabEl(container, 'all')
     const ready = tabEl(container, 'ready')
-    expect(work.className).toContain('shadow-[inset_0_-2px_0_var(--text)]')
+    expect(all.className).toContain('shadow-[inset_0_-2px_0_var(--text)]')
     expect(ready.className).not.toContain('shadow-[inset')
-    expect(work.lastElementChild?.className).toContain('font-semibold')
+    expect(all.lastElementChild?.className).toContain('font-semibold')
     expect(ready.lastElementChild?.className).not.toContain('font-semibold')
-    expect(work.className).toContain('focus-visible:ring-2')
+    expect(all.className).toContain('focus-visible:ring-2')
   })
 
   it('names each epic as a group of the tree, with no border, box or panel round it', async () => {
@@ -487,7 +522,6 @@ describe('WorkView', () => {
         issue({ id: 'kas-gate', title: 'Real pilot run', status: 'in_progress', ready: false }),
       ],
     })
-    expect(pageTab(container)).toBe('work')
     await pickTab(container, 'waiting')
     const [line] = blockEl(container, 'kas-g').querySelectorAll('[data-part="Waiting on"] [data-row]')
     expect(line?.getAttribute('data-row')).toBe('kas-gate')
@@ -505,7 +539,6 @@ describe('WorkView', () => {
         issue({ id: 'kas-ok', title: 'Owner approval' }),
       ],
     })
-    expect(pageTab(container)).toBe('ready')
     await pickTab(container, 'waiting')
     const release = blockEl(container, 'kas-r')
     expect(release.hasAttribute('data-folded')).toBe(false)
@@ -529,7 +562,6 @@ describe('WorkView', () => {
     })
     const keys = [...container.querySelectorAll('section[data-block]')].map((s) => s.getAttribute('data-block'))
     expect(keys).toEqual([''])
-    expect(pageTab(container)).toBe('ready')
     expect(rowIds(blockEl(container, ''), 'Ready next')).toEqual(['kas-old.1.1'])
   })
 
@@ -550,6 +582,7 @@ describe('WorkView', () => {
 
   it('walks the rows on show across epics with j and k, and Enter opens the focused one', async () => {
     const container = await renderWork()
+    await pickTab(container, 'work')
     await press('j')
     expect(focusedRow(container)).toBe('kas-p.0.1')
     await press('j')
@@ -627,7 +660,7 @@ describe('WorkView', () => {
     })
     const block = blockEl(container, 'kas-c')
     expect(block.hasAttribute('data-folded')).toBe(false)
-    expect(pageTab(container)).toBe('work')
+    await pickTab(container, 'work')
     expect(tabEl(container, 'work').getAttribute('data-count')).toBe('1')
     expect(block.querySelector('[data-empty-tab]')).toBeNull()
     const lines = [...block.querySelectorAll('[data-parent-line]')]
@@ -947,6 +980,7 @@ describe('WorkView in work by activity (lm-gqp)', () => {
       working('kas-e.6.1.1', 'active', 0.1, { ...under('kas-e.6.1'), priority: 0 }),
     ]
     const container = await renderWork({ issues })
+    await pickTab(container, 'work')
     const fold = (id: string) =>
       blockEl(container, 'kas-e').querySelector(`[data-container="${id}"] [data-parent-fold]`) as HTMLButtonElement
     expect(fold('kas-e.6').getAttribute('aria-expanded')).toBe('true')
@@ -1249,5 +1283,108 @@ describe('Work tree columns (lm-tpe2)', () => {
     await act(async () => button(stale.closest('li') as HTMLElement, 'release').click())
     expect(location).toBe('/kas/work')
     expect(document.querySelector('[role="dialog"][aria-label="Release kas-e.1?"]')).not.toBeNull()
+  })
+})
+
+describe('WorkView: All and Asked of you', () => {
+  const ask = (id: string, reasons: NeedsYouEntry['reasons'] = ['human']): NeedsYouEntry => ({
+    project: 'kas',
+    issue: { id, title: `Ask ${id}`, status: 'open', priority: 1, ready: true, assignee: '', startedAt: null },
+    reasons,
+    since: '2026-08-09T00:00:00Z',
+  })
+  const parts = (container: HTMLElement, key: string) =>
+    [...blockEl(container, key).querySelectorAll('[data-part]')].map((p) => p.getAttribute('data-part'))
+  const askedLine = (container: HTMLElement, id: string) =>
+    (container.querySelector(`[data-part="Asked of you"] [data-row="${id}"]`)?.closest('li') as HTMLElement | null) ?? null
+  const field = (line: HTMLElement | null) => line?.querySelector<HTMLTextAreaElement>('textarea') ?? null
+  function type(into: HTMLTextAreaElement, text: string) {
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+    act(() => {
+      setter.call(into, text)
+      into.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  }
+
+  it('lists on All every section of each epic that has rows, in tab order, and counts the asks', async () => {
+    const container = await renderWork({ asks: [ask('kas-p.2')] })
+    expect(pageTab(container)).toBe('all')
+    expect(parts(container, 'kas-p')).toEqual(['Asked of you', 'In progress', 'Ready next', 'Waiting on'])
+    expect(parts(container, 'kas-d')).toEqual(['Waiting on'])
+    expect(tabEl(container, 'asked').getAttribute('data-count')).toBe('1')
+    expect(tabEl(container, 'all').getAttribute('data-count')).toBe('14')
+  })
+
+  it('walks every row on All with j and k, and the sheet opened there steps across sections', async () => {
+    const container = await renderWork()
+    const walked = [...container.querySelectorAll<HTMLElement>('[role="tabpanel"] [data-row-key]')]
+    const sectionOf = (el: HTMLElement | undefined) => el?.closest('[data-part]')?.getAttribute('data-part')
+    expect(sectionOf(walked[0])).toBe('In progress')
+    expect(sectionOf(walked[1])).toBe('Ready next')
+    await press('j')
+    expect(focusedRow(container)).toBe(walked[0]?.getAttribute('data-row'))
+    await press('j')
+    expect(focusedRow(container)).toBe(walked[1]?.getAttribute('data-row'))
+    await press('k')
+    await press('Enter')
+    expect(location).toBe(`/kas/work/issue/${walked[0]?.getAttribute('data-row')}`)
+    const sheet = () => container.querySelector('[data-sheet]')
+    const position = () => sheet()?.getAttribute('data-step')
+    expect(sheet()?.getAttribute('data-step-list')).toBe('All')
+    expect(position()).toBe(`1 of ${walked.length}`)
+    await press('j')
+    expect(location).toBe(`/kas/work/issue/${walked[1]?.getAttribute('data-row')}`)
+    expect(position()).toBe(`2 of ${walked.length}`)
+  })
+
+  it('lists each ask under its epic: one for a person reads Asked with Reply and Dismiss, one held blocked neither', async () => {
+    const container = await renderWork({ asks: [ask('kas-p.2'), ask('kas-loose', ['blocked'])] })
+    await pickTab(container, 'asked')
+    expect(listedKeys(container)).toEqual(['kas-p', ''])
+    const person = askedLine(container, 'kas-p.2')!
+    expect(person.querySelector('[data-col="status"]')?.textContent).toContain('Asked')
+    expect(person.querySelector('[aria-label="Reply kas-p.2"]')).not.toBeNull()
+    expect(person.querySelector('[aria-label="Dismiss kas-p.2"]')).not.toBeNull()
+    expect(person.querySelector('[data-stale-actions] [data-answer-action="reply"]')).not.toBeNull()
+    const blocked = askedLine(container, 'kas-loose')!
+    expect(blocked.querySelector('[data-col="status"]')?.textContent).toContain('Blocked')
+    expect(blocked.querySelector('[data-answer-action]')).toBeNull()
+    expect(container.querySelector('.work-fit')?.hasAttribute('data-fit-stale')).toBe(true)
+  })
+
+  it('sends a reply through respond, holds the reply box through a refetch, then drops the ask', async () => {
+    const respond = vi.spyOn(api, 'respondHuman').mockResolvedValue({ id: 'kas-p.2' } as IssueDetail)
+    const container = await renderWork({ asks: [ask('kas-p.2')] })
+    await pickTab(container, 'asked')
+    await act(async () => (askedLine(container, 'kas-p.2')!.querySelector('[aria-label="Reply kas-p.2"]') as HTMLElement).click())
+    type(field(askedLine(container, 'kas-p.2'))!, 'Ship it behind a flag.')
+    const reads = vi.mocked(api.now).mock.calls.length
+    await act(async () => {
+      await client?.invalidateQueries()
+    })
+    await settle()
+    expect(vi.mocked(api.now).mock.calls.length).toBe(reads)
+    expect(field(askedLine(container, 'kas-p.2'))?.value).toBe('Ship it behind a flag.')
+    await press('j')
+    expect(focusedRow(container)).toBeUndefined()
+
+    vi.mocked(api.now).mockResolvedValue({ entries: [], needsYou: [], skipped: [] })
+    await act(async () => button(askedLine(container, 'kas-p.2')!, 'Send').click())
+    await settle()
+    expect(respond).toHaveBeenCalledWith('kas', 'kas-p.2', 'Ship it behind a flag.')
+    expect(askedLine(container, 'kas-p.2')).toBeNull()
+    expect(tabEl(container, 'asked').getAttribute('data-count')).toBe('0')
+  })
+
+  it('dismisses an ask only after one confirmation, through dismiss', async () => {
+    const dismiss = vi.spyOn(api, 'dismissHuman').mockResolvedValue({ id: 'kas-p.2' } as IssueDetail)
+    const container = await renderWork({ asks: [ask('kas-p.2')] })
+    await pickTab(container, 'asked')
+    await act(async () => (askedLine(container, 'kas-p.2')!.querySelector('[aria-label="Dismiss kas-p.2"]') as HTMLElement).click())
+    expect(dismiss).not.toHaveBeenCalled()
+    const confirm = document.querySelector<HTMLElement>('[role="dialog"] [data-dismiss-confirm]')!
+    await act(async () => confirm.click())
+    await settle()
+    expect(dismiss).toHaveBeenCalledWith('kas', 'kas-p.2')
   })
 })

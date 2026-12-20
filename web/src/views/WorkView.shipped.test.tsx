@@ -208,6 +208,7 @@ async function render(
   vi.spyOn(api, 'issues').mockResolvedValue({ issues, total: issues.length })
   vi.spyOn(api, 'schema').mockImplementation(schema)
   vi.spyOn(api, 'issueCommits').mockResolvedValue({ available: true, commits: [] })
+  vi.spyOn(api, 'now').mockResolvedValue({ entries: [], needsYou: [], skipped: [] })
   vi.spyOn(api, 'shipped').mockImplementation(
     typeof shipped === 'function' ? shipped : () => Promise.resolve(answer(shipped)),
   )
@@ -303,9 +304,9 @@ describe('Work: Shipped', () => {
     expect(api.shipped).toHaveBeenCalledWith(hoursAgo(3), 'kas', true)
   })
 
-  it('opens the page on Shipped while anything shipped is unreviewed, each epic’s newest first', async () => {
+  it('lists on Shipped each epic’s shipped work, newest first', async () => {
     const container = await render()
-    expect(pageTab(container)).toBe('shipped')
+    await click(tabOf(container, 'shipped'))
     expect(blockKeys(container)).toEqual(['kas-d', 'kas-p'])
     const pilot = blockEl(container, 'kas-p')
     expect(parts(pilot)).toEqual(['Shipped'])
@@ -322,56 +323,20 @@ describe('Work: Shipped', () => {
     expect(shippedIds(blockEl(container, 'kas-p'))).toEqual([])
   })
 
-  it('opens on In progress, not Shipped, when everything shipped closed before the review mark', async () => {
-    const container = await render(() =>
-      Promise.resolve(answer(SHIPPED, { reviewedAt: { kas: hoursAgo(0.25) } })),
-    )
-    expect(pageTab(container)).toBe('work')
-    expect(tabOf(container, 'shipped').getAttribute('data-count')).toBe('4')
-  })
-
-  it('opens on Shipped when one epic’s closure is unreviewed, though the rest of what shipped is', async () => {
-    const container = await render(() =>
-      Promise.resolve(answer(SHIPPED, { reviewedAt: { kas: hoursAgo(0.75) } })),
-    )
-    expect(pageTab(container)).toBe('shipped')
-  })
-
-  it('keeps the page on the tab it opened on when a refetch brings a new closure', async () => {
+  it('stays on All when a refetch brings a new closure', async () => {
     let tickets: ShippedTicket[] = []
     const container = await render(() => Promise.resolve(answer(tickets)))
-    expect(pageTab(container)).toBe('work')
+    expect(pageTab(container)).toBe('all')
     tickets = [ticket('kas-p.9', 0.1, 'kas-p')]
     await act(async () => {
       await client?.invalidateQueries()
     })
     await settle()
     expect(tabOf(container, 'shipped').getAttribute('data-count')).toBe('1')
-    expect(pageTab(container)).toBe('work')
+    expect(pageTab(container)).toBe('all')
   })
 
-  it('opens on Shipped once a failed first read of what shipped succeeds on Retry', async () => {
-    let fail = true
-    const container = await render(() => (fail ? Promise.reject(new Error('boom')) : Promise.resolve(answer(SHIPPED))))
-    expect(pageTab(container)).toBe('work')
-    fail = false
-    await click(buttonIn(work(container), 'Retry') as HTMLElement)
-    expect(pageTab(container)).toBe('shipped')
-  })
-
-  it('keeps no opening tab while the server skipped what shipped here, and opens on Shipped once it reads', async () => {
-    let skipped = ['kas']
-    const container = await render(() => Promise.resolve(answer(skipped.length ? [] : SHIPPED, { skipped })))
-    expect(pageTab(container)).toBe('work')
-    skipped = []
-    await act(async () => {
-      await client?.invalidateQueries()
-    })
-    await settle()
-    expect(pageTab(container)).toBe('shipped')
-  })
-
-  it('keeps no opening tab while the schema read has failed, and opens on In progress once it reveals a custom working status', async () => {
+  it('counts a custom working status In progress once a failed schema read succeeds', async () => {
     const issues = [
       issue({ id: 'kas-p', title: 'Pilot', type: 'epic', priority: 1 }),
       issue({ id: 'kas-p.1', ...under('kas-p'), status: 'reviewing', ready: false }),
@@ -387,14 +352,13 @@ describe('Work: Shipped', () => {
       schema: () => (fail ? Promise.reject(new Error('boom')) : Promise.resolve(custom)),
     })
     expect(client?.getQueryState(['schema', 'kas'])?.status).toBe('error')
-    expect(pageTab(container)).toBe('ready')
+    expect(tabOf(container, 'work').getAttribute('data-count')).toBe('0')
     fail = false
     await act(async () => {
       await client?.refetchQueries({ queryKey: ['schema', 'kas'] })
     })
     await settle()
     expect(tabOf(container, 'work').getAttribute('data-count')).toBe('1')
-    expect(pageTab(container)).toBe('work')
   })
 
   it('keeps the owner’s pick of a tab over the Shipped rule', async () => {
@@ -404,11 +368,10 @@ describe('Work: Shipped', () => {
     expect(blockKeys(container)).toEqual(['kas-p', ''])
   })
 
-  it('opens by the Shipped rule over an old pick per epic left in storage', async () => {
+  it('opens on All over an old pick per epic left in storage', async () => {
     sessionStorage.setItem('loom:work:tabs:kas', JSON.stringify({ 'kas-p': 'ready' }))
     const container = await render()
-    expect(pageTab(container)).toBe('shipped')
-    expect(blockKeys(container)).toEqual(['kas-d', 'kas-p'])
+    expect(pageTab(container)).toBe('all')
   })
 
   it('draws Now’s Shipped row: close reason, commits, no-commits warning, follow-ups, and it expands', async () => {
@@ -497,6 +460,7 @@ describe('Work: Shipped', () => {
 
   it('leads with No epic when the shipped work has no epic, and never says in 0 epics', async () => {
     const container = await render([ticket('kas-x', 1, null), ticket('kas-y', 2, null, { commits: 0 })])
+    await click(tabOf(container, 'shipped'))
     expect(blockKeys(container)).toEqual([''])
     expect(shippedIds(blockEl(container, ''))).toEqual(['kas-x', 'kas-y'])
     expect(blockEl(container, '').querySelector('[data-epic-count]')?.textContent).toBe('2 shipped')
@@ -537,6 +501,7 @@ describe('Work: Shipped', () => {
   it('keeps the no-commits count a button at zero: it filters to the empty result and clears again', async () => {
     const container = await render(SHIPPED.map((t) => ({ ...t, commits: 3 })))
     const toggle = () => work(container).querySelector<HTMLButtonElement>('button[data-no-commits]') as HTMLButtonElement
+    await click(tabOf(container, 'shipped'))
     expect(toggle().textContent).toBe('0 with no commits')
 
     await click(toggle())
@@ -556,6 +521,7 @@ describe('Work: Shipped', () => {
       id === 'kas-far' ? Promise.resolve(detail(FAR)) : Promise.reject(new ApiError('not found', 404)),
     )
     const container = await render([ticket('kas-far.1', 0.2, 'kas-far', { commits: 0 })])
+    await click(tabOf(container, 'shipped'))
     expect(api.issue).toHaveBeenCalledWith('kas', 'kas-far')
     await settle()
     expect(blockKeys(container)).toEqual(['kas-far'])
@@ -690,6 +656,7 @@ describe('Work: Shipped', () => {
   it('filters the view to the tickets with no commits, and clears on a second click', async () => {
     const container = await render()
     const toggle = () => work(container).querySelector<HTMLButtonElement>('button[data-no-commits]') as HTMLButtonElement
+    await click(tabOf(container, 'shipped'))
     expect(toggle().textContent).toBe('2 with no commits')
     expect(toggle().getAttribute('aria-pressed')).toBe('false')
 
@@ -879,6 +846,7 @@ describe('Work: stepping through Shipped in the sheet', () => {
 
   it('shows the place in the list and steps across blocks with j, k and the buttons, the sheet staying open', async () => {
     const container = await render()
+    await click(tabOf(container, 'shipped'))
     await click(shippedRow(container, 'kas-d.0'))
     expect(location).toBe('/kas/work/issue/kas-d.0')
     expect(position(container)).toBe('1 of 4')
@@ -957,6 +925,7 @@ describe('Work: stepping through Shipped in the sheet', () => {
       issue({ id: 'kas-p.4', ...under('kas-p'), priority: 1 }),
     ]
     const container = await render([], { issues })
+    await click(tabOf(container, 'work'))
     await click(work(container).querySelector<HTMLElement>('[data-row="kas-p.1"]')!)
     expect(position(container)).toBe('1 of 2')
     expect(stepButton(container, 'Previous shipped bead')?.disabled).toBe(true)
@@ -983,7 +952,7 @@ describe('Work: stepping through Shipped in the sheet', () => {
       issue({ id: 'kas-gate', title: 'Gate', status: 'blocked', ready: false }),
     ]
     const container = await render([], { issues })
-    expect(pageTab(container)).toBe('waiting')
+    await click(tabOf(container, 'waiting'))
     await click(blockEl(container, 'kas-b').querySelector<HTMLElement>('[data-row="kas-gate"]')!)
     expect(position(container)).toBe('2 of 2')
     expect(stepButton(container, 'Next shipped bead')?.disabled).toBe(true)

@@ -1,12 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
-import { BUILTIN_SCHEMA, type Issue, type IssueDetail, type ShippedTicket } from '@/api/types'
+import { BUILTIN_SCHEMA, type Issue, type IssueDetail, type NeedsYouEntry, type ShippedTicket } from '@/api/types'
 import { sortFor } from './ordering'
 import { workingStatuses } from './stale'
 import {
   assignBlocks,
   buildWorkBlocks,
   chosenTab,
-  hasUnreviewed,
   holdsLines,
   inWorkLines,
   isFolded,
@@ -20,7 +19,6 @@ import {
   readyNext,
   SHIPPED_SHOWN,
   shippedEpic,
-  openingTab,
   pageCounts,
   shownRows,
   startsCollapsed,
@@ -215,7 +213,6 @@ describe('waitingOn', () => {
     expect(block?.blocked).toBe(1)
     expect(block?.waitingOn).toEqual([{ id: 'approval', title: 'Approval', type: 'task', status: 'open', waiting: 1 }])
     expect(block && startsCollapsed(block)).toBe(false)
-    expect(block && openingTab([block], null)).toBe('waiting')
   })
 
   it('counts only open tickets waiting on a dependency', () => {
@@ -341,7 +338,6 @@ describe('the collapsed rule', () => {
     expect(block?.inWorkLines.map((l) => [l.kind, l.issue.id])).toEqual([['container', 'E.1']])
     expect(block && tabCounts(block, {}).work).toBe(1)
     expect(block && startsCollapsed(block)).toBe(false)
-    expect(block && openingTab([block], null)).toBe('work')
   })
 
   it("lets the owner's choice override the default either way", () => {
@@ -614,7 +610,7 @@ describe('shipped work in the blocks', () => {
     ])
     const open: WorkDisplay = {
       folded: () => false,
-      tab: openingTab(blocks, null),
+      tab: 'shipped',
       allReady: new Set(),
       allWaiting: new Set(),
     }
@@ -1005,66 +1001,21 @@ describe('the status tabs', () => {
   function working(id: string, activity: 'active' | 'quiet', values: Partial<Issue> = {}) {
     return issue({ id, status: 'in_progress', ready: false, activity, ...values })
   }
-  const at = (hours: number) => new Date(T0 - hours * 3_600_000).toISOString()
   const epicBlock = (shipped: ShippedTicket[] = [], issues = list) =>
     buildWorkBlocks(issues, WORKING, shipped).find((b) => b.key === 'E') as WorkBlock
 
   it('counts each tab: shipped, rows in progress, ready next and blockers waited on', () => {
     const b = epicBlock([shippedTicket('E.9', 2, 'E'), shippedTicket('E.8', 3, 'E', { commits: 0 })])
-    expect(tabCounts(b, {})).toEqual({ shipped: 2, work: 2, ready: 1, waiting: 1 })
+    expect(tabCounts(b, {})).toEqual({ all: 6, asked: 0, shipped: 2, work: 2, ready: 1, waiting: 1 })
     expect(tabCounts(b, { noCommitsOnly: true }).shipped).toBe(1)
   })
 
-  it('opens on Shipped while something shipped after the review mark, or with no mark at all', () => {
-    const b = epicBlock([shippedTicket('E.9', 2, 'E')])
-    expect(hasUnreviewed(b, null)).toBe(true)
-    expect(openingTab([b], null)).toBe('shipped')
-    expect(openingTab([b], at(3))).toBe('shipped')
-    expect(hasUnreviewed(b, at(2))).toBe(false)
-    expect(openingTab([b], at(1))).toBe('work')
-  })
-
-  it('else opens on the first of In progress, Ready next and Waiting on with rows', () => {
-    expect(openingTab([epicBlock()], null)).toBe('work')
-    const noWork = list.filter((i) => !i.id.startsWith('E.1') && !i.id.startsWith('E.2'))
-    expect(openingTab([epicBlock([], noWork)], null)).toBe('ready')
-    const onlyWaiting = noWork.filter((i) => i.id !== 'E.3')
-    expect(openingTab([epicBlock([], onlyWaiting)], null)).toBe('waiting')
-  })
-
-  it('opens on reviewed shipped work rather than an empty tab, else on Waiting on', () => {
-    const bare = [issue({ id: 'E', type: 'epic' }), issue({ id: 'E.1', ...under('E'), status: 'closed', ready: false })]
-    expect(openingTab([epicBlock([shippedTicket('E.1', 5, 'E')], bare)], at(1))).toBe('shipped')
-    expect(openingTab([epicBlock([], bare)], null)).toBe('waiting')
-    expect(openingTab([], null)).toBe('waiting')
-  })
-
-  it('applies the rule to the page’s sums: one block’s unreviewed shipping opens the page on Shipped', () => {
-    const page = [
-      issue({ id: 'S', type: 'epic' }),
-      issue({ id: 'S.1', ...under('S'), status: 'closed', ready: false }),
-      ...list,
-    ]
-    const blocks = buildWorkBlocks(page, WORKING, [shippedTicket('S.1', 2, 'S')])
-    expect(openingTab(blocks, null)).toBe('shipped')
-    expect(openingTab(blocks, at(1))).toBe('work')
-    const quiet = buildWorkBlocks(
-      [
-        issue({ id: 'R', type: 'epic' }),
-        issue({ id: 'R.1', ...under('R') }),
-        issue({ id: 'W', type: 'epic', ...blockedBy('gate') }),
-      ],
-      WORKING,
-    )
-    expect(openingTab(quiet, null)).toBe('ready')
-  })
-
-  it('takes the owner’s one pick for the page over the rule, and ignores a stored value that is no tab', () => {
-    const blocks = [epicBlock([shippedTicket('E.9', 2, 'E')])]
-    expect(chosenTab('ready', blocks, null)).toBe('ready')
-    expect(chosenTab(null, blocks, null)).toBe('shipped')
-    expect(chosenTab('nonsense', blocks, null)).toBe('shipped')
-    expect(chosenTab({ E: 'ready' }, blocks, null)).toBe('shipped')
+  it('takes the owner’s one pick for the page, else All, and ignores a stored value that is no tab', () => {
+    expect(chosenTab('ready')).toBe('ready')
+    expect(chosenTab('asked')).toBe('asked')
+    expect(chosenTab(null)).toBe('all')
+    expect(chosenTab('nonsense')).toBe('all')
+    expect(chosenTab({ E: 'ready' })).toBe('all')
   })
 
   it('sums each tab over every block on the page, No epic included', () => {
@@ -1076,7 +1027,7 @@ describe('the status tabs', () => {
     expect(keys(blocks)).toEqual(['E', NO_EPIC])
     // gate is in progress with no epic, so the page holds four in progress, two of them active.
     expect(pageCounts(blocks, {})).toEqual({
-      counts: { shipped: 2, work: 4, ready: 2, waiting: 1 },
+      counts: { all: 9, asked: 0, shipped: 2, work: 4, ready: 2, waiting: 1 },
       active: 2,
       blocked: 1,
     })
@@ -1106,5 +1057,60 @@ describe('the status tabs', () => {
     expect(walkOrder([b], on('work')).map((r) => r.id)).toEqual(['E.1', 'E.2'])
     expect(walkOrder([b], on('ready')).map((r) => r.id)).toEqual(['E.3'])
     expect(walkOrder([b], on('waiting')).map((r) => r.id)).toEqual(['gate'])
+  })
+
+  const ask = (id: string, reasons: NeedsYouEntry['reasons'] = ['human']): NeedsYouEntry => ({
+    project: 'p',
+    issue: { id, title: id, status: 'open', priority: 1, ready: true, assignee: '', startedAt: null },
+    reasons,
+    since: '2026-08-09T00:00:00Z',
+  })
+
+  it('places each ask under its epic, the epic’s own included, and one beyond the page under No epic', () => {
+    const blocks = buildWorkBlocks(list, WORKING, [], [], [ask('E.3'), ask('E'), ask('elsewhere'), ask('gate')])
+    const asked = (key: string) => blocks.find((b) => b.key === key)?.asked.map((e) => e.issue.id)
+    expect(asked('E')).toEqual(['E.3', 'E'])
+    expect(asked(NO_EPIC)).toEqual(['elsewhere', 'gate'])
+    expect(tabCounts(blocks.find((b) => b.key === 'E') as WorkBlock, {}).asked).toBe(2)
+  })
+
+  it('lists every section on All, in tab order, each under its own limit, and walks them in that order', () => {
+    const many = [...list, ...Array.from({ length: 7 }, (_, i) => issue({ id: `E.r${i}`, ...under('E') }))]
+    const shipped = Array.from({ length: 7 }, (_, i) => shippedTicket(`E.s${i}`, i + 1, 'E'))
+    const [b] = buildWorkBlocks(many, WORKING, shipped, [], [ask('E.3')])
+    const all: WorkDisplay = { folded: () => false, tab: 'all', allReady: new Set(), allWaiting: new Set() }
+    const shown = shownRows(b as WorkBlock, all)
+    expect(ids(shown.asked.map((e) => e.issue))).toEqual(['E.3'])
+    expect(shown.shipped).toHaveLength(5)
+    expect(ids(shown.inWork)).toEqual(['E.1', 'E.2'])
+    expect(shown.ready).toHaveLength(5)
+    expect(ids(shown.waitingOn)).toEqual(['gate'])
+    expect(shownRows(b as WorkBlock, { ...all, allReady: new Set(['E']), allShipped: new Set(['E']) }).ready).toHaveLength(7)
+    const sections = walkOrder([b as WorkBlock], all).map((r) => r.section)
+    expect([...new Set(sections)]).toEqual(['asked', 'shipped', 'work', 'ready', 'waiting'])
+    expect(sections).toHaveLength(1 + 5 + 2 + 5 + 1)
+    expect(tabCounts(b as WorkBlock, {}).all).toBe(1 + 7 + 2 + 7 + 1)
+  })
+
+  it('shows a bead once on All: a blocker in progress is not drawn again under Waiting on, nor counted twice', () => {
+    const page = [
+      issue({ id: 'E', type: 'epic' }),
+      working('E.1', 'active', under('E')),
+      issue({ id: 'E.4', ...under('E'), ...blockedBy('E.1') }),
+    ]
+    const [b] = buildWorkBlocks(page, WORKING)
+    const all: WorkDisplay = { folded: () => false, tab: 'all', allReady: new Set(), allWaiting: new Set() }
+    expect(ids(b!.waitingOn)).toEqual(['E.1'])
+    expect(walkOrder([b!], all).map((r) => [r.section, r.id])).toEqual([['work', 'E.1']])
+    expect(tabCounts(b!, {})).toMatchObject({ all: 1, work: 1, waiting: 1 })
+    expect(walkOrder([b!], { ...all, tab: 'waiting' }).map((r) => r.id)).toEqual(['E.1'])
+  })
+
+  it('lists on All every block with anything in it, and none while folded', () => {
+    const page = [...list, issue({ id: 'R', type: 'epic' }), issue({ id: 'R.1', ...under('R') })]
+    const blocks = buildWorkBlocks(page, WORKING, [], [], [ask('loose')])
+    const all: WorkDisplay = { folded: () => false, tab: 'all', allReady: new Set(), allWaiting: new Set() }
+    expect(keys(listedBlocks(blocks, all))).toEqual(['E', 'R', NO_EPIC])
+    expect(walkOrder(blocks, { ...all, folded: () => true })).toEqual([])
   })
 })

@@ -6,8 +6,10 @@
 
 ## Product
 
-- A project opens on **Work**: one tab set for the page (Shipped, In progress,
-  Ready next, Waiting on, each with its count) above one tree. Each epic is a
+- A project opens on **Work**: one tab set for the page (All, Asked of you,
+  Shipped, In progress, Ready next, Waiting on, each with its count) above one
+  tree. It opens on All, then on the last tab picked; on All a bead shows once.
+  Asked of you rows carry Reply and Dismiss. Each epic is a
   top line of the tree, with no box around it; parent lines carry a type icon
   and lines show nesting. Four columns: Bead, Status, Priority, Updated.
   Shipped counts from the review mark. Its Epics table link opens
@@ -69,7 +71,7 @@
 Next: epic loom-hqhz, Work and Now as one screen (design confirmed by Nate,
 20 Dec): one shared tab bar, All · Asked of you · Shipped · In progress ·
 Ready next · Waiting on, above one tree (Work: epics as top lines; Now:
-projects as top lines). loom-hqhz.1 (Work) first, then loom-hqhz.2 (Now).
+projects as top lines). loom-hqhz.1 (Work) shipped; loom-hqhz.2 (Now) next.
 
 ## Stop conditions
 

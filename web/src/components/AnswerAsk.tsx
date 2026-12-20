@@ -42,6 +42,35 @@ export function AnswerableRow({
   onBusy: (busy: boolean) => void
   children: ReactNode
 }) {
+  const answer = useAnswer({ project, id, title, onBusy })
+  return (
+    <div data-answerable={id}>
+      <div className="flex items-center gap-1">
+        <div className="min-w-0 flex-1">{children}</div>
+        {answer.buttons}
+      </div>
+      {answer.below}
+    </div>
+  )
+}
+
+/**
+ * The owner's two answers to a bead that asks for a person, for a row to
+ * place: `buttons` (Reply and Dismiss) on the row, and `below` (the reply
+ * box, bd's refusal, the dismiss confirmation) under it. AnswerableRow lays
+ * them out for Now; Work puts the buttons among the row's own controls.
+ */
+export function useAnswer({
+  project,
+  id,
+  title,
+  onBusy,
+}: {
+  project: string
+  id: string
+  title: string
+  onBusy: (busy: boolean) => void
+}): { buttons: ReactNode; below: ReactNode } {
   const block = useReachableWriteBlock(project)
   const answer = useAnswerHuman()
   const toast = useToast()
@@ -76,10 +105,9 @@ export function AnswerableRow({
     if (!pending) setOpen(null)
   }, [pending])
 
-  return (
-    <div data-answerable={id}>
-      <div className="flex items-center gap-1">
-        <div className="min-w-0 flex-1">{children}</div>
+  return {
+    buttons: (
+      <>
         <AnswerButton
           label="Reply"
           id={id}
@@ -101,70 +129,74 @@ export function AnswerableRow({
             setOpen('dismiss')
           }}
         />
-      </div>
-      {open === 'reply' && (
-        <ReplyBox
-          id={id}
-          text={text}
-          onText={setText}
-          pending={pending}
-          block={block}
-          onSend={() => void send({ kind: 'reply', text })}
-          onCancel={() => {
-            setOpen(null)
-            setError(null)
-          }}
-        />
-      )}
-      {error && (
-        <div
-          role="alert"
-          className="mx-2 mt-1 mb-1.5 rounded-md border px-2.5 py-1.5 text-[11.5px]"
-          style={{ borderColor: 'var(--danger)', background: 'color-mix(in oklab, var(--danger) 10%, transparent)' }}
-          data-answer-error=""
-        >
-          <p className="font-semibold text-ink">Not sent; nothing changed on {id}</p>
-          <p className="mt-0.5 whitespace-pre-wrap text-muted [overflow-wrap:anywhere]">{error}</p>
-        </div>
-      )}
-      {open === 'dismiss' && (
-        <Dialog
-          title={`Dismiss ${id}?`}
-          subtitle="bd human dismiss: the bead closes as Dismissed, with no reply."
-          onClose={closeDismiss}
-          footer={
-            <>
-              <button type="button" className="btn btn-quiet" data-secondary disabled={pending} onClick={closeDismiss}>
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="btn"
-                data-dismiss-confirm=""
-                disabled={pending || Boolean(block)}
-                title={block ?? undefined}
-                style={
-                  pending || block
-                    ? { opacity: 0.5 }
-                    : { background: 'var(--accent)', color: 'var(--accent-text)', boxShadow: 'none' }
-                }
-                onClick={() => void send({ kind: 'dismiss' })}
-              >
-                {pending ? 'Dismissing…' : 'Dismiss'}
-              </button>
-            </>
-          }
-        >
-          <div className="space-y-2 text-[12.5px] leading-relaxed text-muted">
-            <p>
-              <span className="mono text-ink">{id}</span> <span className="text-ink">{title}</span> asks for you.
-            </p>
-            <p>Dismissing it closes it for good without an answer, and it leaves Asked of you.</p>
+      </>
+    ),
+    below: (
+      <>
+        {open === 'reply' && (
+          <ReplyBox
+            id={id}
+            text={text}
+            onText={setText}
+            pending={pending}
+            block={block}
+            onSend={() => void send({ kind: 'reply', text })}
+            onCancel={() => {
+              setOpen(null)
+              setError(null)
+            }}
+          />
+        )}
+        {error && (
+          <div
+            role="alert"
+            className="mx-2 mt-1 mb-1.5 rounded-md border px-2.5 py-1.5 text-[11.5px]"
+            style={{ borderColor: 'var(--danger)', background: 'color-mix(in oklab, var(--danger) 10%, transparent)' }}
+            data-answer-error=""
+          >
+            <p className="font-semibold text-ink">Not sent; nothing changed on {id}</p>
+            <p className="mt-0.5 whitespace-pre-wrap text-muted [overflow-wrap:anywhere]">{error}</p>
           </div>
-        </Dialog>
-      )}
-    </div>
-  )
+        )}
+        {open === 'dismiss' && (
+          <Dialog
+            title={`Dismiss ${id}?`}
+            subtitle="bd human dismiss: the bead closes as Dismissed, with no reply."
+            onClose={closeDismiss}
+            footer={
+              <>
+                <button type="button" className="btn btn-quiet" data-secondary disabled={pending} onClick={closeDismiss}>
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  data-dismiss-confirm=""
+                  disabled={pending || Boolean(block)}
+                  title={block ?? undefined}
+                  style={
+                    pending || block
+                      ? { opacity: 0.5 }
+                      : { background: 'var(--accent)', color: 'var(--accent-text)', boxShadow: 'none' }
+                  }
+                  onClick={() => void send({ kind: 'dismiss' })}
+                >
+                  {pending ? 'Dismissing…' : 'Dismiss'}
+                </button>
+              </>
+            }
+          >
+            <div className="space-y-2 text-[12.5px] leading-relaxed text-muted">
+              <p>
+                <span className="mono text-ink">{id}</span> <span className="text-ink">{title}</span> asks for you.
+              </p>
+              <p>Dismissing it closes it for good without an answer, and it leaves Asked of you.</p>
+            </div>
+          </Dialog>
+        )}
+      </>
+    ),
+  }
 }
 
 function AnswerButton({
