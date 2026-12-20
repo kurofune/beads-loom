@@ -62,15 +62,14 @@
 
 ## Open questions
 
-- Work and Now as one screen (Nate, 20 Dec): one shared tab bar, All · Asked
-  of you · Shipped · In progress · Ready next · Waiting on, above one tree
-  (Work: epics as top lines; Now: projects as top lines). Stale claims ride in
-  In progress, as on Work today. Proposed, waiting on Nate's yes; then one
-  epic, Work child first.
+- None open.
 
 ## Next checkpoint
 
-Next: the Work and Now tab bar epic, once Nate confirms the design above.
+Next: epic loom-hqhz, Work and Now as one screen (design confirmed by Nate,
+20 Dec): one shared tab bar, All · Asked of you · Shipped · In progress ·
+Ready next · Waiting on, above one tree (Work: epics as top lines; Now:
+projects as top lines). loom-hqhz.1 (Work) first, then loom-hqhz.2 (Now).
 
 ## Stop conditions
 
