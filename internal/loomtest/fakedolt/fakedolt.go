@@ -14,6 +14,7 @@ import (
 	"github.com/dolthub/go-mysql-server/memory"
 	"github.com/dolthub/go-mysql-server/server"
 	"github.com/dolthub/go-mysql-server/sql"
+	"github.com/sirupsen/logrus"
 )
 
 // Start serves an empty database named database on a free loopback port until
@@ -24,6 +25,7 @@ func Start(t testing.TB, database string) int {
 	if err != nil {
 		t.Fatal(err)
 	}
+	logrus.SetLevel(logrus.ErrorLevel)
 	pro := memory.NewDBProvider(memory.NewDatabase(database))
 	srv, err := server.NewServer(server.Config{Protocol: "tcp", Listener: ln},
 		sqle.NewDefault(pro), sql.NewContext, memory.NewSessionBuilder(pro), nil)

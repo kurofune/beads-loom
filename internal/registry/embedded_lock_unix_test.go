@@ -177,8 +177,8 @@ func pollShare(path string, first time.Time, interval, budget time.Duration) (ti
 // abandoned waiter lets go of the shared lock at once.
 func TestShareLockKeepsOneWaiterPerFile(t *testing.T) {
 	path := lockFile(t)
+	awaitNoShareWaiters(t, "an earlier test's waiter never exited")
 	release := holdExclusive(t, path)
-	before := runtime.NumGoroutine()
 	for range 5 {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 		unlock, err := shareLock(ctx, path)
@@ -188,8 +188,8 @@ func TestShareLockKeepsOneWaiterPerFile(t *testing.T) {
 			t.Fatal("shareLock succeeded while the lock was held exclusively")
 		}
 	}
-	if grew := runtime.NumGoroutine() - before; grew > 1 {
-		t.Fatalf("five abandoned scopes left %d goroutines, want at most one waiter", grew)
+	if n := shareWaiterGoroutines(); n > 1 {
+		t.Fatalf("five abandoned scopes left %d waiter goroutines, want at most one", n)
 	}
 
 	release()
@@ -206,11 +206,28 @@ func TestShareLockKeepsOneWaiterPerFile(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 	_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
-	for runtime.NumGoroutine() > before {
+	awaitNoShareWaiters(t, "the abandoned waiter goroutine never exited")
+}
+
+func awaitNoShareWaiters(t *testing.T, failure string) {
+	t.Helper()
+	deadline := time.Now().Add(time.Second)
+	for n := shareWaiterGoroutines(); n > 0; n = shareWaiterGoroutines() {
 		if time.Now().After(deadline) {
-			t.Fatalf("the abandoned waiter goroutine never exited: %d > %d", runtime.NumGoroutine(), before)
+			t.Fatalf("%s: %d waiter goroutines left after 1s", failure, n)
 		}
 		time.Sleep(time.Millisecond)
+	}
+}
+
+func shareWaiterGoroutines() int {
+	buf := make([]byte, 1<<20)
+	for {
+		n := runtime.Stack(buf, true)
+		if n < len(buf) {
+			return strings.Count(string(buf[:n]), "registry.(*shareWaiter).wait(")
+		}
+		buf = make([]byte, 2*len(buf))
 	}
 }
 
