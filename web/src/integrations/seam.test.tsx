@@ -8,6 +8,7 @@ import { Sidebar } from '@/components/Sidebar'
 import { DEFAULT_THEME } from '@/lib/theme'
 import { TopBar } from '@/components/TopBar'
 import { NowView } from '@/views/NowView'
+import { issuePage, testIssue } from '@/test/issues'
 import { DJINN, testProject } from '@/test/projects'
 import { renderWithProjects, until, type Rendered } from '@/test/render'
 
@@ -203,36 +204,31 @@ describe('NowView', () => {
   it('says neither "summon" nor "djinn" in its empty state', async () => {
     view = await renderWithProjects(<NowView projects={[plain]} />, {
       projects: [plain],
-      routes: { '/api/now': () => ({ status: 200, body: empty }) },
+      routes: {
+        '/api/now': () => ({ status: 200, body: empty }),
+        '/api/projects/plain/issues': () => issuePage(),
+      },
     })
-    await until(() => view!.container.textContent!.includes('Nothing is in progress'))
+    await until(() => view!.container.querySelector('[data-empty-tab]') !== null)
     const text = view.container.textContent ?? ''
-    expect(text).toContain('Nothing is in progress')
+    expect(text).toContain('Nothing here.')
     expect(text).not.toMatch(/summon/i)
     expect(text).not.toMatch(/djinn/i)
   })
 
   it('offers a project’s runs only when that project has djinn', async () => {
-    const entry = (project: string) => ({
-      project,
-      issue: {
-        id: `${project}-1`,
-        title: 'work',
-        status: 'in_progress' as const,
-        priority: 2 as const,
-        ready: false,
-        assignee: 'worker-1',
-        startedAt: null,
-      },
-      inStatusSince: null,
-      stale: false,
-    })
+    const working = (project: string) =>
+      issuePage(testIssue({ id: `${project}-1`, title: 'work', status: 'in_progress', ready: false, assignee: 'worker-1' }))
     view = await renderWithProjects(<NowView projects={[plain, loom]} />, {
       projects: [plain, loom],
-      routes: { '/api/now': () => ({ status: 200, body: { entries: [entry('plain'), entry('loom')], needsYou: [], skipped: [] } }) },
+      routes: {
+        '/api/now': () => ({ status: 200, body: empty }),
+        '/api/projects/plain/issues': () => working('plain'),
+        '/api/projects/loom/issues': () => working('loom'),
+      },
     })
     const group = (name: string) =>
-      [...view!.container.querySelectorAll('section')].find((s) => s.querySelector('h2')?.textContent === name)!
+      view!.container.querySelector<HTMLElement>(`[data-now-project="${name}"] [data-project-line]`)!
     await until(() => Boolean(group('plain') && group('loom')))
     expect(group('plain').textContent).not.toMatch(/runs/)
     expect(group('loom').textContent).toMatch(/runs →/)

@@ -15,45 +15,6 @@ function failureText(err: unknown): string {
 
 type Open = 'reply' | 'dismiss' | null
 
-/**
- * An Asked of you row for a bead that asks for a person, with the owner's two
- * answers: Reply opens a box under the row whose text goes to
- * `bd human respond`; Dismiss asks once, then runs `bd human dismiss`. Both
- * run in the bead's own project.
- *
- * Nothing moves until bd has answered. A write bd refuses shows bd's words in
- * the row and leaves the row and the typed reply in place; one it makes drops
- * the row from Now (useAnswerHuman). On a read-only or unreachable project
- * both controls say why they are off instead of acting.
- *
- * `onBusy` reports while the box or the confirmation is up, so the page can
- * hold its poll and keyboard walk under it.
- */
-export function AnswerableRow({
-  project,
-  id,
-  title,
-  onBusy,
-  children,
-}: {
-  project: string
-  id: string
-  title: string
-  onBusy: (busy: boolean) => void
-  children: ReactNode
-}) {
-  const answer = useAnswer({ project, id, title, onBusy })
-  return (
-    <div data-answerable={id}>
-      <div className="flex items-center gap-1">
-        <div className="min-w-0 flex-1">{children}</div>
-        {answer.buttons}
-      </div>
-      {answer.below}
-    </div>
-  )
-}
-
 /** Which rows have a reply or a dismissal open, by key: `busy` while any
  *  does, so a page can hold its reads and keyboard walk under it. */
 export function useAnswering(): { busy: boolean; mark: (key: string, busy: boolean) => void } {
@@ -75,8 +36,8 @@ export function useAnswering(): { busy: boolean; mark: (key: string, busy: boole
 /**
  * The owner's two answers to a bead that asks for a person, for a row to
  * place: `buttons` (Reply and Dismiss) on the row, and `below` (the reply
- * box, bd's refusal, the dismiss confirmation) under it. AnswerableRow lays
- * them out for Now; Work puts the buttons among the row's own controls.
+ * box, bd's refusal, the dismiss confirmation) under it. The row puts
+ * the buttons among its own controls.
  */
 export function useAnswer({
   project,

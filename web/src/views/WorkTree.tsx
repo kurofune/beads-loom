@@ -80,7 +80,7 @@ const epicCount = (block: WorkBlock, tab: WorkTab, n: number): [string, string] 
     ? [block.progress ? `${n} of ${block.progress.total}` : `${n}`, ' in progress']
     : [`${n}`, ` ${EPIC_COUNT_WORD[tab]}`]
 
-const EPIC_COUNT_WORD: Record<Exclude<WorkTab, 'work'>, string> = {
+export const EPIC_COUNT_WORD: Record<Exclude<WorkTab, 'work'>, string> = {
   all: 'in all',
   asked: 'asked',
   shipped: 'shipped',
@@ -516,9 +516,9 @@ function Progress({ closed, total }: { closed: number; total: number }) {
       data-progress={`${closed}/${total}`}
       title={`${closed} of ${total} tickets under this epic closed`}
     >
-      <span className="flex h-[18px] shrink-0 items-center">
+      <span className="flex h-[18px] max-w-24 shrink-0 grow basis-10 items-center" data-progress-track="">
         <span
-          className="flex h-1.5 w-24 shrink-0 overflow-hidden rounded-full bg-active"
+          className="flex h-1.5 w-full overflow-hidden rounded-full bg-active"
           role="progressbar"
           aria-valuemin={0}
           aria-valuemax={total}

@@ -20,6 +20,7 @@ with a section below say how they were captured.
 | Folder | Shows |
 |---|---|
 | `loom-hqhz.1/` | Work with All and Asked of you leading the tab bar: All in tab order, an ask with its Reply box open, light and dark |
+| `loom-hqhz.2/` | Now with Work's tab bar and tree, each project a top line: All in dark and light, and In progress scrolled to a stale claim with release and close |
 | `lm-0dt/` | The Work view leading with what shipped, and a project opening on it |
 | `lm-25m/` | The bead sheet leading with the blocker, the outcome or the children, for each kind of bead |
 | `lm-46m/` | Now when most working tickets are stale: In work keeps the live ones, Stale claims in view |

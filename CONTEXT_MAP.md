@@ -47,11 +47,11 @@ Pointers only. The source file always beats this map.
 | Part | Files |
 |---|---|
 | Tab row, Sweep link | `web/src/components/TopBar.tsx`, `web/src/lib/views.ts` (core views, home view, Issues List \| Board) |
-| Work view | `web/src/views/WorkView.tsx`, `web/src/lib/work.ts` (epic blocks), `web/src/lib/shipped.ts`, `web/src/components/ShippedRow.tsx` |
-| Now | `web/src/views/NowView.tsx` (the four sections), `web/src/views/nowSections.ts`, `web/src/lib/now-walk.ts` (keyboard), `internal/queries/now.go` |
-| Now: Asked of you | `web/src/components/AnswerAsk.tsx`, `web/src/api/human.ts`; `internal/httpapi/writes.go` → `bd human respond` / `dismiss` (`internal/bdexec/client.go`) |
-| Now: Shipped | `web/src/views/NowShipped.tsx`, `internal/httpapi/shipped.go`, `internal/queries/shipped.go` |
-| Now: In work, Stale claims | `web/src/views/NowView.tsx`, `web/src/lib/stale-groups.ts` (folded by project), `web/src/components/StaleClaimActions.tsx` |
+| Work view | `web/src/views/WorkView.tsx` (the page), `web/src/views/WorkTree.tsx` (tab bar, column heads, epic tree), `web/src/views/useProjectWork.ts` (one project's reads), `web/src/views/work-choices.ts` (folds, tab kept per session), `web/src/views/ShippedBar.tsx`, `web/src/lib/work.ts` (epic blocks), `web/src/lib/shipped.ts`, `web/src/components/ShippedRow.tsx` |
+| Now | `web/src/views/NowView.tsx`: Work's tab bar and tree over every reachable project, each project a top line, built from `useProjectWork`; `web/src/api/now.ts` (the cross-project read), `internal/queries/now.go` |
+| Asked of you (Work and Now) | `web/src/components/AnswerAsk.tsx`, `web/src/api/human.ts`; `internal/httpapi/writes.go` → `bd human respond` / `dismiss` (`internal/bdexec/client.go`) |
+| Shipped (Work and Now) | `web/src/views/ShippedBar.tsx`, `internal/httpapi/shipped.go`, `internal/queries/shipped.go` |
+| Stale claims (Work and Now) | In progress rows with `web/src/components/StaleClaimActions.tsx`; Now's Release every stale claim opens `web/src/components/ReleaseDialog.tsx` |
 | Review mark | `internal/queries/reviewed.go` (`loom.reviewed-at` in bd kv), `internal/httpapi/reviewed.go`, `web/src/components/MarkReviewedButton.tsx` |
 | Liveness mark | `internal/queries/activity.go` (`JudgeActivity`, leases), `web/src/lib/activity.ts`, `web/src/components/ActivityMark.tsx` |
 | Bead sheet | `web/src/views/IssueDetail.tsx`, `web/src/lib/sheetOrder.ts` (section order), `web/src/components/TicketSummary.tsx` (header line), `web/src/lib/shipped-walk.ts` (next/previous shipped) |

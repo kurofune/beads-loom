@@ -4,7 +4,6 @@ import { testProject } from '@/test/projects'
 import {
   compareInstants,
   describeShippedWindow,
-  groupShipped,
   loadReviewMarker,
   REVIEW_MARKER_KEY,
   reviewBlocker,
@@ -36,41 +35,9 @@ const ticket = (
   followUps: [],
 })
 
-const EPIC_A = { id: 'loom-a', title: 'Epic A' }
-const EPIC_B = { id: 'loom-b', title: 'Epic B' }
-
 afterEach(() => {
   localStorage.clear()
   vi.restoreAllMocks()
-})
-
-describe('groupShipped', () => {
-  it('groups by project, then epic with No epic last, newest first throughout', () => {
-    const groups = groupShipped([
-      ticket('loom', 'loom-3', 5, EPIC_A),
-      ticket('forge', 'forge-1', 1),
-      ticket('loom', 'loom-1', 2),
-      ticket('loom', 'loom-2', 3, EPIC_B),
-      ticket('loom', 'loom-4', 4, EPIC_B),
-      ticket('loom', 'loom-5', 0.5, EPIC_A),
-    ])
-    expect(groups.map((g) => g.project)).toEqual(['loom', 'forge'])
-    const [loom, forge] = groups
-    expect(loom!.count).toBe(5)
-    expect(loom!.epics.map((e) => e.parent?.id ?? null)).toEqual(['loom-a', 'loom-b', null])
-    expect(loom!.epics.map((e) => e.tickets.map((t) => t.id))).toEqual([
-      ['loom-5', 'loom-3'],
-      ['loom-2', 'loom-4'],
-      ['loom-1'],
-    ])
-    expect(forge!.epics).toHaveLength(1)
-    expect(forge!.epics[0]!.parent).toBeNull()
-  })
-
-  it('puts No epic last even when its ticket is the newest', () => {
-    const [loom] = groupShipped([ticket('loom', 'loom-1', 1), ticket('loom', 'loom-2', 9, EPIC_A)])
-    expect(loom!.epics.map((e) => e.parent?.id ?? null)).toEqual(['loom-a', null])
-  })
 })
 
 describe('shippedSince', () => {

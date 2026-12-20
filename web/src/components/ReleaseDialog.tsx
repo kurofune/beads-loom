@@ -32,8 +32,8 @@ function failureText(err: unknown): string {
 }
 
 /**
- * The one confirmation for releasing stale claims, from a Now row, from Now's
- * "Release all", and from the ticket detail. One claim is named with its
+ * The one confirmation for releasing stale claims, from a stale row on Work or
+ * Now, from Now's "Release every stale claim", and from the ticket detail. One claim is named with its
  * effect; several are counted and released one at a time through the same
  * endpoint, and the dialog stays up to report which went through and why the
  * others did not. A release bd refuses changes nothing, so nothing on screen

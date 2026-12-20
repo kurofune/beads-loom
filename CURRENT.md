@@ -2,7 +2,7 @@
 
 **Mode:** post-launch.
 **Goal:** keep Loom working for any beads user: public CI green, review follow-ups worked down.
-**Last change:** the Work page redesign landed (epic loom-kpyd, then the P0 fix loom-d9hd, `fd65338`, 9 Dec). The product it left is below.
+**Last change:** Work and Now became one screen (epic loom-hqhz, 20 Dec): one tab bar with All, and one tree. The product it left is below.
 
 ## Product
 
@@ -17,10 +17,13 @@
 - Core tab row: Work, Issues (a List | Board toggle, last one used per
   project), Graph, Memories; Sweep is a link at the end. A project where the
   djinn integration mounts gets its Runs tab between Issues and Graph.
-- **Now**: Asked of you (a bead that asks for the owner gets Reply and Dismiss,
-  through `bd human respond` / `bd human dismiss`), Shipped, In progress (live
-  work only), and Stale claims folded one line per project that opens to its rows,
-  each with Release and Close.
+- **Now** is Work over every reachable project: the same tab bar and counts
+  (each the sum over projects), the same tree and columns, with each project a
+  top line in sidebar order that holds its epics. A project with nothing on the
+  tab draws no line. Stale claims are In progress rows with Release and Close;
+  Release every stale claim shows above the tree on All and In progress. Mark
+  reviewed per project on its line, Mark all reviewed in the Shipped bar. A
+  project that could not be read is named in the header.
 - Liveness: Board, Work and Now mark each working bead active, quiet or stale
   from its last write (active inside 2h, stale past 24h). A held lease also
   reads active, and a lease shows only while held, never as expired.
@@ -41,7 +44,8 @@
   (loom-d1q), Initiatives (loom-g1v), Readiness (loom-iqo).
 - `scripts/check-public.sh` and gitleaks (`make check-secrets`, full history, pinned in the Makefile) run in `make check` and CI.
 - Public CI green from the first run (42178431854); CI runs Node 24 (vitest 5 and jsdom 30 need 22.22.2+, 24.15+ or 26+).
-- Epics closed since: Runs (loom-0zj, 4 Dec), Work page redesign (loom-kpyd, 9 Dec).
+- Epics closed since: Runs (loom-0zj, 4 Dec), Work page redesign (loom-kpyd, 9 Dec),
+  Work and Now as one screen (loom-hqhz, 20 Dec).
 - Graph: closed, and its spin-off loom-pks (Initiatives chained count) too.
 - Closed 4 Dec: loom-4o2 (discovery skips linked git worktrees) and the
   state-machine beads loom-csz, loom-0mj, loom-3nh, loom-6p7.
@@ -68,10 +72,10 @@
 
 ## Next checkpoint
 
-Next: epic loom-hqhz, Work and Now as one screen (design confirmed by Nate,
-20 Dec): one shared tab bar, All · Asked of you · Shipped · In progress ·
-Ready next · Waiting on, above one tree (Work: epics as top lines; Now:
-projects as top lines). loom-hqhz.1 (Work) shipped; loom-hqhz.2 (Now) next.
+None queued. Use Loom on real projects and file what it gets wrong. Watch:
+Now reads one shipped list per reachable project each minute (10 with 10
+projects), where the old Now read one across all; if that load shows, share one
+cross-project read.
 
 ## Stop conditions
 

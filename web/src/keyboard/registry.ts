@@ -77,14 +77,14 @@ export const SHORTCUTS: Shortcut[] = [
   },
   {
     id: 'row.first',
-    surfaces: ['work', 'initiatives', 'backlog', 'board'],
+    surfaces: ['work', 'initiatives', 'backlog', 'board', 'now'],
     keys: ['g', 'g'],
     label: 'Jump to the first row',
     group: 'Navigation',
   },
   {
     id: 'row.last',
-    surfaces: ['work', 'initiatives', 'backlog', 'board'],
+    surfaces: ['work', 'initiatives', 'backlog', 'board', 'now'],
     keys: ['G'],
     label: 'Jump to the last row',
     group: 'Navigation',
@@ -120,14 +120,6 @@ export const SHORTCUTS: Shortcut[] = [
     label: 'Previous shipped bead, in a sheet opened from Shipped',
     group: 'Navigation',
     alsoBy: 'Click ‹ in the sheet header',
-  },
-  {
-    id: 'shipped.toggle',
-    surfaces: ['now'],
-    keys: ['x'],
-    label: 'Expand / fold the highlighted shipped ticket, or stale claims project',
-    group: 'Issue',
-    alsoBy: 'Click the ▸ beside a shipped ticket, or a project’s line in Stale claims',
   },
   {
     id: 'card.prevColumn',

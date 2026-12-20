@@ -1,6 +1,6 @@
 /**
- * Stepping a bead sheet through the list it was opened from: a Shipped list
- * on Now and on Work, and each of the Work view's other status lists.
+ * Stepping a bead sheet through the list it was opened from: each status
+ * tab on Work and on Now, All included.
  *
  * A sheet opened from a list row carries `{ from: <the row's section> }` as
  * its location state, and so does every step from it; a sheet reached any
@@ -8,9 +8,6 @@
  * walk. The state rides in history, so Back to an earlier step walks on from
  * there.
  */
-
-/** The location state of a sheet opened from a Shipped list. */
-export const FROM_SHIPPED = { from: 'shipped' } as const
 
 /** The location state of a sheet opened from a row of `section`, in the
  *  Work view's block `block` when the list holds the same bead in two blocks. */
@@ -25,10 +22,7 @@ const field = (state: unknown, name: 'from' | 'block'): string | null => {
 /** The section a sheet was opened from, or null when it came another way. */
 export const listOf = (state: unknown): string | null => field(state, 'from')
 
-/** The Work block a sheet was opened from, or null when the state names none. */
 export const blockOf = (state: unknown): string | null => field(state, 'block')
-
-export const isFromShipped = (state: unknown): boolean => listOf(state) === FROM_SHIPPED.from
 
 /** Where the open sheet sits in the list on screen. */
 export interface ShippedWalk<R> {
@@ -60,12 +54,4 @@ export function listWalk<R extends { section: string }>(
     prev: listed[at - 1] ?? null,
     next: listed[at + 1] ?? null,
   }
-}
-
-/** The open bead's place among the shipped rows of `rows`. */
-export function shippedWalk<R extends { section: string }>(
-  rows: readonly R[],
-  isOpen: (row: R) => boolean,
-): ShippedWalk<R> | null {
-  return listWalk(rows, FROM_SHIPPED.from, isOpen)
 }

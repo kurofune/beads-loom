@@ -2,8 +2,8 @@ import { useWriteBlock } from '@/api/hooks'
 
 /**
  * A stale claim's two controls: release it (back to open, assignee cleared)
- * or close it with a reason. Now's Stale claims and Work's stale rows draw
- * these; each opens the page's ReleaseDialog or CloseDialog.
+ * or close it with a reason. Stale rows on Work and on Now draw these; each
+ * opens the page's ReleaseDialog or CloseDialog.
  */
 export function StaleClaimActions({
   project,

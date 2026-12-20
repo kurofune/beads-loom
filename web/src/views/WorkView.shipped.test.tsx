@@ -18,7 +18,7 @@ import { IntegrationRoots } from '@/integrations'
 import { OverlayOpen } from '@/keyboard/overlay'
 import { compareInstants, REVIEW_MARKER_KEY } from '@/lib/shipped'
 import type { SheetStep } from './IssueDetail'
-import { NowShipped } from './NowShipped'
+import { NowView } from './NowView'
 import { WorkView } from './WorkView'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
@@ -226,7 +226,7 @@ async function render(
               <Where />
               {withNow && (
                 <div data-now="">
-                  <NowShipped now={Date.now()} projects={projects} onOpenIssue={() => undefined} />
+                  <NowView projects={projects} />
                 </div>
               )}
               <Overlay>
@@ -688,7 +688,7 @@ describe('Work: Shipped', () => {
     })
     const container = await render(server.shipped, { withNow: true, projects: [project, mill] })
     const now = container.querySelector('[data-now]') as HTMLElement
-    const markOn = (name: string) => now.querySelector(`[data-shipped-project="${name}"] [data-review-mark]`)?.textContent
+    const markOn = (name: string) => now.querySelector(`[data-now-project="${name}"] [data-review-mark]`)?.textContent
     expect(summary(container)).toBe('Since the review mark 4h ago: 4 shipped in 2 epics · 2 with no commits')
     expect(markOn('kas')).toBe('reviewed up to 4h ago')
     expect(markOn('mill')).toBe('reviewed up to 5h ago')
@@ -707,7 +707,7 @@ describe('Work: Shipped', () => {
     expect(summary(container)).toMatch(/^Since the review mark 30m ago: 1 shipped in 1 epic/)
     expect(markOn('kas')).toBe('reviewed up to 30m ago')
     expect(markOn('mill')).toBe('reviewed up to 5h ago')
-    expect(now.querySelector('[data-shipped-project="mill"] li[data-shipped-ticket="mill-1"]')).not.toBeNull()
+    expect(now.querySelector('[data-now-project="mill"] li[data-shipped-ticket="mill-1"]')).not.toBeNull()
   })
 
   it('reads the mark stored in the project, which outranks the old browser marker', async () => {

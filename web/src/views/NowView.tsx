@@ -1,199 +1,198 @@
-import { useCallback, useEffect, useLayoutEffect, useState } from 'react'
-import { useLocation, useNavigate, useParams } from 'react-router-dom'
-import clsx from 'clsx'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useState, type CSSProperties } from 'react'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
-import { useNowRead } from '@/api/now'
 import { qk } from '@/api/hooks'
-import type { NeedsYouEntry, NeedsYouReason, NowEntry, NowIssue, Project } from '@/api/types'
-import { BacklogSkeleton, ErrorState } from '@/components/states'
+import { useMarkReviewed } from '@/api/mutations'
+import { useNowRead } from '@/api/now'
+import type { Issue, Project } from '@/api/types'
+import { useAnswering } from '@/components/AnswerAsk'
 import { CloseDialog } from '@/components/CloseDialog'
 import { Dialog } from '@/components/Dialog'
 import { useInteractionLock } from '@/components/Live'
-import { Assignee, PriorityBadge, StatusDot } from '@/components/primitives'
+import { MarkReviewedButton } from '@/components/MarkReviewedButton'
 import { ProjectBadges } from '@/components/ProjectBadges'
-import { ActivityMark } from '@/components/ActivityMark'
-import { NO_LEASE } from '@/lib/activity'
-import { StaleClaimActions } from '@/components/StaleClaimActions'
-import { AnswerableRow } from '@/components/AnswerAsk'
 import { ReleaseDialog, type StaleClaim } from '@/components/ReleaseDialog'
-import { SectionHeading } from '@/components/SectionHeading'
+import { BacklogSkeleton } from '@/components/states'
 import { useOverlayOpen } from '@/keyboard/overlay'
 import { isTyping, useShortcuts } from '@/keyboard/useShortcuts'
-import {
-  inWorkByProject,
-  isIssueRow,
-  nowRowKey,
-  nowRows,
-  staleGroupKey,
-  type NowIssueRow,
-  type NowRowSection,
-} from '@/lib/now-walk'
-import type { ShippedProjectGroup } from '@/lib/shipped'
 import { reveal } from '@/lib/reveal'
-import { FROM_SHIPPED, isFromShipped, shippedWalk } from '@/lib/shipped-walk'
-import { inWork, splitNeedsYou } from '@/lib/stale'
-import { groupStaleClaims, loadOpenStaleGroups, saveOpenStaleGroups, type StaleGroup } from '@/lib/stale-groups'
-import { absoluteTime, formatDuration, relativeTime } from '@/lib/time'
+import {
+  DEFAULT_SHIPPED_WINDOW,
+  describeShippedWindow,
+  loadReviewMarker,
+  reviewBlocker,
+  reviewMarkOf,
+  reviewMarkWords,
+  reviewTarget,
+  type ShippedWindow,
+} from '@/lib/shipped'
+import { blockOf, fromList, listOf, listWalk } from '@/lib/shipped-walk'
 import { NOW_PATH, nowIssuePath } from '@/lib/views'
-import { stepWork } from '@/lib/work'
+import {
+  chosenTab,
+  isFolded,
+  listedBlocks,
+  listedShipped,
+  pageCounts,
+  shownRows,
+  stepWork,
+  summarizeShipped,
+  visibleBlocks,
+  walkOrder,
+  WORK_TABS,
+  type PageCounts,
+  type ShippedSummary,
+  type WorkDisplay,
+  type WorkTab,
+} from '@/lib/work'
 import { IssueDetail } from './IssueDetail'
-import { NowShipped, shippedKey } from './NowShipped'
-import { NOW_SECTION, type NowSectionKey } from './nowSections'
+import { ShippedBar } from './ShippedBar'
+import { useProjectWork } from './useProjectWork'
+import { ColumnHeads, EMPTY_TAB, EPIC_COUNT_WORD, EpicGroup, fitOf, holdsActions, WorkTabs } from './WorkTree'
+import { FOLDS_KEY, PARENT_FOLDS_KEY, useBlockChoices, usePageChoice } from './work-choices'
+
+export const NOW_TAB_KEY = 'loom:now:tab'
+
+const SEP = '\u0000'
+const outer = (project: string, key: string) => `${project}${SEP}${key}`
+
+interface NowWalkRow {
+  key: string
+  id: string
+  block: string
+  section: WorkTab
+  project: string
+}
+
+interface ProjectReport {
+  settled: boolean
+  failed: boolean
+  shippedUnread: boolean
+  shippedLoading: boolean
+  page: PageCounts
+  drawn: boolean
+  rows: NowWalkRow[]
+  stale: StaleClaim[]
+  summary: ShippedSummary
+  more: boolean
+  listed: number
+  review: { at: string; blocked: null } | { at: null; blocked: string }
+  fit: CSSProperties
+  holds: boolean
+}
 
 /**
- * Now — what was asked of you, what the agents are doing, and which claims went
- * stale, across every project.
+ * Now: every reachable project's Work, on one page, behind Work's tab bar.
+ * Each project is a top line holding its epics and beads, in sidebar order,
+ * read through the same queries as its Work page. The counts on the tabs sum
+ * every project. A project that could not be read is named in the header, not
+ * quietly left out, because "nothing is running" and "I could not ask" look
+ * the same otherwise and mean opposite things.
  *
- * The one screen that is not about a project. A manager running four agent
- * projects wants a single answer to "is anything stuck?", and the answer has to
- * be honest about its own coverage: an unreachable project is *named*, not
- * quietly omitted, because "nothing is running" and "I could not ask" look
- * identical otherwise and mean opposite things.
- *
- * "Asked of you" leads and never disappears: an empty list is itself the answer
- * to "is anything waiting on me?". "Shipped" follows it: what closed since the
- * owner last reviewed, which is what the owner opens Loom for. In work lists
- * only live work: a stale ticket is shown once, in Stale claims (or Asked of
- * you when a person was also asked), which sits apart after In work because
- * an agent's session ending is housekeeping, and two dozen of them must not
- * bury the one ticket that asks for a person. It is folded to one line per
- * project, and which projects are open is kept in this browser, so a long list
- * does not push the rest of the page away. A line of counts under the title
- * says how long each list is and jumps to it, so nothing sits unseen below the
- * fold.
- *
- * A bead opens in a sheet over Now on Now's own route, so closing it (✕,
- * Escape or back) lands on Now as it was left: same scroll, same tickets
- * expanded. j and k walk a highlight through every row in page order, Enter
- * opens it and x expands a shipped one; on a stale-claims project's line
- * Enter and x open or fold it. None of it acts while a field has
- * focus (Escape included, so an unsent comment is not thrown away), or while
- * the ? sheet or the palette is up.
- *
- * Time-in-status ticks live. It is the number that turns a list into a
- * question — a worker eleven hours into one bead is the thing worth noticing.
+ * A bead opens in a sheet over Now on Now's own route, so closing it lands on
+ * Now as it was left. j and k walk the rows across projects, as on Work.
  */
 export function NowView({ projects }: { projects: Project[] }) {
   const navigate = useNavigate()
   const params = useParams<{ project?: string; id?: string }>()
   const sheet = params.project && params.id ? { project: params.project, id: params.id } : null
-  const fromShipped = isFromShipped(useLocation().state)
-  const now = useTicker()
+  const location = useLocation()
+  const openedFrom = listOf(location.state)
+  const openedIn = blockOf(location.state)
+  const overlayOpen = useOverlayOpen()
   const qc = useQueryClient()
+  const now = useTicker()
+
+  const answering = useAnswering()
+  const reviews = useMarkReviewed()
+  const [shippedWindow, setShippedWindow] = useState<ShippedWindow>(DEFAULT_SHIPPED_WINDOW)
+  const [legacy] = useState(loadReviewMarker)
+  const [tabChoice, setTabChoice] = usePageChoice(NOW_TAB_KEY, '')
+  const [noCommitsOnly, setNoCommitsOnly] = useState(false)
+  const tab: WorkTab = noCommitsOnly ? 'shipped' : chosenTab(tabChoice)
   const [releasing, setReleasing] = useState<StaleClaim[] | null>(null)
   const [closing, setClosing] = useState<StaleClaim | null>(null)
-  const [shippedCount, setShippedCount] = useState<string | null>(null)
-  const [shippedGroups, setShippedGroups] = useState<ShippedProjectGroup[]>([])
-  const [shippedSkipped, setShippedSkipped] = useState<string[]>([])
   const [showingUncounted, setShowingUncounted] = useState(false)
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
-  const [staleOpen, setStaleOpen] = useState<ReadonlySet<string>>(loadOpenStaleGroups)
   const [focusKey, setFocusKey] = useState<string | null>(null)
-  const [answering, setAnswering] = useState<ReadonlySet<string>>(() => new Set())
-  const overlayOpen = useOverlayOpen()
   useInteractionLock(closing !== null || showingUncounted)
-  const stopReleasing = useCallback(() => setReleasing(null), [])
-  const stopClosing = useCallback(() => setClosing(null), [])
-  const markAnswering = useCallback(
-    (key: string, busy: boolean) =>
-      setAnswering((current) => {
-        if (current.has(key) === busy) return current
-        const next = new Set(current)
-        if (busy) next.add(key)
-        else next.delete(key)
-        return next
+  const busyAnswering = answering.busy
+  const held = Boolean(releasing || closing || showingUncounted || busyAnswering)
+
+  const nowQuery = useNowRead({ answering: busyAnswering, paused: held, interval: 20_000 })
+
+  const reachable = useMemo(() => projects.filter((p) => p.reachable), [projects])
+  const [reports, setReports] = useState<ReadonlyMap<string, ProjectReport>>(() => new Map())
+  const report = useCallback(
+    (name: string, next: ProjectReport | null) =>
+      setReports((current) => {
+        if (current.get(name) === next) return current
+        const out = new Map(current)
+        if (next) out.set(name, next)
+        else out.delete(name)
+        return out
       }),
     [],
   )
-  const busyAnswering = answering.size > 0
-  const held = Boolean(releasing || closing || showingUncounted || busyAnswering)
+  const read = reachable.flatMap((p) => reports.get(p.name) ?? [])
+  const loading = (nowQuery.isLoading && !nowQuery.error) || reachable.some((p) => !reports.get(p.name)?.settled)
 
-  const query = useNowRead({ answering: busyAnswering, paused: held, interval: 20_000 })
-
-  const dialog = releasing ? (
-    <ReleaseDialog claims={releasing} onClose={stopReleasing} />
-  ) : (
-    closing && (
-      <CloseDialog
-        project={closing.project}
-        ids={[closing.id]}
-        onClose={stopClosing}
-        onClosed={() => void qc.invalidateQueries({ queryKey: qk.now })}
-      />
-    )
-  )
-
-  const data = query.data
-  const needsYou = data?.needsYou ?? []
-  const working = inWork(data?.entries ?? [], needsYou)
-  const entryAt = new Map((data?.entries ?? []).map((e) => [`${e.project}\u0000${e.issue.id}`, e]))
-  const workingOf: WorkingOf = (project, id) => entryAt.get(`${project}\u0000${id}`)
-  const { askedOfYou, staleClaims } = splitNeedsYou(needsYou)
-  const byProject = inWorkByProject(working)
-  const staleGroups = groupStaleClaims(staleClaims, projects.map((p) => p.name))
-  const rows = nowRows({ asked: askedOfYou, shipped: shippedGroups, inWork: byProject, stale: staleGroups, staleOpen })
+  const page = sumCounts(read.map((r) => r.page))
+  const rows = read.flatMap((r) => r.rows)
+  const stale = read.flatMap((r) => r.stale)
+  const summary = sumSummaries(read.map((r) => r.summary))
   const focused = rows.find((r) => r.key === focusKey) ?? null
+
+  const openRow = (row: NowWalkRow) => {
+    setFocusKey(row.key)
+    navigate(nowIssuePath(row.project, row.id), { state: fromList(tab === 'all' ? 'all' : row.section, row.block) })
+  }
+  const walkRows: readonly NowWalkRow[] = openedFrom === 'all' ? rows.map((r) => ({ ...r, section: 'all' })) : rows
+  const isOpen = (r: NowWalkRow) => r.project === sheet?.project && r.id === sheet.id
   const walk =
-    sheet && fromShipped
-      ? shippedWalk(rows.filter(isIssueRow), (r) => r.project === sheet.project && r.id === sheet.id)
+    sheet && openedFrom
+      ? (listWalk(walkRows, openedFrom, (r) => isOpen(r) && r.block === openedIn) ??
+        listWalk(walkRows, openedFrom, isOpen))
       : null
   const walkKey = walk?.row.key ?? null
   useEffect(() => {
     if (walkKey) setFocusKey(walkKey)
   }, [walkKey])
-
-  const openIssue = (project: string, id: string, section?: NowRowSection) =>
-    navigate(nowIssuePath(project, id), section === 'shipped' ? { state: FROM_SHIPPED } : undefined)
-  const openRow = (section: NowRowSection, project: string, id: string) => {
-    setFocusKey(nowRowKey(section, project, id))
-    openIssue(project, id, section)
+  const stepTo = (row: NowWalkRow | null) => (row ? () => openRow(row) : null)
+  const step = walk && {
+    at: walk.at,
+    total: walk.total,
+    list: WORK_TABS.find((t) => t.id === walk.row.section)?.name ?? 'Shipped',
+    onPrev: stepTo(walk.prev),
+    onNext: stepTo(walk.next),
   }
-  const stepTo = (row: NowIssueRow | null | undefined) => (row ? () => openRow(row.section, row.project, row.id) : null)
-  const step = walk && { at: walk.at, total: walk.total, onPrev: stepTo(walk.prev), onNext: stepTo(walk.next) }
+
   const steer = (key: string | null) => {
     setFocusKey(key)
-    const row = key === null ? null : rowElement(key)
-    if (!sheet && row instanceof HTMLElement) row.focus({ preventScroll: true })
-  }
-  const toggleShipped = (key: string) =>
-    setExpanded((current) => {
-      const next = new Set(current)
-      if (!next.delete(key)) next.add(key)
-      return next
-    })
-  const toggleStaleGroup = (project: string) => {
-    const next = new Set(staleOpen)
-    if (!next.delete(project)) next.add(project)
-    saveOpenStaleGroups(next)
-    setStaleOpen(next)
+    const el = key === null ? null : rowElement(key)
+    if (!sheet && el instanceof HTMLElement) el.focus({ preventScroll: true })
   }
 
   useShortcuts(
-    sheet
-      ? {
-          'issue.close': (event) => {
-            if (!isTyping(event.target)) navigate(NOW_PATH)
-          },
-          ...(step && {
-            'sheet.next': () => step.onNext?.(),
-            'sheet.prev': () => step.onPrev?.(),
-          }),
-        }
-      : {
-          'row.next': () => steer(stepWork(rows, focusKey, 1)),
-          'row.prev': () => steer(stepWork(rows, focusKey, -1)),
-          'issue.open': () => {
-            if (focused?.section === 'staleGroup') toggleStaleGroup(focused.project)
-            else if (focused) openIssue(focused.project, focused.id, focused.section)
-          },
-          'shipped.toggle': () => {
-            if (focused?.section === 'shipped') toggleShipped(shippedKey(focused.project, focused.id))
-            if (focused?.section === 'staleGroup') toggleStaleGroup(focused.project)
-          },
-          'issue.close': (event) => {
-            if (!isTyping(event.target)) setFocusKey(null)
-          },
-        },
+    {
+      ...(step
+        ? { 'sheet.next': () => step.onNext?.(), 'sheet.prev': () => step.onPrev?.() }
+        : sheet
+          ? {}
+          : {
+              'row.next': () => steer(stepWork(rows, focusKey, 1)),
+              'row.prev': () => steer(stepWork(rows, focusKey, -1)),
+              'row.first': () => steer(rows[0]?.key ?? null),
+              'row.last': () => steer(rows[rows.length - 1]?.key ?? null),
+            }),
+      'issue.open': () => {
+        if (!sheet && focused) openRow(focused)
+      },
+      'issue.close': (event) => {
+        if (isTyping(event.target)) return
+        if (sheet) navigate(NOW_PATH)
+        else setFocusKey(null)
+      },
+    },
     releasing === null && closing === null && !showingUncounted && !busyAnswering && !overlayOpen,
   )
 
@@ -201,185 +200,31 @@ export function NowView({ projects }: { projects: Project[] }) {
     if (focusKey) reveal(rowElement(focusKey))
   }, [focusKey])
 
-  const sheetPanel = sheet && (
-    <IssueDetail
-      project={sheet.project}
-      id={sheet.id}
-      onClose={() => navigate(NOW_PATH)}
-      onNavigate={(id) => openIssue(sheet.project, id)}
-      step={step ?? undefined}
-    />
-  )
-
-  const uncounted = notCounted(projects, data?.skipped ?? [], shippedSkipped)
+  const uncounted = notCounted(projects, nowQuery.data?.skipped ?? [], reports)
   const anyUncounted = uncounted.length > 0
   useEffect(() => {
     if (!anyUncounted) setShowingUncounted(false)
   }, [anyUncounted])
-  const frame = { uncounted, showing: showingUncounted && anyUncounted, onShow: setShowingUncounted }
 
-  if (query.isLoading) {
-    return (
-      <Frame {...frame}>
-        <BacklogSkeleton />
-        {dialog}
-        {sheetPanel}
-      </Frame>
-    )
-  }
-  if (query.error) {
-    return (
-      <Frame {...frame}>
-        <ErrorState error={query.error} onRetry={() => void query.refetch()} />
-        {dialog}
-        {sheetPanel}
-      </Frame>
-    )
-  }
-
-  const rowProps = (section: NowRowSection, project: string, id: string) => {
-    const key = nowRowKey(section, project, id)
-    return {
-      rowKey: key,
-      focused: key === focusKey,
-      onOpen: () => openRow(section, project, id),
-      onHover: () => steer(key),
-      onFocus: () => setFocusKey(key),
-    }
-  }
-  const groupProps = (project: string): RowProps => {
-    const key = staleGroupKey(project)
-    return {
-      rowKey: key,
-      focused: key === focusKey,
-      onOpen: () => {
-        setFocusKey(key)
-        toggleStaleGroup(project)
-      },
-      onHover: () => steer(key),
-      onFocus: () => setFocusKey(key),
-    }
-  }
-
-  return (
-    <Frame {...frame}>
-      <div className="flex h-full flex-col">
-        <SectionCounts
-          counts={[
-            { key: 'asked', count: String(askedOfYou.length), label: 'asked of you' },
-            { key: 'shipped', count: shippedCount, label: 'shipped' },
-            { key: 'inWork', count: String(working.length), label: 'in progress' },
-            { key: 'stale', count: String(staleClaims.length), label: 'stale claims' },
-          ]}
-        />
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-3" data-scroll="now">
-          <AskedOfYou
-            list={askedOfYou}
-            now={now}
-            rowProps={rowProps}
-            workingOf={workingOf}
-            onAnswering={markAnswering}
-          />
-          <NowShipped
-            now={now}
-            projects={projects}
-            onCount={setShippedCount}
-            onGroups={setShippedGroups}
-            onSkipped={setShippedSkipped}
-            expanded={expanded}
-            onToggle={toggleShipped}
-            focusKey={focusKey}
-            onFocus={steer}
-            onOpenIssue={(project, id) => openRow('shipped', project, id)}
-            issueHref={nowIssuePath}
-          />
-          <section id={NOW_SECTION.inWork} tabIndex={-1} className="mb-5 outline-none" aria-labelledby="now-in-work">
-            <SectionHeading id="now-in-work" title="In progress" count={working.length} />
-            {working.length === 0 ? (
-              <p className="px-2 py-1 text-[12px] text-faint">Nothing is in progress</p>
-            ) : (
-              byProject.map(([project, entries]) => (
-                <ProjectGroup
-                  key={project}
-                  project={project}
-                  rows={entries}
-                  now={now}
-                  info={projects.find((p) => p.name === project)}
-                  rowProps={rowProps}
-                />
-              ))
-            )}
-          </section>
-          <StaleClaims
-            list={staleClaims}
-            groups={staleGroups}
-            open={staleOpen}
-            now={now}
-            rowProps={rowProps}
-            groupProps={groupProps}
-            workingOf={workingOf}
-            onRelease={setReleasing}
-            onCloseIssue={setClosing}
-          />
-        </div>
-      </div>
-      {dialog}
-      {sheetPanel}
-    </Frame>
-  )
-}
-
-/** What a row needs to be walked, highlighted and opened. */
-interface RowProps {
-  rowKey: string
-  focused: boolean
-  onOpen: () => void
-  onHover: () => void
-  onFocus: () => void
-}
-
-type RowPropsFor = (section: NowRowSection, project: string, id: string) => RowProps
-
-function rowElement(key: string): Element | null {
-  for (const el of document.querySelectorAll('[data-row-key]')) if (el.getAttribute('data-row-key') === key) return el
-  return null
-}
-
-interface Uncounted {
-  name: string
-  reason: string
-}
-
-function notCounted(projects: Project[], nowSkipped: string[], shippedSkipped: string[]): Uncounted[] {
-  const fromNow = new Set(nowSkipped)
-  const fromShipped = new Set(shippedSkipped)
-  return [...new Set([...nowSkipped, ...shippedSkipped])].sort().map((name) => {
-    const project = projects.find((p) => p.name === name)
-    if (!project || !project.reachable) {
-      return { name, reason: `Unreachable — ${project?.reason || 'its server did not answer'}` }
-    }
-    const missing = !fromShipped.has(name)
-      ? 'Asked of you, In progress and Stale claims'
-      : !fromNow.has(name)
-        ? 'Shipped'
-        : 'every list on Now'
-    return { name, reason: `Could not be read just now, so it is missing from ${missing}` }
+  const markable = reachable.flatMap((p) => {
+    const at = reports.get(p.name)?.review.at
+    return at ? [{ project: p.name, at }] : []
   })
-}
+  const allBlocked = loading
+    ? 'Reading what shipped…'
+    : markable.length === 0
+      ? read.length === 0
+        ? 'No project is shown here to mark reviewed'
+        : read.map((r) => r.review.blocked).join('. ')
+      : null
+  const failed = Object.entries(reviews.failed)
+  const ids = useId()
+  const tabId = (t: WorkTab) => `${ids}-tab-${t}`
+  const panelId = `${ids}-panel`
+  const drawn = read.some((r) => r.drawn)
+  const staleShown = tab === 'all' || tab === 'work' ? stale : []
+  const fit = mergeFits(read.filter((r) => r.drawn).map((r) => r.fit))
 
-function Frame({
-  children,
-  uncounted,
-  showing,
-  onShow,
-}: {
-  children: React.ReactNode
-  uncounted: Uncounted[]
-  showing: boolean
-  onShow: (showing: boolean) => void
-}) {
-  const close = useCallback(() => onShow(false), [onShow])
-  const statement = `${uncounted.length} project${uncounted.length === 1 ? '' : 's'} not counted`
   return (
     <div className="flex h-full min-w-0 flex-1 flex-col">
       <header
@@ -387,36 +232,173 @@ function Frame({
         style={{ height: 'var(--header-h)' }}
       >
         <h1 className="text-[13.5px] font-semibold text-ink">Now</h1>
-        <span className="text-[11.5px] text-faint">what agents are working on, and what needs you</span>
+        <span className="text-[11.5px] text-faint">every project's work, and what needs you</span>
         <span className="ml-auto text-[11.5px] text-faint" data-keys-hint="">
-          j k to move · Enter to open · x to expand
+          {focused ? <span className="mono">{focused.id}</span> : 'j k to move · Enter to open'}
         </span>
-
-        {uncounted.length > 0 && (
-          // Coverage, stated. "Nothing is running" and "I could not ask" are
-          // different answers and must not look the same.
+        {anyUncounted && (
           <button
             type="button"
             className="chip cursor-pointer hover:underline"
             data-tone="warn"
             data-not-counted=""
             aria-haspopup="dialog"
-            aria-expanded={showing}
-            title={`Left out of Now: ${uncounted.map((u) => u.name).join(', ')} — show why`}
-            onClick={() => onShow(true)}
+            aria-expanded={showingUncounted}
+            title={`Left out of Now: ${uncounted.map((u) => u.name).join(', ')}. Show why`}
+            onClick={() => setShowingUncounted(true)}
           >
-            {statement}
+            {uncountedStatement(uncounted)}
           </button>
         )}
       </header>
-      <div className="min-h-0 flex-1">{children}</div>
-      {showing && (
+
+      <ShippedBar
+        lead={capitalize(describeShippedWindow(shippedWindow))}
+        window={shippedWindow}
+        onWindow={setShippedWindow}
+        review={{
+          blocked: allBlocked,
+          label: 'Mark all reviewed',
+          title: `Mark ${markable.map((m) => m.project).join(', ')} reviewed, each up to its own newest closure listed here.`,
+          failed: failed.length > 0 ? failed.map(([name, why]) => `${name}: ${why}`).join('; ') : null,
+          onMark: () => void reviews.mark(markable),
+        }}
+        reachable
+        loading={loading || read.some((r) => r.shippedLoading)}
+        error={null}
+        errorLead=""
+        onRetry={() => undefined}
+        unread={false}
+        more={read.some((r) => r.more)}
+        summary={summary}
+        listed={read.reduce((n, r) => n + r.listed, 0)}
+        noCommitsOnly={noCommitsOnly}
+        onNoCommits={() => setNoCommitsOnly((on) => !on)}
+      />
+
+      <div className="min-h-0 flex-1">
+        <div className="@container h-full overflow-y-auto px-4 py-3 max-md:px-2" data-scroll="now">
+          {noCommitsOnly && (
+            <p className="mb-3 flex items-center gap-2 px-2 text-[12px] text-muted" data-filter-note="">
+              {drawn ? 'Showing only what shipped with no commit naming it.' : 'Nothing shipped in this window lacks a commit now.'}
+              <button type="button" className="btn h-6 text-[11.5px]" onClick={() => setNoCommitsOnly(false)}>
+                Show everything
+              </button>
+            </p>
+          )}
+          {nowQuery.error && (
+            <p className="mb-3 flex items-center gap-2 px-2 text-[12px] text-danger" role="alert" data-asks-failed="">
+              Could not read what was asked of you: {nowQuery.error.message}
+              <button type="button" className="btn h-6 text-[11.5px]" onClick={() => void nowQuery.refetch()}>
+                Retry
+              </button>
+            </p>
+          )}
+          <WorkTabs
+            counts={page.counts}
+            active={page.active}
+            blocked={page.blocked}
+            chosen={tab}
+            tabId={tabId}
+            panelId={panelId}
+            onTab={noCommitsOnly ? null : setTabChoice}
+          />
+          {staleShown.length > 0 && (
+            <div className="mt-3 flex items-center justify-end gap-2 px-2.5">
+              <span className="text-[11.5px] text-faint">
+                {staleShown.length} stale {staleShown.length === 1 ? 'claim' : 'claims'}: in progress with nothing written
+                for over 24 hours
+              </span>
+              <button
+                type="button"
+                className="btn h-6 shrink-0 text-[11.5px]"
+                onClick={() => setReleasing(staleShown)}
+                title="Release every stale claim, one at a time, after one confirmation"
+                data-release-all=""
+              >
+                Release every stale claim
+              </button>
+            </div>
+          )}
+          <div
+            role="tabpanel"
+            id={panelId}
+            aria-labelledby={tabId(tab)}
+            tabIndex={0}
+            className="work-fit-box mt-4 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            style={fit}
+            data-chosen-tab={tab}
+          >
+            <div className="work-fit" data-fit-stale={read.some((r) => r.drawn && r.holds) || undefined}>
+              {loading && <BacklogSkeleton />}
+              {!loading && drawn && <ColumnHeads />}
+              <div className="flex flex-col gap-7" data-now-tree="">
+                {reachable.map((project) => (
+                  <NowProject
+                    key={project.name}
+                    project={project}
+                    show={!loading}
+                    tab={tab}
+                    noCommitsOnly={noCommitsOnly}
+                    shippedWindow={shippedWindow}
+                    legacy={legacy}
+                    answering={busyAnswering}
+                    paused={held}
+                    reviews={reviews}
+                    focusKey={focusKey}
+                    now={now}
+                    onReport={report}
+                    onOpen={(key) => {
+                      const row = rows.find((r) => r.key === key)
+                      if (row) openRow(row)
+                    }}
+                    onOpenIssue={(id) => navigate(nowIssuePath(project.name, id))}
+                    onFocus={steer}
+                    onRelease={(claim) => setReleasing([claim])}
+                    onCloseIssue={setClosing}
+                    onAnswering={answering.mark}
+                  />
+                ))}
+              </div>
+              {!loading && !drawn && !noCommitsOnly && (
+                <p className="flex h-9 items-center px-2.5 text-[12.5px] text-faint" data-empty-tab={tab}>
+                  {EMPTY_TAB[tab]}
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {sheet && (
+        <IssueDetail
+          project={sheet.project}
+          id={sheet.id}
+          onClose={() => navigate(NOW_PATH)}
+          onNavigate={(id) => navigate(nowIssuePath(sheet.project, id))}
+          step={step ?? undefined}
+        />
+      )}
+
+      {releasing && <ReleaseDialog claims={releasing} onClose={() => setReleasing(null)} />}
+      {closing && (
+        <CloseDialog
+          project={closing.project}
+          ids={[closing.id]}
+          onClose={() => setClosing(null)}
+          onClosed={() => {
+            setClosing(null)
+            void qc.invalidateQueries({ queryKey: qk.now })
+          }}
+        />
+      )}
+      {showingUncounted && anyUncounted && (
         <Dialog
-          title={statement}
-          subtitle="Now's lists leave these projects out until they can be read."
-          onClose={close}
+          title={uncountedStatement(uncounted)}
+          subtitle="Now leaves these projects out, in full or in part, until they can be read."
+          onClose={() => setShowingUncounted(false)}
           footer={
-            <button type="button" className="btn" onClick={close}>
+            <button type="button" className="btn" onClick={() => setShowingUncounted(false)}>
               Close
             </button>
           }
@@ -436,446 +418,298 @@ function Frame({
 }
 
 /**
- * One line of counts under the title, in page order, each a link that scrolls
- * its section into view and moves focus to it, so the next Tab lands in that
- * section. A zero is muted but still links, so the line always
- * names every list. A count not known yet reads as a dash.
+ * One project on Now: its top line and, under it, its Work tree for the
+ * page's tab, read as its Work page reads it. It draws nothing while the page
+ * waits on the other projects, or when it has nothing on the tab; it always
+ * reports to the page what the tab bar, the walk and the header need of it.
  */
-function SectionCounts({ counts }: { counts: { key: NowSectionKey; count: string | null; label: string }[] }) {
-  return (
-    <nav
-      aria-label="Sections on Now"
-      className="flex shrink-0 flex-wrap items-center gap-x-1.5 px-4 pt-2 pb-1 text-[11.5px]"
-      data-section-counts=""
-    >
-      {counts.map(({ key, count, label }, i) => {
-        const target = NOW_SECTION[key]
-        const zero = count === null || count === '0'
-        return (
-          <span key={key} className="flex items-center gap-x-1.5">
-            {i > 0 && (
-              <span className="text-faint" aria-hidden="true">
-                {' · '}
-              </span>
-            )}
-            <a
-              href={`#${target}`}
-              className={zero ? 'text-muted hover:underline' : 'text-ink hover:underline'}
-              data-section-link={key}
-              data-zero={zero ? '' : undefined}
-              onClick={(e) => {
-                e.preventDefault()
-                const section = document.getElementById(target)
-                section?.focus({ preventScroll: true })
-                section?.scrollIntoView?.({ block: 'start', behavior: 'smooth' })
-              }}
-            >
-              <span className="mono" data-count="">
-                {count ?? '—'}
-              </span>{' '}
-              {label}
-            </a>
-          </span>
-        )
-      })}
-    </nav>
-  )
-}
-
-/** How each reason but stale reads as a chip, in the order the backend lists
- *  them; stale is the bead's activity, drawn by ActivityMark. */
-const REASON_CHIP: Record<Exclude<NeedsYouReason, 'stale'>, { label: string; tone: string; title: string }> = {
-  human: { label: 'asked for you', tone: 'accent', title: 'Labelled human: someone asked for a person' },
-  blocked: { label: 'blocked', tone: 'danger', title: 'Status is blocked' },
-}
-
-/** A needs-you bead's working entry, which carries its last activity and lease. */
-type WorkingOf = (project: string, id: string) => NowEntry | undefined
-
-function AskedOfYou({
-  list,
+function NowProject({
+  project,
+  show,
+  tab,
+  noCommitsOnly,
+  shippedWindow,
+  legacy,
+  answering,
+  paused,
+  reviews,
+  focusKey,
   now,
-  rowProps,
-  workingOf,
+  onReport,
+  onOpen,
+  onOpenIssue,
+  onFocus,
+  onRelease,
+  onCloseIssue,
   onAnswering,
 }: {
-  list: NeedsYouEntry[]
+  project: Project
+  show: boolean
+  tab: WorkTab
+  noCommitsOnly: boolean
+  shippedWindow: ShippedWindow
+  legacy: number | null
+  answering: boolean
+  paused: boolean
+  reviews: ReturnType<typeof useMarkReviewed>
+  focusKey: string | null
   now: number
-  rowProps: RowPropsFor
-  workingOf: WorkingOf
+  onReport: (name: string, report: ProjectReport | null) => void
+  onOpen: (key: string) => void
+  onOpenIssue: (id: string) => void
+  onFocus: (key: string) => void
+  onRelease: (claim: StaleClaim) => void
+  onCloseIssue: (claim: StaleClaim) => void
   onAnswering: (key: string, busy: boolean) => void
 }) {
+  const name = project.name
+  const { issues, isLoading, error, shippedQuery, shipped, placed, placeError, pageById, allBlocks } = useProjectWork(
+    name,
+    { reachable: true, shippedWindow, legacy, answering, paused },
+  )
+  const [choices, setChoices] = useBlockChoices<boolean>(FOLDS_KEY, name)
+  const [parentChoices, setParentFold] = useBlockChoices<boolean>(PARENT_FOLDS_KEY, name)
+  const foldedParents = useMemo(
+    () => new Set(Object.keys(parentChoices).filter((id) => parentChoices[id] === true)),
+    [parentChoices],
+  )
+  const [allReady, setAllReady] = useState<ReadonlySet<string>>(() => new Set())
+  const [allWaiting, setAllWaiting] = useState<ReadonlySet<string>>(() => new Set())
+  const [allShipped, setAllShipped] = useState<ReadonlySet<string>>(() => new Set())
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
+  const display = useMemo<WorkDisplay>(
+    () => ({
+      folded: (block) => !noCommitsOnly && isFolded(block, choices),
+      tab,
+      allReady,
+      allWaiting,
+      allShipped,
+      foldedParents,
+      noCommitsOnly,
+    }),
+    [choices, tab, allReady, allWaiting, allShipped, foldedParents, noCommitsOnly],
+  )
+  const visible = useMemo(() => visibleBlocks(allBlocks, display), [allBlocks, display])
+  const blocks = useMemo(() => listedBlocks(allBlocks, display), [allBlocks, display])
+  const commitsFailed = shippedQuery.data?.commitsFailed.includes(name) ?? false
+  const unread = shippedQuery.data?.skipped.includes(name) ?? false
+  const shippedLoading = shippedQuery.isLoading || (shipped !== undefined && !placed && !placeError)
+  const mark = reviewMarkOf(shippedQuery.data?.reviewedAt, name, legacy)
+  const at = reviewTarget(shipped ?? [], name, mark)
+  const blocked = reviewBlocker({
+    name,
+    project,
+    loading: shippedLoading,
+    unread: unread || Boolean(shippedQuery.error ?? placeError),
+    pending: reviews.pending.has(name),
+    target: at,
+  })
+  const answerAs = useCallback((id: string, busy: boolean) => onAnswering(outer(name, id), busy), [onAnswering, name])
+  const shippedHere = visible.reduce((n, block) => n + listedShipped(block, display).length, 0)
+
+  const reportOf = useMemo<ProjectReport>(() => {
+    const stale = new Map<string, StaleClaim>()
+    for (const block of visible) {
+      for (const issue of block.inWork) {
+        if (issue.activity === 'stale') stale.set(issue.id, claimOf(name, issue))
+      }
+    }
+    return {
+      settled: !isLoading || error !== null,
+      failed: error !== null,
+      shippedUnread: unread || Boolean(shippedQuery.error ?? placeError),
+      shippedLoading,
+      page: pageCounts(visible, display),
+      drawn: blocks.length > 0,
+      rows: walkOrder(blocks, display).map((row) => ({
+        key: outer(name, row.key),
+        id: row.id,
+        block: outer(name, row.block),
+        section: row.section,
+        project: name,
+      })),
+      stale: [...stale.values()],
+      summary: summarizeShipped(allBlocks),
+      more: shippedQuery.data?.more ?? false,
+      listed: shipped?.length ?? 0,
+      review: blocked === null && at ? { at, blocked: null } : { at: null, blocked: blocked ?? `${name}: nothing to mark` },
+      fit: fitOf(blocks, display),
+      holds: blocks.some((b) => holdsActions(shownRows(b, display))),
+    }
+  }, [
+    visible,
+    blocks,
+    display,
+    allBlocks,
+    name,
+    isLoading,
+    error,
+    unread,
+    shippedQuery.error,
+    shippedQuery.data,
+    placeError,
+    shippedLoading,
+    shipped,
+    blocked,
+    at,
+  ])
+  useEffect(() => onReport(name, reportOf), [onReport, name, reportOf])
+  useEffect(() => () => onReport(name, null), [onReport, name])
+
+  if (!show || issues.length === 0 || error || blocks.length === 0) return null
+
+  const inner = focusKey?.startsWith(name + SEP) ? focusKey.slice(name.length + 1) : null
+  const n = reportOf.page.counts[tab]
+  const toggle = (set: (fn: (s: ReadonlySet<string>) => ReadonlySet<string>) => void, key: string) =>
+    set((s) => {
+      const next = new Set(s)
+      if (!next.delete(key)) next.add(key)
+      return next
+    })
+
   return (
-    <section id={NOW_SECTION.asked} tabIndex={-1} className="mb-5 outline-none" aria-labelledby="now-asked-of-you">
-      <SectionHeading id="now-asked-of-you" title="Asked of you" count={list.length} />
-      {list.length === 0 ? (
-        <p className="px-2 py-1 text-[12px] text-faint">Nothing was asked of you</p>
-      ) : (
-        <ul className="space-y-0.5">
-          {list.map((entry) => {
-            const row = (
-              <NeedsYouRow
-                entry={entry}
-                now={now}
-                working={workingOf(entry.project, entry.issue.id)}
-                {...rowProps('asked', entry.project, entry.issue.id)}
-              />
-            )
-            const key = `${entry.project}/${entry.issue.id}`
-            return (
-              <li key={key}>
-                {entry.reasons.includes('human') ? (
-                  <AskedRow entry={entry} rowKey={key} onAnswering={onAnswering}>
-                    {row}
-                  </AskedRow>
-                ) : (
-                  row
-                )}
-              </li>
-            )
-          })}
-        </ul>
-      )}
+    <section aria-labelledby={`now-project-${name}`} data-now-project={name}>
+      <div className="mb-1 flex items-center gap-2 border-b border-line px-2.5 pb-1.5" data-project-line="">
+        <h2 id={`now-project-${name}`} className="min-w-0 truncate">
+          <Link
+            to={`/${encodeURIComponent(name)}/work`}
+            className="text-[12px] font-semibold tracking-[0.06em] text-muted uppercase hover:text-ink hover:underline"
+            title={`Open ${name}'s Work page`}
+          >
+            {name}
+          </Link>
+        </h2>
+        <ProjectBadges project={project} placement="now" />
+        <span className="ml-auto shrink-0 text-[12px] text-faint" data-project-count={n}>
+          {n} {tab === 'work' ? 'in progress' : EPIC_COUNT_WORD[tab]}
+        </span>
+        {(tab === 'all' || tab === 'shipped') && shippedHere > 0 && (
+          <span className="shrink-0 text-[11.5px] text-faint" data-review-mark="">
+            {reviewMarkWords(mark, now)}
+          </span>
+        )}
+        {(tab === 'all' || tab === 'shipped') && shippedHere > 0 && (
+          <MarkReviewedButton
+            className="h-6 shrink-0 text-[11.5px]"
+            blocked={blocked}
+            title={`Mark ${name} reviewed up to its newest closure listed here; what closes after this list loaded stays unreviewed.`}
+            onClick={() => void (at && reviews.mark([{ project: name, at }]))}
+            data-mark-reviewed={name}
+          />
+        )}
+      </div>
+      <div className="flex flex-col gap-[1.125rem]" data-work-tree="">
+        {blocks.map((block) => (
+          <EpicGroup
+            key={block.key}
+            project={name}
+            block={block}
+            page={pageById}
+            folded={display.folded(block)}
+            foldable={!noCommitsOnly}
+            display={display}
+            focusKey={inner}
+            now={now}
+            commitsFailed={commitsFailed}
+            expanded={expanded}
+            onToggleShipped={(id) => toggle(setExpanded, id)}
+            onShowAllShipped={() => toggle(setAllShipped, block.key)}
+            onFold={() => setChoices(block.key, !display.folded(block))}
+            onShowAllReady={() => toggle(setAllReady, block.key)}
+            onShowAllWaiting={() => toggle(setAllWaiting, block.key)}
+            onFoldParent={(id) => setParentFold(id, !foldedParents.has(id))}
+            onOpen={(key) => onOpen(outer(name, key))}
+            onOpenIssue={onOpenIssue}
+            onFocus={(key) => onFocus(outer(name, key))}
+            onRelease={(issue) => onRelease(claimOf(name, issue))}
+            onCloseIssue={(issue) => onCloseIssue(claimOf(name, issue))}
+            onAnswering={answerAs}
+          />
+        ))}
+      </div>
     </section>
   )
 }
 
-/** A bead labelled human: the owner can reply to it or dismiss it here. */
-function AskedRow({
-  entry,
-  rowKey,
-  onAnswering,
-  children,
-}: {
-  entry: NeedsYouEntry
-  rowKey: string
-  onAnswering: (key: string, busy: boolean) => void
-  children: React.ReactNode
-}) {
-  const onBusy = useCallback((busy: boolean) => onAnswering(rowKey, busy), [onAnswering, rowKey])
-  return (
-    <AnswerableRow project={entry.project} id={entry.issue.id} title={entry.issue.title} onBusy={onBusy}>
-      {children}
-    </AnswerableRow>
-  )
-}
-
-const claimOf = (entry: NeedsYouEntry): StaleClaim => ({
-  project: entry.project,
-  id: entry.issue.id,
-  title: entry.issue.title,
-  assignee: entry.issue.assignee,
+const claimOf = (project: string, issue: Issue): StaleClaim => ({
+  project,
+  id: issue.id,
+  title: issue.title,
+  assignee: issue.assignee,
 })
 
-/**
- * Stale claims, folded by project: each project is one line with its count and
- * the age of its oldest claim, and opens to its rows. The heading counts every
- * claim, open or folded.
- */
-function StaleClaims({
-  list,
-  groups,
-  open,
-  now,
-  rowProps,
-  groupProps,
-  workingOf,
-  onRelease,
-  onCloseIssue,
-}: {
-  list: NeedsYouEntry[]
-  groups: StaleGroup[]
-  /** The projects whose group is open. */
-  open: ReadonlySet<string>
-  now: number
-  rowProps: RowPropsFor
-  groupProps: (project: string) => RowProps
-  workingOf: WorkingOf
-  onRelease: (claims: StaleClaim[]) => void
-  onCloseIssue: (claim: StaleClaim) => void
-}) {
-  return (
-    <section id={NOW_SECTION.stale} tabIndex={-1} className="mb-5 outline-none" aria-labelledby="now-stale-claims">
-      <SectionHeading id="now-stale-claims" title="Stale claims" count={list.length}>
-        {list.length >= 2 && (
-          <button
-            type="button"
-            className="btn h-6 shrink-0 text-[11.5px]"
-            onClick={() => onRelease(list.map(claimOf))}
-            title="Release every stale claim, one at a time, after one confirmation"
-          >
-            Release all
-          </button>
-        )}
-      </SectionHeading>
-      <p className="mb-1.5 px-2 text-[11.5px] text-faint">
-        In a working status with nothing written for over 24 hours, which usually means the agent’s session ended.
-      </p>
-      {list.length === 0 ? (
-        <p className="px-2 py-1 text-[12px] text-faint">No stale claims</p>
-      ) : (
-        <div className="space-y-0.5">
-          {groups.map((group) => {
-            const isOpen = open.has(group.project)
-            const rowsId = `now-stale-${group.project}`
-            return (
-              <div key={group.project} data-stale-group={group.project} data-open={isOpen || undefined}>
-                <StaleGroupLine group={group} now={now} open={isOpen} rowsId={rowsId} {...groupProps(group.project)} />
-                {isOpen && (
-                  <ul id={rowsId} className="space-y-0.5 pl-4" aria-label={`Stale claims in ${group.project}`}>
-                    {group.claims.map((entry) => (
-                      <StaleClaimRow
-                        key={entry.issue.id}
-                        entry={entry}
-                        now={now}
-                        working={workingOf(entry.project, entry.issue.id)}
-                        row={rowProps('stale', entry.project, entry.issue.id)}
-                        onRelease={() => onRelease([claimOf(entry)])}
-                        onCloseIssue={() => onCloseIssue(claimOf(entry))}
-                      />
-                    ))}
-                  </ul>
-                )}
-              </div>
-            )
-          })}
-        </div>
-      )}
-    </section>
+const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
+
+function sumCounts(pages: readonly PageCounts[]): PageCounts {
+  const out: PageCounts = { counts: { all: 0, asked: 0, shipped: 0, work: 0, ready: 0, waiting: 0 }, active: 0, blocked: 0 }
+  for (const p of pages) {
+    for (const t of WORK_TABS) out.counts[t.id] += p.counts[t.id]
+    out.active += p.active
+    out.blocked += p.blocked
+  }
+  return out
+}
+
+function sumSummaries(all: readonly ShippedSummary[]): ShippedSummary {
+  return all.reduce(
+    (sum, s) => ({
+      shipped: sum.shipped + s.shipped,
+      epics: sum.epics + s.epics,
+      noEpic: sum.noEpic + s.noEpic,
+      noCommits: sum.noCommits + s.noCommits,
+    }),
+    { shipped: 0, epics: 0, noEpic: 0, noCommits: 0 },
   )
 }
 
-/** A project's line in Stale claims: 'forge · 6 stale · oldest 3d'. */
-function StaleGroupLine({
-  group,
-  now,
-  open,
-  rowsId,
-  ...row
-}: RowProps & { group: StaleGroup; now: number; open: boolean; rowsId: string }) {
-  const count = group.claims.length
-  return (
-    <RowButton
-      {...row}
-      expanded={open}
-      controls={open ? rowsId : undefined}
-      title={`${open ? 'Fold' : 'Show'} ${group.project}'s ${count} stale claim${count === 1 ? '' : 's'}; the oldest has waited since ${absoluteTime(group.oldest)}`}
-    >
-      <span className="w-3 shrink-0 text-[10px] text-faint" aria-hidden="true">
-        {open ? '▾' : '▸'}
-      </span>
-      <span className="min-w-0 truncate text-[12px] text-muted" data-stale-group-line="">
-        <span className="font-semibold text-ink">{group.project}</span>
-        {' · '}
-        <span className="mono text-[11px]">{count} stale</span>
-        {' · '}
-        <span className="mono text-[11px]">oldest {relativeTime(group.oldest, now)}</span>
-      </span>
-    </RowButton>
-  )
+function mergeFits(fits: readonly CSSProperties[]): CSSProperties {
+  const out: Record<string, number> = { '--id-ch': 0, '--fit-depth': 1, '--fit-toggle': 0 }
+  for (const fit of fits) {
+    for (const [k, v] of Object.entries(fit)) out[k] = Math.max(out[k] ?? 0, Number(v))
+  }
+  return out as CSSProperties
 }
 
-function StaleClaimRow({
-  entry,
-  now,
-  working,
-  row,
-  onRelease,
-  onCloseIssue,
-}: {
-  entry: NeedsYouEntry
-  now: number
-  working: NowEntry | undefined
-  row: RowProps
-  onRelease: () => void
-  onCloseIssue: () => void
-}) {
-  return (
-    <li className="flex items-center gap-1">
-      <div className="min-w-0 flex-1">
-        <NeedsYouRow entry={entry} now={now} working={working} {...row} />
-      </div>
-      <StaleClaimActions project={entry.project} id={entry.issue.id} onRelease={onRelease} onClose={onCloseIssue} />
-    </li>
-  )
+function rowElement(key: string): Element | null {
+  const at = key.indexOf(SEP)
+  if (at === -1) return null
+  const project = key.slice(0, at)
+  const inner = key.slice(at + 1)
+  for (const section of document.querySelectorAll('[data-now-project]')) {
+    if (section.getAttribute('data-now-project') !== project) continue
+    for (const el of section.querySelectorAll('[data-row-key]')) if (el.getAttribute('data-row-key') === inner) return el
+  }
+  return null
 }
 
-function NeedsYouRow({
-  entry,
-  now,
-  working,
-  ...row
-}: RowProps & { entry: NeedsYouEntry; now: number; working: NowEntry | undefined }) {
-  const { issue } = entry
-  return (
-    <RowButton {...row}>
-      <IssueLead issue={issue} />
-      {entry.reasons.map((reason) =>
-        reason === 'stale' ? (
-          <ActivityMark
-            key={reason}
-            activity="stale"
-            lastActivity={working?.lastActivity ?? null}
-            lease={working?.lease ?? NO_LEASE}
-            now={now}
-            chip
-          />
-        ) : (
-          <span
-            key={reason}
-            className="chip shrink-0"
-            data-tone={REASON_CHIP[reason].tone}
-            data-reason={reason}
-            title={REASON_CHIP[reason].title}
-          >
-            {REASON_CHIP[reason].label}
-          </span>
-        ),
-      )}
-      <span className="w-[88px] shrink-0 truncate text-right text-[11px] text-muted" title={entry.project}>
-        {entry.project}
-      </span>
-      <Elapsed since={entry.since} now={now} title={(at) => `Waiting since ${at}`} />
-      <Assignee name={issue.assignee} />
-    </RowButton>
-  )
+interface Uncounted {
+  name: string
+  reason: string
 }
 
-/** A row's button: opens the bead (or unfolds a group), and shows the keyboard highlight. */
-function RowButton({
-  rowKey,
-  focused,
-  onOpen,
-  onHover,
-  onFocus,
-  expanded,
-  controls,
-  title,
-  children,
-}: RowProps & { expanded?: boolean; controls?: string; title?: string; children: React.ReactNode }) {
-  return (
-    <button
-      type="button"
-      onClick={onOpen}
-      onMouseEnter={onHover}
-      onFocus={onFocus}
-      aria-expanded={expanded}
-      aria-controls={controls}
-      title={title}
-      className={clsx(
-        'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors duration-[--dur-fast]',
-        focused ? 'bg-hover outline-none' : 'hover:bg-hover',
-      )}
-      style={{ height: 'var(--row-h)', boxShadow: focused ? 'inset 0 0 0 1px var(--accent)' : undefined }}
-      data-row-key={rowKey}
-      data-focused={focused || undefined}
-    >
-      {children}
-    </button>
-  )
+const uncountedStatement = (uncounted: readonly Uncounted[]) =>
+  `${uncounted.length} project${uncounted.length === 1 ? '' : 's'} not counted`
+
+function notCounted(
+  projects: readonly Project[],
+  nowSkipped: readonly string[],
+  reports: ReadonlyMap<string, ProjectReport>,
+): Uncounted[] {
+  const asksSkipped = new Set(nowSkipped)
+  const names = [...new Set([...projects.map((p) => p.name), ...nowSkipped])].sort()
+  return names.flatMap((name) => {
+    const project = projects.find((p) => p.name === name)
+    if (!project || !project.reachable) {
+      return [{ name, reason: `Unreachable: ${project?.reason || 'its server did not answer'}` }]
+    }
+    const r = reports.get(name)
+    if (r?.failed) return [{ name, reason: 'Could not be read just now, so it is missing from every list on Now' }]
+    const missing = [asksSkipped.has(name) && 'Asked of you', r?.shippedUnread && 'Shipped'].filter(Boolean)
+    if (missing.length === 0) return []
+    return [{ name, reason: `Could not be read just now, so it is missing from ${missing.join(' and ')}` }]
+  })
 }
 
-/** Priority, status, id and title: the start of every row on this screen. A
- *  status other than in_progress is named, so a step reads without colour. */
-function IssueLead({ issue }: { issue: NowIssue }) {
-  return (
-    <>
-      <PriorityBadge priority={issue.priority} />
-      <StatusDot status={issue.status} />
-      {issue.status !== 'in_progress' && (
-<span className="mono shrink-0 text-[10.5px] text-muted">{issue.status}</span>
-      )}
-      <span className="mono w-[104px] shrink-0 truncate text-[11px] text-faint">{issue.id}</span>
-      <span className="min-w-0 flex-1 truncate text-[12.5px] text-ink" title={issue.title}>
-        {issue.title}
-      </span>
-    </>
-  )
-}
-
-/** Time since `since`, counting up with the view's ticker. */
-function Elapsed({
-  since,
-  now,
-  title,
-}: {
-  since: string | null
-  now: number
-  title: (at: string) => string
-}) {
-  const at = since ? Date.parse(since) : NaN
-  const elapsed = Number.isNaN(at) ? null : Math.max(0, now - at)
-  return (
-    <span
-      className="mono w-[68px] shrink-0 text-right text-[10.5px] text-faint"
-      title={since ? title(absoluteTime(since)) : undefined}
-    >
-      {elapsed === null ? '—' : formatDuration(elapsed)}
-    </span>
-  )
-}
-
-function ProjectGroup({
-  project,
-  rows,
-  now,
-  info,
-  rowProps,
-}: {
-  project: string
-  rows: NowEntry[]
-  now: number
-  /** The project's record, for its integration badges; absent while loading. */
-  info: Project | undefined
-  rowProps: RowPropsFor
-}) {
-
-  return (
-    <section className="mb-4">
-      <header className="mb-1.5 flex items-center gap-2">
-        <h2 className="text-[11.5px] font-semibold text-ink">{project}</h2>
-        <span className="mono text-[10.5px] text-faint">{rows.length}</span>
-        {info && <ProjectBadges project={info} placement="now" />}
-        <span className="hairline ml-1 flex-1 opacity-60" aria-hidden="true" />
-      </header>
-
-      <ul className="space-y-0.5">
-        {rows.map((entry) => (
-          <NowRow key={entry.issue.id} entry={entry} now={now} {...rowProps('inWork', project, entry.issue.id)} />
-        ))}
-      </ul>
-    </section>
-  )
-}
-
-function NowRow({ entry, now, ...row }: RowProps & { entry: NowEntry; now: number }) {
-  const { issue } = entry
-
-  return (
-    <li>
-      <RowButton {...row}>
-        <IssueLead issue={issue} />
-
-        <ActivityMark activity={entry.activity} lastActivity={entry.lastActivity} lease={entry.lease} now={now} />
-
-        <Elapsed
-          since={entry.inStatusSince}
-          now={now}
-          title={(at) => `In ${issue.status} since ${at}`}
-        />
-
-        <Assignee name={issue.assignee} />
-      </RowButton>
-    </li>
-  )
-}
-
-/**
- * A 1s tick, so time-in-status counts up rather than sitting still.
- *
- * Deliberately local to this view: nothing else on screen needs a per-second
- * re-render, and hoisting it would make the whole app repaint every second.
- */
 function useTicker(): number {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
@@ -884,3 +718,4 @@ function useTicker(): number {
   }, [])
   return now
 }
+

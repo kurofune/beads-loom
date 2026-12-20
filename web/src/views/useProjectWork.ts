@@ -32,7 +32,8 @@ export function useProjectWork(
     shippedWindow,
     legacy,
     answering,
-  }: { reachable: boolean; shippedWindow: ShippedWindow; legacy: number | null; answering: boolean },
+    paused = false,
+  }: { reachable: boolean; shippedWindow: ShippedWindow; legacy: number | null; answering: boolean; paused?: boolean },
 ) {
   const { issues, total, isLoading, isFetching, error, refetch } = useIssues(projectName, {
     includeClosed: true,
@@ -72,7 +73,7 @@ export function useProjectWork(
     if (behindPage) void refetchAncestry()
   }, [behindPage, refetchAncestry])
 
-  const needsYou = useNowRead({ answering, enabled: reachable, interval: 60_000 }).data?.needsYou
+  const needsYou = useNowRead({ answering, paused, enabled: reachable, interval: 60_000 }).data?.needsYou
   const asked = useMemo(
     () => splitNeedsYou((needsYou ?? []).filter((entry) => entry.project === projectName)).askedOfYou,
     [needsYou, projectName],

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DiscoveryStatus } from '@/api/types'
 import { PROJECT_SNIPPET } from '@/components/NoProjectsFound'
 import { IntegrationRoots, IntegrationRoutes } from '@/integrations'
+import { issuePage, testIssue } from '@/test/issues'
 import { testProject } from '@/test/projects'
 import { DEFAULT_THEME, nextTheme, STORAGE_KEY, THEMES, themeOf, type ThemeId } from '@/lib/theme'
 import App from './App'
@@ -309,25 +310,12 @@ describe('opening on Now (lm-jrg)', () => {
     await mountApp(
       {
         ...withProjects(),
-        '/api/now': () => ({
-          status: 200,
-          body: {
-            entries: [
-              {
-                project: 'alpha',
-                issue: { id: 'alpha-1', title: 'A bead', status: 'in_progress', priority: 1, ready: false, assignee: 'w', startedAt: null },
-                inStatusSince: null,
-                stale: false,
-              },
-            ],
-            needsYou: [],
-            skipped: [],
-          },
-        }),
+        '/api/projects/alpha/issues': () =>
+          issuePage(testIssue({ id: 'alpha-1', title: 'A bead', status: 'in_progress', ready: false, assignee: 'w' })),
       },
       '/now',
     )
-    const row = () => container.querySelector<HTMLElement>('[data-row-key="inWork alpha/alpha-1"]')
+    const row = () => container.querySelector<HTMLElement>('[data-now-project="alpha"] [data-row="alpha-1"]')
     await until(() => row() !== null)
     await act(async () => row()!.click())
     await until(() => container.querySelector('[aria-label="Close issue"]') !== null)
@@ -348,25 +336,12 @@ describe('opening on Now (lm-jrg)', () => {
     await mountApp(
       {
         ...withProjects(),
-        '/api/now': () => ({
-          status: 200,
-          body: {
-            entries: [
-              {
-                project: 'alpha',
-                issue: { id: 'alpha-1', title: 'A bead', status: 'in_progress', priority: 1, ready: false, assignee: 'w', startedAt: null },
-                inStatusSince: null,
-                stale: false,
-              },
-            ],
-            needsYou: [],
-            skipped: [],
-          },
-        }),
+        '/api/projects/alpha/issues': () =>
+          issuePage(testIssue({ id: 'alpha-1', title: 'A bead', status: 'in_progress', ready: false, assignee: 'w' })),
       },
       '/now',
     )
-    const row = () => container.querySelector<HTMLElement>('[data-row-key="inWork alpha/alpha-1"]')
+    const row = () => container.querySelector<HTMLElement>('[data-now-project="alpha"] [data-row="alpha-1"]')
     const help = () => document.querySelector('[role="dialog"][aria-label="Keyboard shortcuts"]')
     await until(() => row() !== null)
 
