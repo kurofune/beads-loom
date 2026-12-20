@@ -72,7 +72,8 @@
 
 ## Next checkpoint
 
-None queued. Use Loom on real projects and file what it gets wrong. Watch:
+Open: loom-mmnr, a CI flake in the work-columns browser test (one timeout
+in run 50607995423). Otherwise use Loom on real projects and file what it gets wrong. Watch:
 Now reads one shipped list per reachable project each minute (10 with 10
 projects), where the old Now read one across all; if that load shows, share one
 cross-project read.
