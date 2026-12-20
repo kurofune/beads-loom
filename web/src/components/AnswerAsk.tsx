@@ -54,6 +54,24 @@ export function AnswerableRow({
   )
 }
 
+/** Which rows have a reply or a dismissal open, by key: `busy` while any
+ *  does, so a page can hold its reads and keyboard walk under it. */
+export function useAnswering(): { busy: boolean; mark: (key: string, busy: boolean) => void } {
+  const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set())
+  const mark = useCallback(
+    (key: string, busy: boolean) =>
+      setOpen((current) => {
+        if (current.has(key) === busy) return current
+        const next = new Set(current)
+        if (busy) next.add(key)
+        else next.delete(key)
+        return next
+      }),
+    [],
+  )
+  return { busy: open.size > 0, mark }
+}
+
 /**
  * The owner's two answers to a bead that asks for a person, for a row to
  * place: `buttons` (Reply and Dismiss) on the row, and `below` (the reply

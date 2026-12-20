@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useState } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import clsx from 'clsx'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { api, ApiError } from '@/api/client'
+import { useQueryClient } from '@tanstack/react-query'
+import { useNowRead } from '@/api/now'
 import { qk } from '@/api/hooks'
-import type { NeedsYouEntry, NeedsYouReason, NowEntry, NowIssue, NowResponse, Project } from '@/api/types'
+import type { NeedsYouEntry, NeedsYouReason, NowEntry, NowIssue, Project } from '@/api/types'
 import { BacklogSkeleton, ErrorState } from '@/components/states'
 import { CloseDialog } from '@/components/CloseDialog'
 import { Dialog } from '@/components/Dialog'
@@ -108,21 +108,7 @@ export function NowView({ projects }: { projects: Project[] }) {
   const busyAnswering = answering.size > 0
   const held = Boolean(releasing || closing || showingUncounted || busyAnswering)
 
-  const query = useQuery<NowResponse, ApiError>({
-    queryKey: qk.now,
-    queryFn: () => api.now(),
-    // Cross-project, so no single db-invalidated covers it; a slow poll is the
-    // honest mechanism here. Held while a dialog or a reply is up, so the rows
-    // do not move under it. Under a reply nothing reads Now at all, not even a
-    // write's own invalidation: a read would drop a project that went
-    // unreachable meanwhile, and with it the reply being written. Whatever was
-    // invalidated meanwhile is read once the reply closes.
-    enabled: !busyAnswering,
-    refetchInterval: held ? false : 20_000,
-    refetchOnWindowFocus: !held,
-    refetchOnReconnect: !held,
-    staleTime: 10_000,
-  })
+  const query = useNowRead({ answering: busyAnswering, paused: held, interval: 20_000 })
 
   const dialog = releasing ? (
     <ReleaseDialog claims={releasing} onClose={stopReleasing} />
