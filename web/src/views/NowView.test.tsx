@@ -382,6 +382,23 @@ describe('NowView: Shipped', () => {
 })
 
 describe('NowView: the keyboard and the sheet', () => {
+  it('copies a line for an agent naming the project it is in, by y and by its button', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    const container = await renderNow()
+    await pickTab(container, 'work')
+    await press('j')
+    expect(focusedRow(container)).toBe('mill/mill-loose')
+    expect(container.querySelector('[data-keys-hint]')?.textContent).toBe('mill-loose · y to copy for agent')
+    await press('y')
+    expect(writeText).toHaveBeenLastCalledWith(expect.stringMatching(/^Bead mill-loose in project mill: [^]*cd '\/work\/mill' && bd show mill-loose$/))
+
+    const kasLine = projectEl(container, 'kas').querySelector('[data-row="kas-p.1"]')!.closest('li')!
+    await act(async () => kasLine.querySelector<HTMLButtonElement>(':scope > [data-copy-agent]')!.click())
+    expect(writeText).toHaveBeenLastCalledWith(expect.stringMatching(/^Bead kas-p\.1 in project kas: [^]*cd '\/work\/kas' && bd show kas-p\.1$/))
+    expect(location).toBe('/now')
+  })
+
   it('walks every row with j and k across projects, and Enter opens the sheet on Now’s own route', async () => {
     const container = await renderNow()
     await pickTab(container, 'work')

@@ -12,6 +12,7 @@ import { StaleBanner } from '@/components/StaleBanner'
 import { BacklogSkeleton, EmptyState, ErrorState, UnreachableState } from '@/components/states'
 import { IssueDetail } from '@/views/IssueDetail'
 import { useOverlayOpen } from '@/keyboard/overlay'
+import { pressCopyForAgent } from '@/components/CopyForAgent'
 import { useShortcuts } from '@/keyboard/useShortcuts'
 import { boardScope } from '@/lib/board'
 import { reveal } from '@/lib/reveal'
@@ -212,6 +213,7 @@ function WorkScreen({ projects, projectName }: { projects: Project[]; projectNam
     'issue.open': () => {
       if (focused) openRow(focused)
     },
+    'issue.copyForAgent': () => pressCopyForAgent(focusKey ? rowElement(focusKey) : null),
     'issue.close': () => {
       if (openId) return toRoute()
       setFocusKey(null)
@@ -361,7 +363,15 @@ function WorkScreen({ projects, projectName }: { projects: Project[]; projectNam
   return (
     <div className="flex h-full min-w-0 flex-1 flex-col">
       <TopBar project={project} current="work">
-        <span className="text-[11.5px] text-faint">{focused ? <span className="mono">{focused.id}</span> : 'j k to move · Enter to open'}</span>
+        <span className="text-[11.5px] text-faint">
+          {focused ? (
+            <>
+              <span className="mono">{focused.id}</span> · y to copy for agent
+            </>
+          ) : (
+            'j k to move · Enter to open'
+          )}
+        </span>
       </TopBar>
 
       {stale && project && <StaleBanner project={project.name} reason={project.reason} />}

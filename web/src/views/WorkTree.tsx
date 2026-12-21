@@ -1,12 +1,14 @@
-import { useCallback, useId, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useId, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import clsx from 'clsx'
 import type { Issue, IssueStatus, NeedsYouEntry, Priority, ShippedTicket } from '@/api/types'
 import { ActivityMark, LeaseMark } from '@/components/ActivityMark'
 import { useAnswer } from '@/components/AnswerAsk'
+import { CopyForAgentButton } from '@/components/CopyForAgent'
 import { closeOutcome, ShippedChips, ShippedDetail, ShippedToggle } from '@/components/ShippedRow'
 import { StaleClaimActions } from '@/components/StaleClaimActions'
 import { Assignee, PriorityBadge } from '@/components/primitives'
 import { TypeGlyph } from '@/components/TypeGlyph'
+import type { AgentBead } from '@/lib/agent-prompt'
 import { statusLabel } from '@/lib/beads'
 import { lastActivityAgo, type ContainerCount } from '@/lib/activity'
 import { absoluteTime } from '@/lib/time'
@@ -317,80 +319,82 @@ export function EpicGroup({
   }
 
   return (
-    <section role="group" aria-label={label} data-block={block.key} data-folded={folded || undefined}>
-      <div
-        className={clsx('flex items-center', LINE, HOLDS_COLUMNS)}
-        style={{ height: EPIC_H, ['--epic-id' as string]: `${(block.epic?.id.length ?? 0) * 6.9}px` }}
-        data-epic-line=""
-      >
-        <button
-          type="button"
-          className="btn btn-quiet h-6 w-4 shrink-0 justify-center px-0"
-          aria-expanded={!folded}
-          aria-label={`${folded ? 'Unfold' : 'Fold'} ${label}`}
-          title={foldable ? (folded ? 'Unfold this epic' : 'Fold this epic') : 'Clear the no-commits filter to fold'}
-          disabled={!foldable}
-          onClick={onFold}
+    <TreeProject.Provider value={project}>
+      <section role="group" aria-label={label} data-block={block.key} data-folded={folded || undefined}>
+        <div
+          className={clsx('flex items-center', LINE, HOLDS_COLUMNS)}
+          style={{ height: EPIC_H, ['--epic-id' as string]: `${(block.epic?.id.length ?? 0) * 6.9}px` }}
+          data-epic-line=""
         >
-          <FoldChevron folded={folded} />
-        </button>
+          <button
+            type="button"
+            className="btn btn-quiet h-6 w-4 shrink-0 justify-center px-0"
+            aria-expanded={!folded}
+            aria-label={`${folded ? 'Unfold' : 'Fold'} ${label}`}
+            title={foldable ? (folded ? 'Unfold this epic' : 'Fold this epic') : 'Clear the no-commits filter to fold'}
+            disabled={!foldable}
+            onClick={onFold}
+          >
+            <FoldChevron folded={folded} />
+          </button>
 
-        <h2 className="flex min-w-0 shrink-[1000000] items-center" data-epic-title="">
-          {block.epic ? (
-            <button
-              type="button"
-              className="flex min-w-0 items-center gap-[var(--line-gap)] rounded-sm text-left hover:underline"
-              onClick={() => block.epic && onOpenIssue(block.epic.id)}
-              title={`Open ${block.epic.id}`}
-            >
-              <TypeGlyph type={block.epic.type} className="h-4 w-4 shrink-0" />
-              <span className="min-w-[1.75rem] truncate text-[15px] font-semibold text-ink">{block.epic.title}</span>
-              <span className="mono shrink-0 text-[11.5px] text-faint">{block.epic.id}</span>
-            </button>
-          ) : (
-            <span className="min-w-[1.75rem] truncate text-[15px] font-semibold text-ink">No epic</span>
-          )}
-        </h2>
+          <h2 className="flex min-w-0 shrink-[1000000] items-center" data-epic-title="">
+            {block.epic ? (
+              <button
+                type="button"
+                className="flex min-w-0 items-center gap-[var(--line-gap)] rounded-sm text-left hover:underline"
+                onClick={() => block.epic && onOpenIssue(block.epic.id)}
+                title={`Open ${block.epic.id}`}
+              >
+                <TypeGlyph type={block.epic.type} className="h-4 w-4 shrink-0" />
+                <span className="min-w-[1.75rem] truncate text-[15px] font-semibold text-ink">{block.epic.title}</span>
+                <span className="mono shrink-0 text-[11.5px] text-faint">{block.epic.id}</span>
+              </button>
+            ) : (
+              <span className="min-w-[1.75rem] truncate text-[15px] font-semibold text-ink">No epic</span>
+            )}
+          </h2>
 
-        <span
-          className={clsx(
-            'mr-auto max-w-[calc(100%-var(--epic-reserve))] min-w-0 shrink grow basis-auto overflow-hidden',
-            OWN_GAP.outer,
-          )}
-          data-epic-progress=""
-        >
           <span
             className={clsx(
-              'flex h-[18px] flex-wrap content-start items-center gap-x-2.5 gap-y-1 overflow-hidden',
-              OWN_GAP.inner,
+              'mr-auto max-w-[calc(100%-var(--epic-reserve))] min-w-0 shrink grow basis-auto overflow-hidden',
+              OWN_GAP.outer,
             )}
+            data-epic-progress=""
           >
-            {block.epic?.status === 'closed' && (
-              <span
-                className="chip shrink-0"
-                data-epic-closed=""
-                title="This epic is closed; it shows here for what it shipped"
-              >
-                closed
-              </span>
-            )}
-            {block.progress && <Progress {...block.progress} />}
+            <span
+              className={clsx(
+                'flex h-[18px] flex-wrap content-start items-center gap-x-2.5 gap-y-1 overflow-hidden',
+                OWN_GAP.inner,
+              )}
+            >
+              {block.epic?.status === 'closed' && (
+                <span
+                  className="chip shrink-0"
+                  data-epic-closed=""
+                  title="This epic is closed; it shows here for what it shipped"
+                >
+                  closed
+                </span>
+              )}
+              {block.progress && <Progress {...block.progress} />}
+            </span>
           </span>
-        </span>
 
-        <span className={clsx('truncate text-[12px] text-faint', COL.count)} title={count.join('')} data-epic-count={n}>
-          <EpicCount count={count} />
-        </span>
-        <span className={COL.updated} aria-hidden="true" data-col-slot="updated" />
-      </div>
+          <span className={clsx('truncate text-[12px] text-faint', COL.count)} title={count.join('')} data-epic-count={n}>
+            <EpicCount count={count} />
+          </span>
+          <span className={COL.updated} aria-hidden="true" data-col-slot="updated" />
+        </div>
 
-      {!folded &&
-        (tab === 'all' ? ROW_SECTIONS.filter((section) => listsOnAll(section)) : [tab]).map((section) => (
-          <ul key={section} data-part={SECTION_NAME[section]}>
-            {list(section)}
-          </ul>
-        ))}
-    </section>
+        {!folded &&
+          (tab === 'all' ? ROW_SECTIONS.filter((section) => listsOnAll(section)) : [tab]).map((section) => (
+            <ul key={section} data-part={SECTION_NAME[section]}>
+              {list(section)}
+            </ul>
+          ))}
+      </section>
+    </TreeProject.Provider>
   )
 }
 
@@ -776,6 +780,28 @@ function Rails({ depth, elbow = true }: { depth: number; elbow?: boolean }) {
   )
 }
 
+const TreeProject = createContext('')
+
+const beadOf = (issue: Issue): AgentBead => ({ ...issue, waitsOn: issue.blockedBy })
+
+const SHOWN_ON_HOVERED_OR_FOCUSED_LINE =
+  'pointer-events-none opacity-0 group-hover/line:pointer-events-auto group-hover/line:opacity-100 group-has-[[data-focused]]/line:pointer-events-auto group-has-[[data-focused]]/line:opacity-100 data-[copied]:opacity-100'
+const OVER_LINE_END_FADING_WHAT_IT_COVERS =
+  'absolute z-[1] shadow-[inset_0_0_0_1px_var(--border),-20px_0_12px_-4px_var(--surface-hover)]'
+
+function RowCopy({ bead }: { bead: AgentBead }) {
+  const project = useContext(TreeProject)
+  return (
+    <CopyForAgentButton
+      project={project}
+      bead={bead}
+      tabIndex={-1}
+      className={clsx(SHOWN_ON_HOVERED_OR_FOCUSED_LINE, OVER_LINE_END_FADING_WHAT_IT_COVERS)}
+      style={{ right: 'var(--line-pad)', top: `calc((${ROW_H} - 1.5rem) / 2)` }}
+    />
+  )
+}
+
 function TicketLine({
   rowKey: key,
   focused,
@@ -783,12 +809,13 @@ function TicketLine({
   onFocus,
   id,
   depth = 0,
+  bead,
   below,
   children,
-}: RowProps & { id: string; depth?: number; below?: ReactNode; children: ReactNode }) {
+}: RowProps & { id: string; bead: AgentBead; depth?: number; below?: ReactNode; children: ReactNode }) {
   return (
     <li
-      className="relative flex flex-wrap items-center"
+      className="group/line relative flex flex-wrap items-center"
       style={{ paddingLeft: depth > 0 ? `${depth * INDENT}rem` : undefined, ['--line-depth' as string]: depth }}
       data-nested={depth > 0 || undefined}
       data-depth={depth > 0 ? depth : undefined}
@@ -812,6 +839,7 @@ function TicketLine({
       >
         {children}
       </div>
+      <RowCopy bead={bead} />
       {below && <div className="basis-full">{below}</div>}
     </li>
   )
@@ -929,7 +957,7 @@ function TicketRow({
   children?: ReactNode
 }) {
   return (
-    <TicketLine {...row} id={issue.id}>
+    <TicketLine {...row} id={issue.id} bead={beadOf(issue)}>
       <TypeGlyph type={issue.type} className="h-3.5 w-3.5" />
       <LineId id={issue.id} />
       <span className={clsx(TITLE, 'text-ink')} title={issue.title}>
@@ -971,7 +999,13 @@ function AskedLine({
   const onBusy = useCallback((busy: boolean) => onAnswering(id, busy), [onAnswering, id])
   const answer = useAnswer({ project: entry.project, id, title: entry.issue.title, onBusy })
   return (
-    <TicketLine {...row} id={id} depth={1} below={answer.below}>
+    <TicketLine
+      {...row}
+      id={id}
+      bead={{ ...entry.issue, type: issue?.type, waitsOn: issue?.blockedBy }}
+      depth={1}
+      below={answer.below}
+    >
       <TypeGlyph type={issue?.type ?? ''} className="h-3.5 w-3.5" />
       <LineId id={id} />
       <span className={clsx(TITLE, 'text-ink')} title={entry.issue.title}>
@@ -1003,7 +1037,7 @@ function BlockerRow({
   now: number
 }) {
   return (
-    <TicketLine {...row} id={blocker.id}>
+    <TicketLine {...row} id={blocker.id} bead={issue ? beadOf(issue) : { ...blocker, status: blocker.status ?? undefined }}>
       <TypeGlyph type={blocker.type ?? ''} className="h-3.5 w-3.5" />
       <LineId id={blocker.id} className="text-ink" />
       <span className={clsx(TITLE, 'text-ink')} title={blocker.title}>
@@ -1071,7 +1105,12 @@ function ShippedLine({
   const panelId = useId()
   const { reason, firstLine } = closeOutcome(ticket)
   return (
-    <li className="relative" style={{ paddingLeft: `${INDENT}rem` }} data-shipped-ticket={ticket.id} data-depth={1}>
+    <li
+      className="group/line relative"
+      style={{ paddingLeft: `${INDENT}rem` }}
+      data-shipped-ticket={ticket.id}
+      data-depth={1}
+    >
       <Rails depth={1} />
       <div className="flex items-center gap-1">
         <ShippedToggle ticket={ticket} open={open} panelId={panelId} onToggle={onToggle} />
@@ -1118,6 +1157,7 @@ function ShippedLine({
           />
         </button>
       </div>
+      <RowCopy bead={{ ...ticket, status: 'closed' }} />
       {open && <ShippedDetail ticket={ticket} id={panelId} />}
     </li>
   )
@@ -1160,7 +1200,7 @@ function ParentLine({
   const focused = row?.focused ?? false
   return (
     <li
-      className="relative"
+      className="group/line relative"
       data-container={issue.id}
       data-parent-line=""
       data-container-listed={listed || undefined}
@@ -1199,6 +1239,7 @@ function ParentLine({
         </span>
         <span className={COL.updated} aria-hidden="true" data-col-slot="updated" />
       </button>
+      <RowCopy bead={beadOf(issue)} />
       {fold && (
         <button
           type="button"
