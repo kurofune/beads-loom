@@ -3,7 +3,7 @@
 **Mode:** post-launch.
 **Goal:** keep Loom working for any beads user: public CI green, review follow-ups worked down.
 **Direction (20 Dec, DECISIONS.md):** Loom is where the owner sees and decides; the work goes through the owner's agent.
-**Last change:** Copy for agent on Work and Now lines and the bead sheet (loom-58dt, 21 Dec); before it, Asked of you lists only beads labelled `human` (loom-4ikm). The product it left is below.
+**Last change:** Copy for agent on Work and Now lines and the bead sheet (loom-58dt, 21 Dec, relanded in 09873d9 after a revert over the flake); before it, Asked of you lists only beads labelled `human` (loom-4ikm). The product it left is below.
 
 ## Product
 
@@ -80,7 +80,11 @@
 
 ## Next checkpoint
 
-Open: loom-mmnr, a CI flake in the work-columns browser test (one timeout in run 50607995423). Otherwise use Loom on real
+Open: loom-mmnr, a CI flake in the work-columns browser test (timeouts in
+runs 50607995423 and 50730824399). Likely cause, not proven: its vite server
+and text-size's shared one dep cache while running at once; work-columns now
+has its own `cacheDir`. A CI failure in that test alone is the flake: rerun
+once and carry on; do not revert (owner, 21 Dec). Otherwise use Loom on real
 projects and file what it gets wrong; after a week, review the old-tracker
 features (board drag, backlog edits, create forms). Watch:
 Now reads one shipped list per reachable project each minute (10 with 10

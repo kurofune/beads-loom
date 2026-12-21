@@ -41,6 +41,7 @@ beforeAll(async () => {
     ...app,
     configFile: false,
     root: WEB_ROOT,
+    cacheDir: 'node_modules/.vite-work-columns',
     logLevel: 'silent',
     clearScreen: false,
     server: { port: 0, strictPort: false, hmr: false },
