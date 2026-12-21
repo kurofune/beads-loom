@@ -22,7 +22,6 @@ with a section below say how they were captured.
 | `loom-hqhz.1/` | Work with All and Asked of you leading the tab bar: All in tab order, an ask with its Reply box open, light and dark |
 | `loom-hqhz.2/` | Now with Work's tab bar and tree, each project a top line: All in dark and light, and In progress scrolled to a stale claim with release and close |
 | `loom-4ikm/` | Now on Waiting on (fixture data), dark and light: blocker rows with their 'N wait on it' count, and `loom-3ft.6`, a blocked bead that names no blocker, as a row of its own |
-| `loom-58dt/` | Copy for agent (fixture data): on a hovered Now line over Updated and Pri, dark at 1400px and light at 1000px where it fades Status; and in the bead sheet's header |
 | `lm-0dt/` | The Work view leading with what shipped, and a project opening on it |
 | `lm-25m/` | The bead sheet leading with the blocker, the outcome or the children, for each kind of bead |
 | `lm-46m/` | Now when most working tickets are stale: In work keeps the live ones, Stale claims in view |

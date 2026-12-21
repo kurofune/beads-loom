@@ -24,11 +24,7 @@ vi.mock('@/lib/reveal', async (original) => ({
 }))
 vi.mock('@/views/IssueDetail', () => ({
   IssueDetail: ({ id, step }: { id: string; step?: { list?: string; at: number; total: number } }) => (
-    <div data-sheet={id} data-issue-sheet="" data-step-list={step?.list} data-step={step && `${step.at} of ${step.total}`}>
-      <button type="button" data-copy-agent="" onClick={(event) => (event.currentTarget.textContent = 'Copied')}>
-        Copy for agent
-      </button>
-    </div>
+    <div data-sheet={id} data-step-list={step?.list} data-step={step && `${step.at} of ${step.total}`} />
   ),
 }))
 
@@ -863,7 +859,7 @@ describe('WorkView in work by activity (lm-gqp)', () => {
     expect(button(stale, 'release').getAttribute('aria-label')).toBe('Release kas-e.1')
     expect(button(stale, 'close').getAttribute('aria-label')).toBe('Close kas-e.1')
     for (const id of ['kas-e.2', 'kas-e.3', 'kas-e.4']) {
-      expect(container.querySelector(`[data-row="${id}"]`)?.closest('li')?.querySelector('button:not([data-copy-agent])')).toBeNull()
+      expect(container.querySelector(`[data-row="${id}"]`)?.closest('li')?.querySelector('button')).toBeNull()
     }
 
     await act(async () => button(stale, 'release').click())
@@ -1411,54 +1407,5 @@ describe('WorkView: All and Asked of you', () => {
     await act(async () => confirm.click())
     await settle()
     expect(dismiss).toHaveBeenCalledWith('kas', 'kas-p.2')
-  })
-})
-
-describe('WorkView: Copy for agent', () => {
-  const clipboard = () => {
-    const writeText = vi.fn().mockResolvedValue(undefined)
-    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
-    return writeText
-  }
-  const copyOn = (container: HTMLElement, id: string) =>
-    container.querySelector(`[data-row="${id}"]`)?.closest('li')?.querySelector<HTMLButtonElement>(':scope > [data-copy-agent]')
-
-  it('puts Copy for agent on a line, out of the tab order, and copies the bead without opening it', async () => {
-    const writeText = clipboard()
-    vi.spyOn(api, 'projects').mockResolvedValue([project])
-    const container = await renderWork()
-    await pickTab(container, 'ready')
-    const copy = copyOn(container, 'kas-p.1')
-    expect(copy?.textContent).toBe('Copy for agent')
-    expect(copy?.tabIndex).toBe(-1)
-    await act(async () => copy!.click())
-    expect(location).toBe('/kas/work')
-    expect(writeText).toHaveBeenCalledWith(
-      ['Bead kas-p.1 in project kas: Title kas-p.1', 'Task · P0 · Open', "Read it with: cd '/work/kas' && bd show kas-p.1"].join(
-        '\n',
-      ),
-    )
-    expect(copy?.textContent).toBe('Copied')
-  })
-
-  it('copies the focused line on y, and the open sheet’s bead while one is open', async () => {
-    const writeText = clipboard()
-    vi.spyOn(api, 'projects').mockResolvedValue([project])
-    const container = await renderWork()
-    await pickTab(container, 'ready')
-    await press('j')
-    const id = focusedRow(container)!
-    expect(document.body.textContent).toContain(`${id} · y to copy for agent`)
-    await press('y')
-    expect(writeText).toHaveBeenLastCalledWith(expect.stringMatching(new RegExp(`^Bead ${id.replace(/\./g, '\\.')} in project kas: `)))
-
-    await press('Enter')
-    await settle()
-    expect(location).toBe(`/kas/work/issue/${id}`)
-    const sheetCopy = document.querySelector<HTMLButtonElement>(`[data-sheet="${id}"] [data-copy-agent]`)
-    expect(sheetCopy?.textContent).toBe('Copy for agent')
-    await press('y')
-    expect(writeText).toHaveBeenCalledTimes(1)
-    expect(sheetCopy?.textContent).toBe('Copied')
   })
 })

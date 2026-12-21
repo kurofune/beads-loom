@@ -98,14 +98,6 @@ export const SHORTCUTS: Shortcut[] = [
     alsoBy: 'Click a row',
   },
   {
-    id: 'issue.copyForAgent',
-    surfaces: ['work', 'now'],
-    keys: ['y'],
-    label: 'Copy the focused or open bead as a prompt for an agent',
-    group: 'Issue',
-    alsoBy: 'Hover a line and click Copy for agent, or click it in the bead sheet',
-  },
-  {
     id: 'issue.close',
     surfaces: ['work', 'initiatives', 'backlog', 'board', 'graph', 'now'],
     keys: ['Escape'],
