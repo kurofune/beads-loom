@@ -14,6 +14,7 @@ import { useIntegrations } from '@/integrations'
 import { InitiativeHealth } from '@/components/InitiativeHealth'
 import { IssueCommits } from '@/components/IssueCommits'
 import { TicketSummary } from '@/components/TicketSummary'
+import { CopyForAgentButton } from '@/components/CopyForAgent'
 import { CloseDialog } from '@/components/CloseDialog'
 import { ReleaseDialog } from '@/components/ReleaseDialog'
 import { EditMenu } from '@/components/EditMenu'
@@ -124,6 +125,7 @@ export function IssueDetail({
         role="dialog"
         aria-modal="true"
         aria-label={data ? `${data.id} ${data.title}` : 'Issue'}
+        data-issue-sheet=""
         className="panel-in fixed top-0 right-0 bottom-0 flex flex-col bg-raised outline-none"
         style={{
           width: 'min(var(--detail-w), 100vw)',
@@ -642,6 +644,7 @@ function SheetBody({
   return (
     <>
       <SheetHeader id={issue.id} type={issue.type} onClose={onClose} step={step}>
+        <CopyForAgentButton project={project} bead={{ ...issue, waitsOn: openBlockers(deps.blockedBy) }} />
         {issue.status === 'closed' ? (
           <button
             type="button"

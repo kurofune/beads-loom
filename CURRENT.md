@@ -3,7 +3,7 @@
 **Mode:** post-launch.
 **Goal:** keep Loom working for any beads user: public CI green, review follow-ups worked down.
 **Direction (20 Dec, DECISIONS.md):** Loom is where the owner sees and decides; the work goes through the owner's agent.
-**Last change:** Asked of you lists only beads labelled `human`; a blocked bead moved to Waiting on (loom-4ikm, 20 Dec). The product it left is below.
+**Last change:** Copy for agent on Work and Now lines and the bead sheet (loom-58dt, 21 Dec); before it, Asked of you lists only beads labelled `human` (loom-4ikm). The product it left is below.
 
 ## Product
 
@@ -33,6 +33,10 @@
 - Review mark: Mark reviewed moves a per-project mark kept in that project's
   `bd kv` (`loom.reviewed-at`), forward only. The old browser marker is read
   until a project is marked.
+- Copy for agent: a Work or Now line (on hover or focus, or `y`) and the bead
+  sheet's header copy a prompt naming the bead, its project, state and
+  blockers, and `cd <workdir> && bd show <id>`; the owner pastes it into
+  the agent and writes the ask after it.
 - Bead sheet: compact header; leads with the open blocker, the outcome, or the
   children by state; empty fields fold into one row; opened from a Shipped
   list, it steps to the next and previous shipped bead (`j`/`k`).
@@ -71,14 +75,12 @@
 
 ## Open questions
 
-- None open.
+- loom-of3l, the agent rule for `human` question beads: the owner is thinking
+  it over (deferred to 27 Dec). Remind them then; do not build it unasked.
 
 ## Next checkpoint
 
-Open: loom-58dt (Copy for agent on a row and the sheet); loom-of3l (agent rule:
-an agent that stops for the owner files a `human` question bead; needs the
-owner's yes, it edits ~/.agents); loom-mmnr, a CI flake in the work-columns
-browser test (one timeout in run 50607995423). Otherwise use Loom on real
+Open: loom-mmnr, a CI flake in the work-columns browser test (one timeout in run 50607995423). Otherwise use Loom on real
 projects and file what it gets wrong; after a week, review the old-tracker
 features (board drag, backlog edits, create forms). Watch:
 Now reads one shipped list per reachable project each minute (10 with 10

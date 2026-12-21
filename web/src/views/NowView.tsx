@@ -14,6 +14,7 @@ import { ProjectBadges } from '@/components/ProjectBadges'
 import { ReleaseDialog, type StaleClaim } from '@/components/ReleaseDialog'
 import { BacklogSkeleton } from '@/components/states'
 import { useOverlayOpen } from '@/keyboard/overlay'
+import { pressCopyForAgent } from '@/components/CopyForAgent'
 import { isTyping, useShortcuts } from '@/keyboard/useShortcuts'
 import { reveal } from '@/lib/reveal'
 import {
@@ -187,6 +188,7 @@ export function NowView({ projects }: { projects: Project[] }) {
       'issue.open': () => {
         if (!sheet && focused) openRow(focused)
       },
+      'issue.copyForAgent': () => pressCopyForAgent(focusKey ? rowElement(focusKey) : null),
       'issue.close': (event) => {
         if (isTyping(event.target)) return
         if (sheet) navigate(NOW_PATH)
@@ -234,7 +236,13 @@ export function NowView({ projects }: { projects: Project[] }) {
         <h1 className="text-[13.5px] font-semibold text-ink">Now</h1>
         <span className="text-[11.5px] text-faint">every project's work, and what needs you</span>
         <span className="ml-auto text-[11.5px] text-faint" data-keys-hint="">
-          {focused ? <span className="mono">{focused.id}</span> : 'j k to move · Enter to open'}
+          {focused ? (
+            <>
+              <span className="mono">{focused.id}</span> · y to copy for agent
+            </>
+          ) : (
+            'j k to move · Enter to open'
+          )}
         </span>
         {anyUncounted && (
           <button

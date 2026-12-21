@@ -187,7 +187,7 @@ function fits(page: Page): Promise<Fit[]> {
       return Math.max(0, right - left)
     }
     const rows = [
-      ...document.querySelectorAll<HTMLElement>('section[data-block] [data-part] :is([data-row], [data-shipped-row], [data-parent-line] > button:not([data-parent-fold]))'),
+      ...document.querySelectorAll<HTMLElement>('section[data-block] [data-part] :is([data-row], [data-shipped-row], [data-parent-line] > button:not([data-parent-fold]):not([data-copy-agent]))'),
     ]
     return rows.map((row) => {
       const id = row.children[1] as HTMLElement
