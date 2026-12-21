@@ -3,7 +3,7 @@
 **Mode:** post-launch.
 **Goal:** keep Loom working for any beads user: public CI green, review follow-ups worked down.
 **Direction (20 Dec, DECISIONS.md):** Loom is where the owner sees and decides; the work goes through the owner's agent.
-**Last change:** Copy for agent on Work and Now lines and the bead sheet (loom-58dt, 21 Dec, relanded in 09873d9 after a revert over the flake); before it, Asked of you lists only beads labelled `human` (loom-4ikm). The product it left is below.
+**Last change:** Copy for agent removed (loom-xker, 21 Dec): pasted text with no ask added nothing over typing the bead id. Research bead loom-b5ns asks whether Loom can open an agent session on a bead instead. Before it, Asked of you lists only beads labelled `human` (loom-4ikm). The product it left is below.
 
 ## Product
 
@@ -33,10 +33,6 @@
 - Review mark: Mark reviewed moves a per-project mark kept in that project's
   `bd kv` (`loom.reviewed-at`), forward only. The old browser marker is read
   until a project is marked.
-- Copy for agent: a Work or Now line (on hover or focus, or `y`) and the bead
-  sheet's header copy a prompt naming the bead, its project, state and
-  blockers, and `cd <workdir> && bd show <id>`; the owner pastes it into
-  the agent and writes the ask after it.
 - Bead sheet: compact header; leads with the open blocker, the outcome, or the
   children by state; empty fields fold into one row; opened from a Shipped
   list, it steps to the next and previous shipped bead (`j`/`k`).
@@ -75,8 +71,7 @@
 
 ## Open questions
 
-- loom-of3l, the agent rule for `human` question beads: the owner is thinking
-  it over (deferred to 27 Dec). Remind them then; do not build it unasked.
+- None open.
 
 ## Next checkpoint
 

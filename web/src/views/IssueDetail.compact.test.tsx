@@ -9,7 +9,7 @@ import { IssueDetail, type SheetStep } from './IssueDetail'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
-const mocked = vi.hoisted(() => ({ detail: undefined as unknown, projects: [] as unknown[] }))
+const mocked = vi.hoisted(() => ({ detail: undefined as unknown }))
 
 vi.mock('@/api/hooks', () => ({
   useIssue: () => ({
@@ -19,7 +19,7 @@ vi.mock('@/api/hooks', () => ({
     error: null,
     refetch: vi.fn(),
   }),
-  useProjects: () => ({ data: mocked.projects }),
+  useProjects: () => ({ data: [] }),
   useIssueCommits: () => ({ data: undefined }),
 }))
 vi.mock('@/api/mutations', () => ({
@@ -94,7 +94,6 @@ afterEach(() => {
   document.body.replaceChildren()
   vi.useRealTimers()
   vi.restoreAllMocks()
-  mocked.projects = []
 })
 
 function render(detail: Detail, step?: SheetStep): HTMLElement {
@@ -196,33 +195,6 @@ it('edits status, priority, assignee and labels from the chips that show them', 
   expect(document.querySelector('button[aria-label="Edit title"]')).not.toBeNull()
   click([...document.querySelectorAll('header button')].find((b) => b.textContent === 'Close issue…'))
   expect(document.querySelector('[data-close-dialog]')).not.toBeNull()
-})
-
-it('copies the bead for an agent from the header: its project, state, open blockers and where to read it', async () => {
-  const writeText = vi.fn().mockResolvedValue(undefined)
-  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
-  mocked.projects = [{ name: 'loom', workdir: '/w/loom' }]
-  render(
-    bead({
-      deps: { blocks: [], blockedBy: [ref('bp-1', 'open'), ref('bp-2', 'closed')], children: [], discoveredFrom: [], followUps: [], parent: null },
-    }),
-  )
-  const copy = document.querySelector<HTMLButtonElement>('[data-issue-sheet] header button[aria-label="Copy bp-kzt.2.34.7 for an agent"]')
-  expect(copy?.textContent).toBe('Copy for agent')
-  await act(async () => copy!.click())
-  const text = writeText.mock.calls[0]?.[0] as string
-  expect(text).toMatch(/^Bead bp-kzt\.2\.34\.7 in project loom: /)
-  expect(text).toContain('Waits on: bp-1 (bp-1 title)\n')
-  expect(text).not.toContain('bp-2')
-  expect(text).toMatch(/Read it with: cd '\/w\/loom' && bd show bp-kzt\.2\.34\.7$/)
-  expect(copy?.textContent).toBe('Copied')
-})
-
-it('says so when the clipboard refuses the copy for an agent', async () => {
-  Object.defineProperty(navigator, 'clipboard', { value: { writeText: vi.fn().mockRejectedValue(new Error('denied')) }, configurable: true })
-  render(bead())
-  await act(async () => document.querySelector<HTMLButtonElement>('header [data-copy-agent]')!.click())
-  expect(document.body.textContent).toContain('Could not copy bp-kzt.2.34.7 for an agent')
 })
 
 it('copies the id from the header', async () => {
