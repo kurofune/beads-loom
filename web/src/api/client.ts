@@ -129,6 +129,14 @@ export class ApiError extends Error {
   get isWriteSucceeded(): boolean {
     return this.status === 503 && this.body?.code === 'write_succeeded'
   }
+
+  /**
+   * A 422 `reply_saved`: the owner's reply is on the bead as a comment, but bd
+   * refused to hand the bead back, so it still asks for a person.
+   */
+  get isReplySaved(): boolean {
+    return this.status === 422 && this.body?.code === 'reply_saved'
+  }
 }
 
 /**
@@ -224,7 +232,7 @@ export interface LoomClient {
   closeIssue(project: string, id: string, reason: string, force?: boolean): Promise<IssueDetail>
   reopenIssue(project: string, id: string, reason?: string): Promise<IssueDetail>
   releaseIssue(project: string, id: string, body: ReleaseIssueRequest): Promise<IssueDetail>
-  /** bd human respond: the text becomes a comment and the bead closes. */
+  /** The text becomes a comment, the human label comes off, and a blocked bead goes back to open. */
   respondHuman(project: string, id: string, text: string): Promise<IssueDetail>
   /** bd human dismiss: the bead closes without an answer. */
   dismissHuman(project: string, id: string): Promise<IssueDetail>

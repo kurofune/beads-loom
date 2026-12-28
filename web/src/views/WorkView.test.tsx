@@ -1397,6 +1397,23 @@ describe('WorkView: All and Asked of you', () => {
     expect(tabEl(container, 'asked').getAttribute('data-count')).toBe('0')
   })
 
+  it('says the reply was saved, and closes the box, when the bead could not be handed back', async () => {
+    vi.spyOn(api, 'respondHuman').mockRejectedValue(
+      new ApiError('the reply was saved', 422, { stderr: 'Error: database is locked', body: { code: 'reply_saved' } }),
+    )
+    const container = await renderWork({ asks: [ask('kas-p.2')] })
+    await pickTab(container, 'asked')
+    await act(async () => (askedLine(container, 'kas-p.2')!.querySelector('[aria-label="Reply kas-p.2"]') as HTMLElement).click())
+    type(field(askedLine(container, 'kas-p.2'))!, 'Use CSV')
+    await act(async () => button(askedLine(container, 'kas-p.2')!, 'Send').click())
+    await settle()
+    const alert = container.querySelector('[data-answer-error]')
+    expect(alert?.textContent).toContain('Reply saved as a comment, but kas-p.2 still asks for you')
+    expect(alert?.textContent).toContain('database is locked')
+    expect(alert?.textContent).not.toContain('Not sent')
+    expect(container.querySelector('[data-reply-box]')).toBeNull()
+  })
+
   it('dismisses an ask only after one confirmation, through dismiss', async () => {
     const dismiss = vi.spyOn(api, 'dismissHuman').mockResolvedValue({ id: 'kas-p.2' } as IssueDetail)
     const container = await renderWork({ asks: [ask('kas-p.2')] })

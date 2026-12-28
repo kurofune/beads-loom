@@ -515,8 +515,10 @@ type respondBody struct {
 	Text string `json:"text"`
 }
 
-// handleHumanRespond answers a bead that asks for a person through
-// `bd human respond`: bd adds the text as a comment and closes the bead.
+// handleHumanRespond answers a bead that asks for a person and hands it back:
+// the text becomes a comment, the human label comes off, and a blocked bead
+// goes back to open. Agents put the label on the work bead itself, so this
+// must not use `bd human respond`, which closes the bead.
 func (s *Server) handleHumanRespond(w http.ResponseWriter, r *http.Request) {
 	project := chi.URLParam(r, "project")
 	id := chi.URLParam(r, "id")
@@ -537,12 +539,34 @@ func (s *Server) handleHumanRespond(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "text is required to reply")
 		return
 	}
-	if !s.requireAsksForPerson(w, r, project, id) {
+	status, ok := s.requireAsksForPerson(w, r, project, id)
+	if !ok {
 		return
 	}
 
-	if err := s.bd.HumanRespond(r.Context(), workdir, id, body.Text); err != nil {
-		s.writeWriteError(w, "bd human respond failed", err)
+	// "Response: " is the prefix bd human respond gives a reply; bd records the
+	// owner and their agents under one name, so it is what tells them apart.
+	if err := s.bd.Comment(r.Context(), workdir, id, "Response: "+body.Text); err != nil {
+		s.writeWriteError(w, "bd comment failed", err)
+		return
+	}
+	s.reg.MarkWritten(project)
+
+	handBack := bdexec.UpdateFields{RemoveLabels: []string{queries.HumanLabel}}
+	if status == queries.StatusBlocked {
+		open := queries.StatusOpen
+		handBack.Status = &open
+	}
+	if err := s.bd.Update(r.Context(), workdir, []string{id}, handBack); err != nil {
+		stderr := err.Error()
+		if be, ok := bdexec.AsBdError(err); ok {
+			stderr = be.Message()
+		}
+		writeJSON(w, http.StatusUnprocessableEntity, errorResponse{
+			Error:  "the reply was saved but " + id + " still asks for you",
+			Code:   ErrCodeReplySaved,
+			Stderr: stderr,
+		})
 		return
 	}
 	s.reg.MarkWritten(project)
@@ -567,7 +591,7 @@ func (s *Server) handleHumanDismiss(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &body) {
 		return
 	}
-	if !s.requireAsksForPerson(w, r, project, id) {
+	if _, ok := s.requireAsksForPerson(w, r, project, id); !ok {
 		return
 	}
 
@@ -580,32 +604,32 @@ func (s *Server) handleHumanDismiss(w http.ResponseWriter, r *http.Request) {
 }
 
 // requireAsksForPerson refuses an answer to a bead that no longer asks for a
-// person, before bd runs: bd human respond and dismiss close any bead they are
-// given, and the row the owner answered may have been read minutes ago, before
-// an agent closed the bead or took the human label off and went on with it.
-// It writes the refusal and returns false; nothing has been written then.
-func (s *Server) requireAsksForPerson(w http.ResponseWriter, r *http.Request, project, id string) bool {
+// person, before bd runs: bd itself does not check, and the row the owner
+// answered may have been read minutes ago, before an agent closed the bead or
+// took the human label off and went on with it. It returns the bead's status,
+// or writes the refusal and returns false; nothing has been written then.
+func (s *Server) requireAsksForPerson(w http.ResponseWriter, r *http.Request, project, id string) (status string, ok bool) {
 	var asks bool
 	err := s.reg.Do(r.Context(), project, func(ctx context.Context, db *sql.DB) error {
 		var err error
-		asks, err = queries.AsksForPerson(ctx, db, id)
+		asks, status, err = queries.AsksForPerson(ctx, db, id)
 		return err
 	})
 	switch {
 	case errors.Is(err, queries.ErrNotFound):
 		writeError(w, http.StatusNotFound, "no issue "+id+" in project "+project)
-		return false
+		return "", false
 	case err != nil:
 		s.log.Warn("could not check that a bead still asks for a person", "project", project, "issue", id, "err", err)
 		writeError(w, http.StatusServiceUnavailable,
 			"could not check that "+id+" still asks for you, so nothing was sent: "+err.Error())
-		return false
+		return "", false
 	case !asks:
 		writeError(w, http.StatusConflict,
 			id+" no longer asks for you: it is closed or no longer labelled "+queries.HumanLabel+". Nothing was sent.")
-		return false
+		return "", false
 	}
-	return true
+	return status, true
 }
 
 // depSpec is one dependency edge in a create request.

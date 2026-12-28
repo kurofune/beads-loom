@@ -1801,7 +1801,7 @@ export const mockClient: LoomClient = {
     if (!text.trim()) return Promise.reject(new Error('text is required to reply'))
     if (find(project, id)?.status === 'closed') {
       return Promise.reject(
-        new ApiError('bd human respond failed', 422, { stderr: `Error: issue ${id} is already closed` }),
+        new ApiError(`${id} no longer asks for you: it is closed or no longer labelled human. Nothing was sent.`, 409),
       )
     }
     mockComments[id] = [
@@ -1810,10 +1810,9 @@ export const mockClient: LoomClient = {
     ]
     return mutate(project, id, (issue) => ({
       ...issue,
-      status: 'closed',
-      ready: false,
-      closed: new Date().toISOString(),
-      closeReason: 'Responded',
+      status: issue.status === 'blocked' ? 'open' : issue.status,
+      labels: issue.labels.filter((label) => label !== 'human'),
+      updated: new Date().toISOString(),
     }))
   },
 

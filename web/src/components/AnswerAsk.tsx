@@ -55,7 +55,7 @@ export function useAnswer({
   const toast = useToast()
   const [open, setOpen] = useState<Open>(null)
   const [text, setText] = useState('')
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<{ title: string; text: string } | null>(null)
   const [pending, setPending] = useState(false)
   useInteractionLock(open !== null)
   useEffect(() => {
@@ -73,8 +73,13 @@ export function useAnswer({
       setOpen(null)
       setText('')
     } catch (err) {
-      setError(failureText(err))
-      if (what.kind === 'dismiss') setOpen(null)
+      const saved = err instanceof ApiError && err.isReplySaved
+      setError({
+        title: saved ? `Reply saved as a comment, but ${id} still asks for you` : `Not sent; nothing changed on ${id}`,
+        text: failureText(err),
+      })
+      if (saved) setText('')
+      if (saved || what.kind === 'dismiss') setOpen(null)
     } finally {
       setPending(false)
     }
@@ -91,7 +96,7 @@ export function useAnswer({
           label="Reply"
           id={id}
           block={block}
-          title={`Reply to ${id}: bd human respond adds your reply as a comment and closes it`}
+          title={`Reply to ${id}: adds your reply as a comment and hands it back to your agents`}
           pressed={open === 'reply'}
           onClick={() => {
             setError(null)
@@ -102,7 +107,7 @@ export function useAnswer({
           label="Dismiss"
           id={id}
           block={block}
-          title={`Dismiss ${id}: bd human dismiss closes it without a reply`}
+          title={`Dismiss ${id}: closes it without a reply`}
           onClick={() => {
             setError(null)
             setOpen('dismiss')
@@ -133,8 +138,8 @@ export function useAnswer({
             style={{ borderColor: 'var(--danger)', background: 'color-mix(in oklab, var(--danger) 10%, transparent)' }}
             data-answer-error=""
           >
-            <p className="font-semibold text-ink">Not sent; nothing changed on {id}</p>
-            <p className="mt-0.5 whitespace-pre-wrap text-muted [overflow-wrap:anywhere]">{error}</p>
+            <p className="font-semibold text-ink">{error.title}</p>
+            <p className="mt-0.5 whitespace-pre-wrap text-muted [overflow-wrap:anywhere]">{error.text}</p>
           </div>
         )}
         {open === 'dismiss' && (
@@ -253,7 +258,7 @@ function ReplyBox({
           type="button"
           className="btn h-6 text-[11.5px]"
           disabled={pending || Boolean(why)}
-          title={why ?? `Send through bd human respond; ${id} closes as Responded`}
+          title={why ?? `Send as a comment; ${id} leaves Asked of you and stays open`}
           style={
             pending || why
               ? { opacity: 0.5 }
@@ -268,7 +273,7 @@ function ReplyBox({
           Cancel
         </button>
         <span className="ml-auto text-[10.5px] text-faint">
-          Sends as a comment and closes {id} · <kbd className="kbd">⌘</kbd> <kbd className="kbd">↵</kbd>
+          Sends as a comment and hands {id} back · <kbd className="kbd">⌘</kbd> <kbd className="kbd">↵</kbd>
         </span>
       </div>
     </div>

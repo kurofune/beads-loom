@@ -441,8 +441,9 @@ export interface ReleaseIssueRequest {
 }
 
 /** POST /api/projects/{p}/issues/{id}/respond — the owner's reply to a bead
- *  that asks for a person; bd human respond adds it as a comment and closes
- *  the bead. Never blank: the server answers 400. */
+ *  that asks for a person: it becomes a comment, the bead loses its human
+ *  label, and a blocked bead goes back to open. Never blank: the server
+ *  answers 400. */
 export interface HumanRespondRequest {
   text: string
 }

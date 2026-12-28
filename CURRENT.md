@@ -3,15 +3,16 @@
 **Mode:** post-launch.
 **Goal:** keep Loom working for any beads user: public CI green, review follow-ups worked down.
 **Direction (20 Dec, DECISIONS.md):** Loom is where the owner sees and decides; the work goes through the owner's agent.
-**Last change:** Copy for agent removed (loom-xker, 21 Dec): pasted text with no ask added nothing over typing the bead id. Research bead loom-b5ns asks whether Loom can open an agent session on a bead instead. Before it, Asked of you lists only beads labelled `human` (loom-4ikm). The product it left is below.
+**Last change:** Reply on Asked of you hands the work bead back instead of closing it (loom-m031, 27 Dec; it replaces loom-of3l, since ~/.agents now labels the waiting work bead `human`). Before it, Copy for agent removed (loom-xker). The product it left is below.
 
 ## Product
 
 - A project opens on **Work**: one tab set for the page (All, Asked of you,
   Shipped, In progress, Ready next, Waiting on, each with its count) above one
   tree. It opens on All, then on the last tab picked; on All a bead shows once.
-  Asked of you lists beads labelled `human` (an agent's question), with Reply
-  and Dismiss. Waiting on lists the beads others wait on, then each blocked
+  Asked of you lists beads labelled `human` (an agent waits on the owner), with
+  Reply (a comment; the label comes off, a blocked bead opens again) and Dismiss
+  (closes the bead). Waiting on lists the beads others wait on, then each blocked
   bead that names no blocker, marked so. Each epic is a
   top line of the tree, with no box around it; parent lines carry a type icon
   and lines show nesting. Four columns: Bead, Status, Priority, Updated.

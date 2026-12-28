@@ -117,26 +117,74 @@ func TestHumanWriteArgv(t *testing.T) {
 	const reply = "    indented: true\n--force is fine\n"
 	for name, tc := range map[string]struct {
 		path, body string
-		want       []string
+		want       [][]string
 		stdin      string
 	}{
-		"respond": {humanRespondPath, `{"text":"    indented: true\n--force is fine\n"}`, []string{"human", "respond", "loom-1", "--stdin"}, reply},
-		"dismiss": {humanDismissPath, `{}`, []string{"human", "dismiss", "loom-1"}, ""},
+		"respond": {humanRespondPath, `{"text":"    indented: true\n--force is fine\n"}`,
+			[][]string{{"comment", "loom-1", "--stdin"}, {"update", "loom-1", "--remove-label", "human"}}, "Response: " + reply},
+		"dismiss": {humanDismissPath, `{}`, [][]string{{"human", "dismiss", "loom-1"}}, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, mock, _ := newAskingServer(t)
 			do(t, s, http.MethodPost, tc.path, tc.body)
 			calls := mock.Calls()
-			if len(calls) != 1 {
-				t.Fatalf("bd calls = %v, want one", calls)
+			if len(calls) != len(tc.want) {
+				t.Fatalf("bd calls = %v, want %v", calls, tc.want)
 			}
-			if !slices.Equal(calls[0].Args, tc.want) {
-				t.Errorf("argv = %q, want %q", calls[0].Args, tc.want)
+			for i, want := range tc.want {
+				if !slices.Equal(calls[i].Args, want) {
+					t.Errorf("argv %d = %q, want %q", i, calls[i].Args, want)
+				}
 			}
 			if calls[0].Stdin != tc.stdin {
 				t.Errorf("stdin = %q, want %q", calls[0].Stdin, tc.stdin)
 			}
 		})
+	}
+}
+
+// TestReplyReopensOnlyABlockedBead: agents park a bead that waits on the owner
+// as blocked, so a reply makes it open again. Any other status is the agent's
+// own, such as a claim still in progress, and stays. No reply closes a bead.
+func TestReplyReopensOnlyABlockedBead(t *testing.T) {
+	for status, wantStatus := range map[string]string{"blocked": "open", "open": "", "in_progress": "", "deferred": ""} {
+		t.Run(status, func(t *testing.T) {
+			s, mock, dbs := newHumanServer(t, "loom")
+			dbs["loom"].bead("loom-1", status, "human")
+			do(t, s, http.MethodPost, humanRespondPath, `{"text":"Use CSV"}`)
+			call, _ := mock.Last()
+			got := ""
+			if i := slices.Index(call.Args, "--status"); i >= 0 {
+				got = call.Args[i+1]
+			}
+			if call.Args[0] != "update" || got != wantStatus {
+				t.Errorf("last bd call = %q, want an update to status %q", call.Args, wantStatus)
+			}
+		})
+	}
+}
+
+// TestReplySavedButNotHandedBackSaysSo: the comment is in by the time bd
+// refuses the update, so the answer must not read as nothing sent.
+func TestReplySavedButNotHandedBackSaysSo(t *testing.T) {
+	s, mock, _ := newAskingServer(t)
+	mock.Handler = func(call bdexec.Call) (string, string, error) {
+		if call.Args[0] == "update" {
+			return "", "Error: database is locked\n", &exec.ExitError{}
+		}
+		return "", "", nil
+	}
+	before, _ := s.reg.Generation("loom")
+	rec := do(t, s, http.MethodPost, humanRespondPath, `{"text":"Use CSV"}`)
+	var body errorResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if rec.Code != http.StatusUnprocessableEntity || body.Code != ErrCodeReplySaved || body.Stderr != "Error: database is locked" {
+		t.Errorf("answer = %d %+v, want 422 %s with bd's message", rec.Code, body, ErrCodeReplySaved)
+	}
+	if after, _ := s.reg.Generation("loom"); after == before {
+		t.Error("generation did not move although the comment was written")
 	}
 }
 
@@ -151,8 +199,8 @@ func TestHumanWritesMarkTheProjectWrittenAndSayTheWriteSucceeded(t *testing.T) {
 
 			rec := do(t, s, http.MethodPost, tc.path, tc.body)
 
-			if after, _ := s.reg.Generation("loom"); after != before+1 {
-				t.Errorf("generation %d -> %d, want one bump so the live stream refreshes", before, after)
+			if after, _ := s.reg.Generation("loom"); after <= before {
+				t.Errorf("generation %d -> %d, want a bump so the live stream refreshes", before, after)
 			}
 			if rec.Code != http.StatusServiceUnavailable {
 				t.Fatalf("status = %d, want 503 from the failed read-back (body: %s)", rec.Code, rec.Body)
@@ -171,8 +219,8 @@ func TestHumanWritesMarkTheProjectWrittenAndSayTheWriteSucceeded(t *testing.T) {
 func TestHumanWriteThatBdRefusesSurfacesBdsMessageAndChangesNothing(t *testing.T) {
 	const refusal = "Error: database is locked"
 	for name, tc := range map[string]struct{ path, body, verb, msg string }{
-		"respond": {humanRespondPath, `{"text":"Approved"}`, "respond", "bd human respond failed"},
-		"dismiss": {humanDismissPath, `{}`, "dismiss", "bd human dismiss failed"},
+		"respond": {humanRespondPath, `{"text":"Approved"}`, "comment", "bd comment failed"},
+		"dismiss": {humanDismissPath, `{}`, "human", "bd human dismiss failed"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, mock, _ := newAskingServer(t)
@@ -197,8 +245,8 @@ func TestHumanWriteThatBdRefusesSurfacesBdsMessageAndChangesNothing(t *testing.T
 				t.Errorf("stderr = %q, want bd's message verbatim", body.Stderr)
 			}
 			calls := mock.Calls()
-			if len(calls) != 1 || calls[0].Args[0] != "human" || calls[0].Args[1] != tc.verb {
-				t.Fatalf("bd calls = %v, want the one bd human %s", calls, tc.verb)
+			if len(calls) != 1 || calls[0].Args[0] != tc.verb {
+				t.Fatalf("bd calls = %v, want the one bd %s", calls, tc.verb)
 			}
 			if after, _ := s.reg.Generation("loom"); after != before {
 				t.Errorf("generation moved %d -> %d on a refused write", before, after)
@@ -207,8 +255,8 @@ func TestHumanWriteThatBdRefusesSurfacesBdsMessageAndChangesNothing(t *testing.T
 	}
 }
 
-// TestHumanWriteToABeadThatNoLongerAsksRunsNoBd: bd human respond and dismiss
-// close whatever bead they are given, so an answer to a row read before the
+// TestHumanWriteToABeadThatNoLongerAsksRunsNoBd: bd takes an answer to
+// whatever bead it is given, so an answer to a row read before the
 // bead was closed or lost its human label is refused before bd runs.
 func TestHumanWriteToABeadThatNoLongerAsksRunsNoBd(t *testing.T) {
 	for name, tc := range map[string]struct {
@@ -292,11 +340,13 @@ func TestHumanWritesRunInTheBeadsOwnProject(t *testing.T) {
 		mock.Reset()
 		do(t, s, http.MethodPost, "/api/projects/two"+tc.path, tc.body)
 		calls := mock.Calls()
-		if len(calls) != 1 {
-			t.Fatalf("%s: bd calls = %v, want one", tc.path, calls)
+		if len(calls) == 0 {
+			t.Fatalf("%s: bd did not run", tc.path)
 		}
-		if calls[0].Workdir != dbs["two"].workdir {
-			t.Errorf("%s ran in %q, want project two's workdir %q", tc.path, calls[0].Workdir, dbs["two"].workdir)
+		for _, call := range calls {
+			if call.Workdir != dbs["two"].workdir {
+				t.Errorf("%s ran %q in %q, want project two's workdir %q", tc.path, call.Args, call.Workdir, dbs["two"].workdir)
+			}
 		}
 	}
 }

@@ -430,6 +430,11 @@ const ErrCodeQueryTimeout = "query_timeout"
 // but whose read-back failed: the change is in, only the fresh copy is missing.
 const ErrCodeWriteSucceeded = "write_succeeded"
 
+// ErrCodeReplySaved is the error code on a 422 from a reply whose comment bd
+// saved but whose bead bd then refused to hand back: it still asks for a
+// person, and sending the reply again would add a second comment.
+const ErrCodeReplySaved = "reply_saved"
+
 // writeRegistryError maps registry and query failures onto status codes:
 // an unknown project is the client's mistake (404), an unreachable dolt server
 // is ours to report as a temporary outage (503), an embedded store bd is
