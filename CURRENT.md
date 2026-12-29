@@ -76,12 +76,11 @@
 
 ## Next checkpoint
 
-No bead open. loom-mmnr (flaky work-columns browser test) is fixed: the helper
-left Work through `/`, whose late redirect to `/now` could replace the return to
-Work. It now leaves through `/now` and waits for Now. A failure in that test is
+Open: loom-rrbp and loom-b5ns. loom-mmnr (flaky work-columns browser test) is
+fixed: the helper left Work through `/`, whose late redirect to `/now` could
+replace the return to Work. It now leaves through `/now` and waits for Now. A failure in that test is
 a real failure again: do not just rerun it.
-Use Loom on real
-projects and file what it gets wrong; after a week, review the old-tracker
+Use Loom on real projects and file what it gets wrong; after a week, review the old-tracker
 features (board drag, backlog edits, create forms). Watch:
 Now reads one shipped list per reachable project each minute (10 with 10
 projects), where the old Now read one across all; if that load shows, share one
