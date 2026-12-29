@@ -21,6 +21,7 @@ import { BoardCard } from '@/components/BoardCard'
 import { BacklogSkeleton, EmptyState, ErrorState, UnreachableState } from '@/components/states'
 import { IssueDetail } from '@/views/IssueDetail'
 import { useWorkspace } from '@/components/workspace'
+import { useRowMark, type RowMark } from '@/integrations'
 import { CloseDialog } from '@/components/CloseDialog'
 import { useToast } from '@/components/Toast'
 import { useInteractionLock } from '@/components/Live'
@@ -126,6 +127,7 @@ export function BoardView({ projects }: { projects: Project[] }) {
   const stale = !reachable && issues.length > 0
 
   const patch = usePatchIssue(projectName)
+  const rowMark = useRowMark(projectName)
   const reopen = useReopenIssue(projectName)
 
   const filtered = useMemo(() => quickFilter(issues, query), [issues, query])
@@ -492,6 +494,7 @@ export function BoardView({ projects }: { projects: Project[] }) {
                         active={column.active}
                         dividers={column.dividers}
                         containerCounts={containerCounts}
+                        rowMark={rowMark}
                         scope={scope}
                         closedWindow={closedWindow}
                         onClosedWindow={setClosedWindow}
@@ -522,6 +525,7 @@ export function BoardView({ projects }: { projects: Project[] }) {
                 issue={dragged}
                 staged={ws.isStaged(dragged.id)}
                 containerCount={containerCounts.get(dragged.id)}
+                mark={(lastActivity) => rowMark(dragged.id, 'line', lastActivity)}
               />
             </div>
           )}
@@ -594,6 +598,7 @@ function Column({
   active,
   dividers,
   containerCounts,
+  rowMark,
   scope,
   closedWindow,
   onClosedWindow,
@@ -620,6 +625,7 @@ function Column({
   /** Each container's 'N of M in progress', read from every row the board loaded
    *  and the project's working statuses. */
   containerCounts: ReadonlyMap<string, ContainerCount>
+  rowMark: RowMark
   /** Whether the board's rows are the project or a page of it — the column's
    *  count and its "N ready" figure are both derived from `issues`. */
   scope: BoardScope
@@ -743,6 +749,7 @@ function Column({
               selected={isSelected(issue.id)}
               staged={isStaged(issue.id)}
               containerCount={containerCounts.get(issue.id)}
+              mark={(lastActivity) => rowMark(issue.id, 'line', lastActivity)}
               dragging={issue.id === dragId}
               onOpen={() => onOpen(issue.id)}
               onFocus={() => onFocus(issue.id)}

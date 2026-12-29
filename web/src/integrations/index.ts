@@ -1,4 +1,4 @@
-import { createElement, Fragment, useMemo, type ReactNode } from 'react'
+import { createElement, Fragment, useCallback, useMemo, type ReactNode } from 'react'
 import { useLocation } from 'react-router-dom'
 import { useProjects } from '@/api/hooks'
 import type { IntegrationState, Project } from '@/api/types'
@@ -17,6 +17,7 @@ import type {
   PaletteHost,
   ProjectBadgeSlot,
   RootSlot,
+  RowMarkProps,
   RowMarkSlot,
   ShortcutSlot,
   SseSlot,
@@ -135,6 +136,20 @@ export function useIntegrations(project: Project | string | undefined): Mounted 
     typeof project === 'string' ? projects.data?.find((p) => p.name === project) : project
   const integrations = resolved?.integrations
   return useMemo(() => mountIntegrations(integrations ? { integrations } : undefined), [integrations])
+}
+
+export type RowMark = (issueId: string, look: RowMarkProps['look'], fallback?: ReactNode) => ReactNode
+
+export function useRowMark(project: string): RowMark {
+  const { rowMarks } = useIntegrations(project)
+  return useCallback(
+    (issueId, look, fallback = null) =>
+      rowMarks.reduceRight<ReactNode>(
+        (rest, { component }) => createElement(component, { project, issueId, look, fallback: rest }),
+        fallback,
+      ),
+    [rowMarks, project],
+  )
 }
 
 /** Per project name, the paths of the views it mounts. */

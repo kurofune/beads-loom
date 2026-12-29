@@ -20,6 +20,7 @@ import {
 } from '@/lib/grouping'
 import { useShortcuts } from '@/keyboard/useShortcuts'
 import { useWorkspace } from '@/components/workspace'
+import { useRowMark } from '@/integrations'
 import { StaleBanner } from '@/components/StaleBanner'
 import { StatsStrip } from '@/components/StatsStrip'
 import { SaveViewButton, useSavedViews } from '@/components/SavedViews'
@@ -56,6 +57,7 @@ export function BacklogView({ projects }: { projects: Project[] }) {
   const epicId = urlParams.get('epic') ?? ''
   const noReceipt = urlParams.get('noReceipt') === 'true'
   const savedViews = useSavedViews(projectName)
+  const rowMark = useRowMark(projectName)
   const searchRef = useRef<HTMLInputElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
 
@@ -750,6 +752,7 @@ export function BacklogView({ projects }: { projects: Project[] }) {
                     open={row.issue.id === openId}
                     selected={ws.isSelected(row.issue.id)}
                     staged={ws.isStaged(row.issue.id)}
+                    mark={row.issue.status === 'in_progress' && rowMark(row.issue.id, 'chip')}
                     onOpen={() => {
                       setFocusIndex(item.index)
                       toRoute(row.issue.id)

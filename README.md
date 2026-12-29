@@ -507,9 +507,10 @@ those lists on every scan and shows each project once:
 
 These projects report the `stages` capability instead of `runs`: Loom reads
 `events.jsonl` beside `product.json` and shows where djinn is on each bead. An In
-progress line on Work and Now carries the current stage and its time ("Reviewing,
-round 2 · 6m"), and the bead sheet's Stages section lists every stage of the
-bead's runs. The Runs page still needs a `.djinn/` directory.
+progress line on Work, Now and Issues carries the current stage and its time
+("Reviewing, round 2 · 6m"), a Board card shows it in place of its last activity,
+and the bead sheet's Stages section draws the run as a timeline: the stages done,
+the one under way and the ones to come (Setup, Build, Check, Review, Land). The Runs page still needs a `.djinn/` directory.
 
 `internal/runs` holds summoner dispatch, run history and the djinn log, state
 and evidence parsers. `docs/ARCHITECTURE.md` documents djinn's on-disk formats.

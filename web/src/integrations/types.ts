@@ -84,10 +84,21 @@ export interface DetailSectionSlot extends Gated {
   }>
 }
 
-/** A chip on a bead's In progress line, on Work and Now. */
+/**
+ * What is being done to a bead in progress: a chip on its line on Work, Now and
+ * Issues, or a line of its card on the Board, in place of the last activity.
+ */
 export interface RowMarkSlot extends Gated {
   id: string
-  component: ComponentType<{ project: string; issueId: string; now: number }>
+  component: ComponentType<RowMarkProps>
+}
+
+export interface RowMarkProps {
+  project: string
+  issueId: string
+  look: 'chip' | 'line'
+  /** What to draw when the integration has nothing to say of the bead. */
+  fallback: ReactNode
 }
 
 /** A fact in the backlog's stats strip. */

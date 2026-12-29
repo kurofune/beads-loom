@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import clsx from 'clsx'
 import { useDraggable } from '@dnd-kit/core'
 import type { Issue } from '@/api/types'
@@ -39,6 +40,7 @@ export function BoardCard({
   onToggleSelect,
   onOpenMenu,
   containerCount: count,
+  mark,
 }: {
   issue: Issue
   focused?: boolean
@@ -54,6 +56,7 @@ export function BoardCard({
   /** A container's 'N of M in progress', counted from the board's rows; without
    *  it the card reads the server's child counts alone. */
   containerCount?: ContainerCount
+  mark?: (lastActivity: ReactNode) => ReactNode
 }) {
   const labelRules = useLabelRules()
   const { attributes, listeners, setNodeRef } = useDraggable({
@@ -171,7 +174,7 @@ export function BoardCard({
           </span>
         )}
 
-        <Liveness issue={issue} count={count} />
+        <Liveness issue={issue} count={count} mark={mark} />
 
         {(issue.labels.length > 0 || issue.childStats) && (
           <div className="flex flex-wrap items-center gap-1">
@@ -250,10 +253,18 @@ const NO_STATUSES: ReadonlySet<string> = new Set()
 /**
  * How recently a working card was worked on: its activity dot, 'last activity
  * 13h ago' and 'lease held' while it holds its lease. A container reads 'N of
- * M in progress' instead, since its work is its children's. Nothing for other
- * cards.
+ * M in progress' instead, since its work is its children's. `mark` may put what
+ * is being done to the bead in place of the line. Nothing for other cards.
  */
-function Liveness({ issue, count }: { issue: Issue; count?: ContainerCount }) {
+function Liveness({
+  issue,
+  count,
+  mark = (lastActivity) => lastActivity,
+}: {
+  issue: Issue
+  count?: ContainerCount
+  mark?: (lastActivity: ReactNode) => ReactNode
+}) {
   const now = Date.now()
   if (issue.isContainer) {
     return (
@@ -264,14 +275,14 @@ function Liveness({ issue, count }: { issue: Issue; count?: ContainerCount }) {
   }
   if (!issue.activity) return null
   const ago = lastActivityLine(issue, now)
-  return (
+  return mark(
     <span className="flex flex-wrap items-center gap-x-1.5 text-[10.5px] text-muted" data-liveness="">
       <ActivityMark activity={issue.activity} lastActivity={issue.lastActivity} lease={issue.lease} now={now} dot>
         <span className="mono whitespace-nowrap" data-last-activity="">
           {ago ? `last activity ${ago}` : 'no activity recorded'}
         </span>
       </ActivityMark>
-    </span>
+    </span>,
   )
 }
 

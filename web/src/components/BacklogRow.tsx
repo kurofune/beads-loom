@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import clsx from 'clsx'
 import type { Issue } from '@/api/types'
 import { formatEstimate, sortLabels, statusLabel } from '@/lib/beads'
@@ -35,6 +36,7 @@ export function BacklogRow({
   onToggleSelect,
   onOpenMenu,
   staleDays,
+  mark,
 }: {
   issue: Issue
   focused: boolean
@@ -52,6 +54,7 @@ export function BacklogRow({
   ) => void
   /** Days since last touch, when the backend has flagged this row as stale. */
   staleDays?: number
+  mark?: ReactNode
 }) {
   const labelRules = useLabelRules()
   const closed = issue.status === 'closed'
@@ -142,6 +145,8 @@ export function BacklogRow({
       >
         {issue.title}
       </span>
+
+      {mark}
 
       <ReadinessMark issue={issue} />
 
