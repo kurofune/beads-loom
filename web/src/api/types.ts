@@ -895,6 +895,40 @@ export interface SpendResponse {
   last7dUsd: number | null
 }
 
+/** One stretch of a djinn run (internal/integration/djinn/stages.go). */
+export interface DjinnStage {
+  /** djinn's station (workspace, builder, check, reviewer), or landing or waiting; new names may appear. */
+  name: string
+  /** The build pass it belongs to, from 1. */
+  round: number
+  startedAt: string
+  endedAt: string | null
+  /** Why a waiting stage waits. */
+  note?: string
+  /** The error that stopped the stage. */
+  stuck?: string
+}
+
+export interface DjinnStageRun {
+  id: string
+  startedAt: string
+  endedAt: string | null
+  /** djinn's reason for the end, e.g. "landed"; empty while the run goes on. */
+  outcome: string
+  stages: DjinnStage[]
+}
+
+/** GET /api/projects/{p}/x/djinn/stages. */
+export interface DjinnCurrentStages {
+  /** The stage of each bead with a run under way, by bead id. */
+  beads: Record<string, DjinnStage>
+}
+
+/** GET /api/projects/{p}/x/djinn/beads/{id}/stages. Oldest run first. */
+export interface DjinnStageRuns {
+  runs: DjinnStageRun[]
+}
+
 /* --- now ------------------------------------------------------------------- */
 
 export interface NowIssue {

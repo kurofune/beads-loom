@@ -2,6 +2,7 @@ import type { Integration } from '../types'
 import { DjinnBadge, EvidenceSection, SpendTile } from './contributions'
 import { djinnSse } from './live'
 import { RunsView } from './RunsView'
+import { StageMark, StagesSection } from './StageProgress'
 import {
   requestSummon,
   StageBulkAction,
@@ -15,13 +16,17 @@ import {
 export const CAP_RUNS = 'runs'
 export const CAP_EVIDENCE = 'evidence'
 export const CAP_DISPATCH = 'dispatch'
+export const CAP_STAGES = 'stages'
+
+const HAS_DJINN_DIR = CAP_RUNS
 
 /** The views a workspace (and so the summon flow) lives in. */
 const WORKSPACE_VIEWS = new Set(['backlog', 'board', 'initiatives'])
 
 /**
  * djinn: staging, summoning, run history, evidence and spend, for projects
- * with a .djinn directory.
+ * with a .djinn directory, and the stage of each run for projects that are a
+ * djinn product's work list, which has none.
  */
 export const djinn: Integration = {
   id: 'djinn',
@@ -39,18 +44,23 @@ export const djinn: Integration = {
     },
   ],
 
-  projectBadge: { component: DjinnBadge },
+  projectBadge: { component: DjinnBadge, capability: HAS_DJINN_DIR },
 
-  issueActions: [{ id: 'stage', component: StageIssueAction }],
+  issueActions: [{ id: 'stage', component: StageIssueAction, capability: HAS_DJINN_DIR }],
 
-  bulkActions: [{ id: 'stage', component: StageBulkAction }],
+  bulkActions: [{ id: 'stage', component: StageBulkAction, capability: HAS_DJINN_DIR }],
 
-  detailSections: [{ id: 'evidence', component: EvidenceSection, capability: CAP_EVIDENCE }],
+  detailSections: [
+    { id: 'stages', component: StagesSection, capability: CAP_STAGES },
+    { id: 'evidence', component: EvidenceSection, capability: CAP_EVIDENCE },
+  ],
+
+  rowMarks: [{ id: 'stage', component: StageMark, capability: CAP_STAGES }],
 
   // Spend is summed from run history.
   statTiles: [{ id: 'spend', component: SpendTile, capability: CAP_RUNS }],
 
-  root: { component: TrayProvider, route: TrayRoute },
+  root: { component: TrayProvider, route: TrayRoute, capability: HAS_DJINN_DIR },
 
   labels: [
     {
@@ -58,10 +68,11 @@ export const djinn: Integration = {
       tone: 'operator',
       hint: 'needs-operator — summoner cannot complete this unattended',
       seed: true,
+      capability: HAS_DJINN_DIR,
     },
   ],
 
-  sse: djinnSse,
+  sse: { ...djinnSse, capability: HAS_DJINN_DIR },
 
   paletteCommands: [
     {
@@ -88,6 +99,7 @@ export const djinn: Integration = {
 
   shortcuts: [
     {
+      capability: HAS_DJINN_DIR,
       shortcut: {
         id: 'issue.stage',
         surfaces: ['backlog', 'board'],
@@ -110,5 +122,5 @@ export const djinn: Integration = {
     },
   ],
 
-  workspace: { use: useDjinnWorkspace },
+  workspace: { use: useDjinnWorkspace, capability: HAS_DJINN_DIR },
 }

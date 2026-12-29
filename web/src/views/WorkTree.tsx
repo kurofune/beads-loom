@@ -7,6 +7,7 @@ import { closeOutcome, ShippedChips, ShippedDetail, ShippedToggle } from '@/comp
 import { StaleClaimActions } from '@/components/StaleClaimActions'
 import { Assignee, PriorityBadge } from '@/components/primitives'
 import { TypeGlyph } from '@/components/TypeGlyph'
+import { useIntegrations } from '@/integrations'
 import { statusLabel } from '@/lib/beads'
 import { lastActivityAgo, type ContainerCount } from '@/lib/activity'
 import { absoluteTime } from '@/lib/time'
@@ -155,6 +156,7 @@ export function EpicGroup({
   onAnswering: (id: string, busy: boolean) => void
 }) {
   const tab = display.tab
+  const { rowMarks } = useIntegrations(project)
   const shown = shownRows(block, display)
   const counts = tabCounts(block, display)
   const n = counts[tab]
@@ -258,6 +260,9 @@ export function EpicGroup({
               }
               {...rowProps('work', line.issue.id)}
             >
+              {rowMarks.map((mark) => (
+                <mark.component key={mark.id} project={project} issueId={line.issue.id} now={now} />
+              ))}
               <LeaseMark lease={line.issue.lease} now={now} />
               <Assignee name={line.issue.assignee} />
             </TicketRow>

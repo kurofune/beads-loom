@@ -505,7 +505,11 @@ those lists on every scan and shows each project once:
 - The two are paired by the origin of djinn's clone, so it must be a local path.
   Products cloned from inside `~/.djinn` (djinn's practice projects) are skipped.
 
-These projects show beads only. Runs still need a `.djinn/` directory.
+These projects report the `stages` capability instead of `runs`: Loom reads
+`events.jsonl` beside `product.json` and shows where djinn is on each bead. An In
+progress line on Work and Now carries the current stage and its time ("Reviewing,
+round 2 · 6m"), and the bead sheet's Stages section lists every stage of the
+bead's runs. The Runs page still needs a `.djinn/` directory.
 
 `internal/runs` holds summoner dispatch, run history and the djinn log, state
 and evidence parsers. `docs/ARCHITECTURE.md` documents djinn's on-disk formats.
@@ -541,11 +545,13 @@ API:
 ```
 GET    /api/projects/{p}/x/djinn/runs · /runs/{id} · /runs/{id}/log · /beads/{id}/forensics
 GET    /api/projects/{p}/x/djinn/beads/{id}/evidence · /spend
+GET    /api/projects/{p}/x/djinn/stages · /beads/{id}/stages
 POST   /api/projects/{p}/x/djinn/summon · /summon/preview · /runs/{id}/stop
 ```
 
 Every `/x/djinn/` route returns `404` for a project without the djinn
-integration (no `.djinn/`, or `integrations.djinn.enabled: false`), and summon
+integration (no `.djinn/` and not a djinn work list, or
+`integrations.djinn.enabled: false`), and summon
 returns `503 {"error":"summoner not found in PATH"}` when the binary is missing.
 The run routes also still answer at their old paths directly under
 `/api/projects/{p}/`.

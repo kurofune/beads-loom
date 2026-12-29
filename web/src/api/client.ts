@@ -8,6 +8,8 @@ import type {
   CreateMemoryRequest,
   DepRequest,
   DoltStatus,
+  DjinnCurrentStages,
+  DjinnStageRuns,
   EvidenceResponse,
   DoltSyncResult,
   DiscoveryRescanResult,
@@ -261,6 +263,8 @@ export interface LoomClient {
   stopRun(project: string, runId: string): Promise<void>
   evidence(project: string, bead: string): Promise<EvidenceResponse>
   spend(project: string): Promise<SpendResponse>
+  currentStages(project: string): Promise<DjinnCurrentStages>
+  beadStages(project: string, bead: string): Promise<DjinnStageRuns>
 
   graph(project: string, opts?: { epic?: string; includeClosed?: boolean }): Promise<GraphResponse>
   query(project: string, q: string): Promise<QueryResult>
@@ -396,6 +400,8 @@ export const httpClient: LoomClient = {
   evidence: (project, bead) =>
     request<EvidenceResponse>(`${djinn(project)}/beads/${p(bead)}/evidence`),
   spend: (project) => request<SpendResponse>(`${djinn(project)}/spend`),
+  currentStages: (project) => request<DjinnCurrentStages>(`${djinn(project)}/stages`),
+  beadStages: (project, bead) => request<DjinnStageRuns>(`${djinn(project)}/beads/${p(bead)}/stages`),
 
   graph: (project, opts = {}) =>
     request<GraphResponse>(
@@ -499,6 +505,8 @@ export const api: LoomClient = MOCK_MODE
       stopRun: (project, runId) => getMock().then((c) => c.stopRun(project, runId)),
       evidence: (project, bead) => getMock().then((c) => c.evidence(project, bead)),
       spend: (project) => getMock().then((c) => c.spend(project)),
+      currentStages: (project) => getMock().then((c) => c.currentStages(project)),
+      beadStages: (project, bead) => getMock().then((c) => c.beadStages(project, bead)),
       graph: (project, opts) => getMock().then((c) => c.graph(project, opts)),
       query: (project, q) => getMock().then((c) => c.query(project, q)),
       stale: (project, days) => getMock().then((c) => c.stale(project, days)),

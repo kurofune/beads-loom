@@ -191,6 +191,13 @@ follow along while they work.
 - `.djinn/config.json` → `djinn.max_cost_usd_per_bead`, `djinn.max_cost_usd_per_session`
   (cost guardrails to chart against).
 - No `.djinn/` dir ⇒ not a djinn project ⇒ hide run features for that project.
+- **Product event log** `~/.djinn/products/<name>/events.jsonl` (newer djinn): one
+  JSON line per event with `at`, `what`, `run`, `work` (the bead), `note`. A run
+  goes `run-started` or `run-carried-on`, then `station-<name>` at each station
+  (workspace, builder, check, reviewer), `run-waiting` (`to land`, or why),
+  `run-stuck` (no `work`) and `run-ended` (`<reason>: <notes>`). djinn repeats
+  `station-<name>` when it takes a run up again at the same station.
+  `internal/integration/djinn/stages.go` folds it into stages.
 
 ## Tech stack
 
@@ -363,7 +370,8 @@ POST /api/discovery/rescan                  → {} → {added:[names], removed:[
 
 # integrations: /api/projects/{p}/x/{provider}/…, inside the same middleware
 # chain as core; 404 unless the project's integrations list the provider
-# djinn (internal/integration/djinn; 404 without .djinn or with enabled: false).
+# djinn (internal/integration/djinn; 404 without .djinn or with enabled: false;
+# the two stages routes need a djinn product's work list instead of .djinn).
 GET  /api/projects/{p}/x/djinn/runs                 → history (parsed per-day logs + persisted GUI-spawned runs)
 GET  /api/projects/{p}/x/djinn/runs/{runId}         → summary card + worker slots + per-bead timeline
 GET  /api/projects/{p}/x/djinn/runs/{runId}/log?offset=  → raw log chunk (ANSI-stripped; ?ansi=1 raw)
@@ -373,6 +381,8 @@ POST /api/projects/{p}/x/djinn/runs/{runId}/stop    → graceful SIGTERM
 GET  /api/projects/{p}/x/djinn/beads/{id}/forensics → parsed .djinn/state/<bead>/ timeline
 GET  /api/projects/{p}/x/djinn/beads/{id}/evidence  → {evidence: parsed .djinn/evidence/<id>.yml | null}
 GET  /api/projects/{p}/x/djinn/spend                → {last7dUsd: number | null}
+GET  /api/projects/{p}/x/djinn/stages               → {beads: {<id>: current stage}} for beads with a run under way
+GET  /api/projects/{p}/x/djinn/beads/{id}/stages    → {runs: [{id, startedAt, endedAt, outcome, stages[]}]}, oldest first
 POST /api/projects/{p}/dolt/{push|pull}     → bd dolt push/pull
 ```
 

@@ -13,6 +13,8 @@ export const djinnKeys = {
   evidenceIn: (project: string) => ['djinn-evidence', project] as const,
   evidence: (project: string, bead: string) => ['djinn-evidence', project, bead] as const,
   spend: (project: string) => ['djinn-spend', project] as const,
+  currentStages: (project: string) => ['djinn-stages', project] as const,
+  stages: (project: string, bead: string) => ['djinn-stages', project, bead] as const,
 }
 
 /** The event names djinn adds to the stream (internal/integration/djinn EventNames). */

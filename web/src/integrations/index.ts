@@ -17,6 +17,7 @@ import type {
   PaletteHost,
   ProjectBadgeSlot,
   RootSlot,
+  RowMarkSlot,
   ShortcutSlot,
   SseSlot,
   StatTileSlot,
@@ -36,6 +37,7 @@ export interface Mounted {
   issueActions: IssueActionSlot[]
   bulkActions: BulkActionSlot[]
   detailSections: DetailSectionSlot[]
+  rowMarks: RowMarkSlot[]
   statTiles: StatTileSlot[]
   labels: LabelSlot[]
   paletteCommands: PaletteCommandSlot[]
@@ -89,6 +91,7 @@ export function mountIntegrations(
     issueActions: [],
     bulkActions: [],
     detailSections: [],
+    rowMarks: [],
     statTiles: [],
     labels: [],
     paletteCommands: [],
@@ -112,6 +115,7 @@ export function mountIntegrations(
     mounted.issueActions.push(...keep(integration.issueActions))
     mounted.bulkActions.push(...keep(integration.bulkActions))
     mounted.detailSections.push(...keep(integration.detailSections))
+    mounted.rowMarks.push(...keep(integration.rowMarks))
     mounted.statTiles.push(...keep(integration.statTiles))
     mounted.labels.push(...keep(integration.labels))
     mounted.paletteCommands.push(...keep(integration.paletteCommands))

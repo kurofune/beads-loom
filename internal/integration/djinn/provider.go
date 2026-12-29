@@ -1,5 +1,6 @@
 // Package djinn is Loom's djinn integration: run history, evidence, spend and
-// summoner dispatch for projects that carry a .djinn directory.
+// summoner dispatch for projects that carry a .djinn directory, and the stage
+// of each run for projects that are a djinn product's work list.
 //
 // It is one integration.Provider. It owns the run store, the summoner process
 // manager and the per-project watchers, and it is the only part of Loom besides
@@ -34,12 +35,17 @@ const (
 	CapEvidence = "evidence"
 	// CapDispatch is launching summoner. Needs .djinn and the summoner binary.
 	CapDispatch = "dispatch"
+	// CapStages is the stage each bead's djinn run is at. Needs the workdir to
+	// be the work list of a djinn product, not .djinn.
+	CapStages = "stages"
 )
 
 // binaryCacheTTL bounds how stale the cached summoner lookup can be, so
 // installing summoner shows up as dispatch within a minute without a PATH
 // search on every refresh tick.
 const binaryCacheTTL = 30 * time.Second
+
+const productCacheTTL = 30 * time.Second
 
 var _ integration.Provider = (*Provider)(nil)
 
@@ -91,6 +97,10 @@ type Provider struct {
 	binMu      sync.Mutex
 	binChecked time.Time
 	binErr     error
+
+	stageMu     sync.Mutex
+	stageListed time.Time
+	stageLogs   map[string]*stageLog
 }
 
 // New builds the provider. It spawns nothing: summoner runs only from an
@@ -146,24 +156,25 @@ func (p *Provider) Store() *runs.Store { return p.store }
 // Manager is the summoner process manager.
 func (p *Provider) Manager() *runs.Manager { return p.mgr }
 
-// Capabilities implements integration.Provider. The read-only features depend
-// only on .djinn; dispatch alone also needs the summoner binary. It is one stat
-// and a cached PATH lookup.
+// Capabilities implements integration.Provider. The run features depend only on
+// .djinn, and dispatch also needs the summoner binary; the stages depend only
+// on workdir being a product's work list. It is one stat and cached lookups.
 func (p *Provider) Capabilities(workdir string) integration.Capabilities {
-	st, err := os.Stat(filepath.Join(workdir, ".djinn"))
-	if err != nil || !st.IsDir() {
-		return integration.Capabilities{}
-	}
-	caps := integration.Capabilities{
-		Present:      true,
-		Capabilities: []string{CapRuns, CapEvidence},
-	}
-	if err := p.binaryErr(); err != nil {
-		caps.Reasons = map[string]string{
-			CapDispatch: "the " + runs.SummonerBinary + " binary was not found on PATH; install it to dispatch from Loom",
+	var caps integration.Capabilities
+	if st, err := os.Stat(filepath.Join(workdir, ".djinn")); err == nil && st.IsDir() {
+		caps.Present = true
+		caps.Capabilities = append(caps.Capabilities, CapRuns, CapEvidence)
+		if err := p.binaryErr(); err != nil {
+			caps.Reasons = map[string]string{
+				CapDispatch: "the " + runs.SummonerBinary + " binary was not found on PATH; install it to dispatch from Loom",
+			}
+		} else {
+			caps.Capabilities = append(caps.Capabilities, CapDispatch)
 		}
-	} else {
-		caps.Capabilities = append(caps.Capabilities, CapDispatch)
+	}
+	if p.stageLog(workdir) != nil {
+		caps.Present = true
+		caps.Capabilities = append(caps.Capabilities, CapStages)
 	}
 	return caps
 }
@@ -197,6 +208,8 @@ func (p *Provider) Mount(r chi.Router, deps integration.Deps) {
 	h.runRoutes(r)
 	r.Get("/beads/{id}/evidence", h.handleEvidence)
 	r.Get("/spend", h.handleSpend)
+	r.Get("/stages", h.handleCurrentStages)
+	r.Get("/beads/{id}/stages", h.handleBeadStages)
 }
 
 func (p *Provider) handlers(deps integration.Deps) *handlers {

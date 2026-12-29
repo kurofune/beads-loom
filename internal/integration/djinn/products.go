@@ -3,6 +3,7 @@ package djinn
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,6 +24,41 @@ func ProductsHome() string {
 	return filepath.Join(home, ".djinn")
 }
 
+type product struct {
+	Name     string `json:"name"`
+	Repo     string `json:"repo"`
+	WorkList string `json:"work_list"`
+
+	dir string
+}
+
+func readProducts(home string) ([]product, []error) {
+	if home == "" {
+		return nil, nil
+	}
+	files, _ := filepath.Glob(filepath.Join(home, "products", "*", "product.json"))
+	var out []product
+	var errs []error
+	for _, file := range files {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		one := product{dir: filepath.Dir(file)}
+		if err := json.Unmarshal(data, &one); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", file, err))
+			continue
+		}
+		if one.Name == "" || !filepath.IsAbs(one.WorkList) {
+			errs = append(errs, fmt.Errorf("%s: no name or no absolute work_list", file))
+			continue
+		}
+		out = append(out, one)
+	}
+	return out, errs
+}
+
 // WorkLists implements integration.WorkLister: the work list of every product
 // under <home>/products. djinn works in a bare clone of its own, and the
 // clone's origin names the owner's checkout.
@@ -30,30 +66,12 @@ func ProductsHome() string {
 // A product cloned from a repository inside home is one of djinn's own practice
 // products, not a project of the user's, and is left out.
 func (p *Provider) WorkLists(ctx context.Context) []discovery.WorkList {
-	if p.productsHome == "" {
-		return nil
+	products, errs := readProducts(p.productsHome)
+	for _, err := range errs {
+		p.log.Warn("cannot use a djinn product", "err", err)
 	}
-	files, _ := filepath.Glob(filepath.Join(p.productsHome, "products", "*", "product.json"))
 	var out []discovery.WorkList
-	for _, file := range files {
-		data, err := os.ReadFile(file)
-		if err != nil {
-			p.log.Warn("cannot read a djinn product", "file", file, "err", err)
-			continue
-		}
-		var product struct {
-			Name     string `json:"name"`
-			Repo     string `json:"repo"`
-			WorkList string `json:"work_list"`
-		}
-		if err := json.Unmarshal(data, &product); err != nil {
-			p.log.Warn("cannot read a djinn product", "file", file, "err", err)
-			continue
-		}
-		if product.Name == "" || !filepath.IsAbs(product.WorkList) {
-			p.log.Warn("djinn product has no name or no absolute work_list", "file", file)
-			continue
-		}
+	for _, product := range products {
 		checkout := originDir(ctx, product.Repo)
 		if checkout != "" && within(p.productsHome, checkout) {
 			continue

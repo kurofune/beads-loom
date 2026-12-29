@@ -3,7 +3,7 @@
 **Mode:** post-launch.
 **Goal:** keep Loom working for any beads user: public CI green, review follow-ups worked down.
 **Direction (20 Dec, DECISIONS.md):** Loom is where the owner sees and decides; the work goes through the owner's agent.
-**Last change:** a project built by djinn shows once, from djinn's own work list under `~/.djinn/products` (loom-70i8, 29 Dec). Before it, Reply on Asked of you hands the work bead back instead of closing it (loom-m031, 27 Dec; it replaces loom-of3l, since ~/.agents now labels the waiting work bead `human`). Before it, Copy for agent removed (loom-xker). The product it left is below.
+**Last change:** a bead djinn works on shows its stage: a chip on its In progress line on Work and Now, and a Stages section in its sheet, read from the product's `events.jsonl` (loom-p9a0, 29 Dec). Before it, a project built by djinn shows once, from djinn's own work list under `~/.djinn/products` (loom-70i8, 29 Dec). Before it, Reply on Asked of you hands the work bead back instead of closing it (loom-m031, 27 Dec; it replaces loom-of3l, since ~/.agents now labels the waiting work bead `human`). Before it, Copy for agent removed (loom-xker). The product it left is below.
 
 ## Product
 

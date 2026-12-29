@@ -19,7 +19,7 @@ type evidenceResponse struct {
 func (h *handlers) handleEvidence(w http.ResponseWriter, r *http.Request) {
 	project := chi.URLParam(r, "project")
 	bead := chi.URLParam(r, "id")
-	proj, ok := h.project(w, project)
+	proj, ok := h.djinnDirProject(w, project)
 	if !ok {
 		return
 	}
@@ -47,7 +47,7 @@ type spendResponse struct {
 
 func (h *handlers) handleSpend(w http.ResponseWriter, r *http.Request) {
 	project := chi.URLParam(r, "project")
-	proj, ok := h.project(w, project)
+	proj, ok := h.djinnDirProject(w, project)
 	if !ok {
 		return
 	}

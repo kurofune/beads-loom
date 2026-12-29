@@ -43,20 +43,24 @@ func (h *handlers) runRoutes(r chi.Router) {
 	r.Get("/beads/{id}/forensics", h.handleForensics)
 }
 
-// project resolves the URL's project. Core's presence gate has already
-// answered 404 for a project without the djinn integration; the .djinn check
-// here covers a directory removed since the last registry refresh.
-func (h *handlers) project(w http.ResponseWriter, name string) (runs.Project, bool) {
+func (h *handlers) registered(w http.ResponseWriter, name string) (registry.Project, bool) {
 	p, err := h.reg.Get(name)
 	if err != nil {
 		if errors.Is(err, registry.ErrUnknownProject) {
 			writeError(w, http.StatusNotFound, "no such project: "+name)
-			return runs.Project{}, false
+			return registry.Project{}, false
 		}
 		writeError(w, http.StatusInternalServerError, err.Error())
+		return registry.Project{}, false
+	}
+	return p, true
+}
+
+func (h *handlers) djinnDirProject(w http.ResponseWriter, name string) (runs.Project, bool) {
+	p, ok := h.registered(w, name)
+	if !ok {
 		return runs.Project{}, false
 	}
-
 	proj := runs.Project{Name: p.Name, Workdir: p.Workdir}
 	if !proj.IsDjinnProject() {
 		writeError(w, http.StatusNotFound, "project "+name+" is not a djinn project (no .djinn directory)")
@@ -79,7 +83,7 @@ type summonPreviewBody struct {
 // scope, print, and exit without spawning workers or touching bd.
 func (h *handlers) handleSummonPreview(w http.ResponseWriter, r *http.Request) {
 	project := chi.URLParam(r, "project")
-	proj, ok := h.project(w, project)
+	proj, ok := h.djinnDirProject(w, project)
 	if !ok {
 		return
 	}
@@ -182,7 +186,7 @@ type summonBody struct {
 // nothing in Loom calls it automatically.
 func (h *handlers) handleSummon(w http.ResponseWriter, r *http.Request) {
 	project := chi.URLParam(r, "project")
-	proj, ok := h.project(w, project)
+	proj, ok := h.djinnDirProject(w, project)
 	if !ok {
 		return
 	}
@@ -221,7 +225,7 @@ func (h *handlers) handleSummon(w http.ResponseWriter, r *http.Request) {
 func (h *handlers) handleRunStop(w http.ResponseWriter, r *http.Request) {
 	project := chi.URLParam(r, "project")
 	runID := chi.URLParam(r, "runID")
-	if _, ok := h.project(w, project); !ok {
+	if _, ok := h.djinnDirProject(w, project); !ok {
 		return
 	}
 	if !runs.ValidID(runID) {
@@ -244,7 +248,7 @@ func (h *handlers) handleRunStop(w http.ResponseWriter, r *http.Request) {
 
 func (h *handlers) handleRunList(w http.ResponseWriter, r *http.Request) {
 	project := chi.URLParam(r, "project")
-	proj, ok := h.project(w, project)
+	proj, ok := h.djinnDirProject(w, project)
 	if !ok {
 		return
 	}
@@ -260,7 +264,7 @@ func (h *handlers) handleRunList(w http.ResponseWriter, r *http.Request) {
 func (h *handlers) handleRunDetail(w http.ResponseWriter, r *http.Request) {
 	project := chi.URLParam(r, "project")
 	runID := chi.URLParam(r, "runID")
-	proj, ok := h.project(w, project)
+	proj, ok := h.djinnDirProject(w, project)
 	if !ok {
 		return
 	}
@@ -279,7 +283,7 @@ func (h *handlers) handleRunDetail(w http.ResponseWriter, r *http.Request) {
 func (h *handlers) handleRunLog(w http.ResponseWriter, r *http.Request) {
 	project := chi.URLParam(r, "project")
 	runID := chi.URLParam(r, "runID")
-	proj, ok := h.project(w, project)
+	proj, ok := h.djinnDirProject(w, project)
 	if !ok {
 		return
 	}
@@ -324,7 +328,7 @@ func (h *handlers) handleRunLog(w http.ResponseWriter, r *http.Request) {
 func (h *handlers) handleForensics(w http.ResponseWriter, r *http.Request) {
 	project := chi.URLParam(r, "project")
 	bead := chi.URLParam(r, "id")
-	proj, ok := h.project(w, project)
+	proj, ok := h.djinnDirProject(w, project)
 	if !ok {
 		return
 	}

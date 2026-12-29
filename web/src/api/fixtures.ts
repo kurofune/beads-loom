@@ -2002,6 +2002,8 @@ export const mockClient: LoomClient = {
   // a bead no worker has touched.
   evidence: () => delay({ evidence: null }),
   spend: (project) => delay({ last7dUsd: project === 'loom' ? null : 4.12 }),
+  currentStages: () => delay({ beads: {} }),
+  beadStages: () => delay({ runs: [] }),
 
   graph: (project, opts = {}) => {
     const all = BY_PROJECT[project] ?? []

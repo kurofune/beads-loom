@@ -69,6 +69,8 @@ describe('mock mode', () => {
       stopRun: () => api.stopRun(project, 'run-1'),
       evidence: () => api.evidence(project, id),
       spend: () => api.spend(project),
+      currentStages: () => api.currentStages(project),
+      beadStages: () => api.beadStages(project, 'loom-a'),
       graph: () => api.graph(project),
       query: () => api.query(project, 'status=open'),
       stale: () => api.stale(project),

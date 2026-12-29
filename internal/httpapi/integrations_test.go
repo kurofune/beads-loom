@@ -45,6 +45,8 @@ func djinnRouteCases(project string) []routeCase {
 	return append(djinnRunRoutes(prefix),
 		routeCase{http.MethodGet, prefix + "/beads/djinn-a/evidence", ""},
 		routeCase{http.MethodGet, prefix + "/spend", ""},
+		routeCase{http.MethodGet, prefix + "/stages", ""},
+		routeCase{http.MethodGet, prefix + "/beads/djinn-a/stages", ""},
 	)
 }
 

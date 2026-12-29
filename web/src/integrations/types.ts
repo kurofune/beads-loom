@@ -24,6 +24,7 @@ export interface Integration {
   issueActions?: IssueActionSlot[]
   bulkActions?: BulkActionSlot[]
   detailSections?: DetailSectionSlot[]
+  rowMarks?: RowMarkSlot[]
   statTiles?: StatTileSlot[]
   /** App-wide state, mounted above the router whatever project is open. */
   root?: RootSlot
@@ -81,6 +82,12 @@ export interface DetailSectionSlot extends Gated {
     issueId: string
     onOpenIssue: (id: string) => void
   }>
+}
+
+/** A chip on a bead's In progress line, on Work and Now. */
+export interface RowMarkSlot extends Gated {
+  id: string
+  component: ComponentType<{ project: string; issueId: string; now: number }>
 }
 
 /** A fact in the backlog's stats strip. */
