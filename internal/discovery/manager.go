@@ -38,6 +38,12 @@ type ManagerOptions struct {
 	Store         *Store
 	TakenNames    map[string]bool
 	TakenWorkdirs map[string]bool
+	// WorkLists returns the work lists integrations keep outside the roots; nil
+	// when there are none to look for. It runs on every scan.
+	WorkLists func(ctx context.Context) []WorkList
+	// OpenWork reports whether the beads workspace at workdir holds open work,
+	// counting only beads labelled label when it is not empty.
+	OpenWork func(ctx context.Context, workdir, label string) (bool, error)
 	// OnChange receives a snapshot of the full active set after membership
 	// changes. It runs outside the state lock and must not call the Manager.
 	OnChange func(active []Found)
@@ -52,11 +58,14 @@ type Manager struct {
 	store         *Store
 	takenNames    map[string]bool
 	takenWorkdirs map[string]bool
+	workLists     func(context.Context) []WorkList
+	openWork      func(context.Context, string, string) (bool, error)
 	onChange      func([]Found)
 	logger        *slog.Logger
 	now           func() time.Time
 
 	scanMu   sync.Mutex
+	lastOpen map[string]bool
 	mutateMu sync.Mutex
 	mu       sync.Mutex
 	full     []Found
@@ -92,6 +101,9 @@ func NewManager(o ManagerOptions) *Manager {
 		store:         store,
 		takenNames:    cloneSet(o.TakenNames),
 		takenWorkdirs: cloneSet(o.TakenWorkdirs),
+		workLists:     o.WorkLists,
+		openWork:      o.OpenWork,
+		lastOpen:      make(map[string]bool),
 		onChange:      o.OnChange,
 		logger:        logger,
 		now:           now,
@@ -116,17 +128,19 @@ func (m *Manager) Run(ctx context.Context) {
 // Rescan performs one scan now and returns the names added to and removed from
 // the active set. Scans and state notifications are serialized.
 func (m *Manager) Rescan(ctx context.Context) (added, removed []string) {
-	if ctx != nil {
-		select {
-		case <-ctx.Done():
-			return []string{}, []string{}
-		default:
-		}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ctx.Err() != nil {
+		return []string{}, []string{}
 	}
 
 	m.scanMu.Lock()
 	defer m.scanMu.Unlock()
-	found := Scan(m.scan, m.takenNames, m.takenWorkdirs)
+	found := m.scanProjects(ctx)
+	if ctx.Err() != nil {
+		return []string{}, []string{}
+	}
 	scannedAt := m.now()
 
 	m.mutateMu.Lock()

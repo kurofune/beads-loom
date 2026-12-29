@@ -494,6 +494,19 @@ project, and `dispatch` when `summoner` is also on `PATH` (otherwise
 door: runs started from a terminal are reconstructed from djinn's own logs in
 `.djinn/` and appear alongside the ones Loom launched.
 
+Newer djinn keeps a project's beads outside its repository, in the `work_list`
+that `~/.djinn/products/<name>/product.json` names. With discovery on, Loom finds
+those lists on every scan and shows each project once:
+
+- The djinn list shows under the product's name. The repository's own beads, if
+  it has any, show beside it as `<name>-repo` only while some are open.
+- A repository listed under `projects:` always shows. Its djinn list shows beside
+  it as `<name>-djinn` only while it holds open work.
+- The two are paired by the origin of djinn's clone, so it must be a local path.
+  Products cloned from inside `~/.djinn` (djinn's practice projects) are skipped.
+
+These projects show beads only. Runs still need a `.djinn/` directory.
+
 `internal/runs` holds summoner dispatch, run history and the djinn log, state
 and evidence parsers. `docs/ARCHITECTURE.md` documents djinn's on-disk formats.
 

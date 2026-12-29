@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"flag"
 	"fmt"
@@ -27,6 +28,7 @@ import (
 	"github.com/kurofune/beads-loom/internal/httpapi"
 	"github.com/kurofune/beads-loom/internal/integration"
 	"github.com/kurofune/beads-loom/internal/integration/djinn"
+	"github.com/kurofune/beads-loom/internal/queries"
 	"github.com/kurofune/beads-loom/internal/registry"
 	"github.com/kurofune/beads-loom/internal/runs"
 	"github.com/kurofune/beads-loom/internal/sse"
@@ -231,7 +233,7 @@ func buildIntegrations(cfg *config.Config, hub *sse.Hub, log *slog.Logger) integ
 		for _, pc := range cfg.Projects {
 			settings[pc.Name] = pc.DjinnSettings()
 		}
-		p := djinn.New(djinn.Options{Settings: settings, Hub: hub, Logger: log})
+		p := djinn.New(djinn.Options{Settings: settings, ProductsHome: djinn.ProductsHome(), Hub: hub, Logger: log})
 		if _, err := p.Manager().ResolveBinary(); err != nil {
 			log.Warn("summoner not found on PATH; dispatch will report 503 until it is installed")
 		}
@@ -293,6 +295,8 @@ func startDiscovery(
 		Store:         store,
 		TakenNames:    takenNames,
 		TakenWorkdirs: takenWorkdirs,
+		WorkLists:     integrations.WorkLists,
+		OpenWork:      hasOpenWork,
 		OnChange: func(active []discovery.Found) {
 			ps := make([]config.Project, 0, len(active))
 			for _, f := range active {
@@ -330,6 +334,16 @@ func startDiscovery(
 		disc.Run(ctx)
 	}()
 	return disc, done, nil
+}
+
+func hasOpenWork(ctx context.Context, workdir, label string) (open bool, err error) {
+	reg := registry.New(&config.Config{Projects: []config.Project{{Name: "discovery", Workdir: workdir}}})
+	defer reg.Close()
+	err = reg.Do(ctx, "discovery", func(ctx context.Context, db *sql.DB) error {
+		open, err = queries.HasOpenWork(ctx, db, label)
+		return err
+	})
+	return open, err
 }
 
 // hiddenStorePath is where hide/unhide choices for discovered projects live:

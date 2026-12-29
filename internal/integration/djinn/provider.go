@@ -46,6 +46,7 @@ var _ integration.Provider = (*Provider)(nil)
 // The lifecycle hooks Loom's core drives.
 var (
 	_ integration.RunLister      = (*Provider)(nil)
+	_ integration.WorkLister     = (*Provider)(nil)
 	_ integration.ProjectWatcher = (*Provider)(nil)
 	_ integration.Runner         = (*Provider)(nil)
 	_ integration.Closer         = (*Provider)(nil)
@@ -59,6 +60,9 @@ type Options struct {
 	// StateDir is where Loom keeps run records and console captures. Empty
 	// means runs.DefaultStateDir().
 	StateDir string
+	// ProductsHome is where djinn keeps its products (ProductsHome()). Empty
+	// looks for none.
+	ProductsHome string
 	// Binary overrides the summoner executable (tests use a fake script).
 	Binary string
 	// LookPath resolves Binary on PATH; exec.LookPath when nil.
@@ -81,6 +85,8 @@ type Provider struct {
 	watchers *runs.WatcherSet
 	now      func() time.Time
 	log      *slog.Logger
+
+	productsHome string
 
 	binMu      sync.Mutex
 	binChecked time.Time
@@ -126,6 +132,8 @@ func New(opts Options) *Provider {
 		watchers: runs.NewWatcherSet(mgr, history, pub),
 		now:      now,
 		log:      log,
+
+		productsHome: opts.ProductsHome,
 	}
 }
 

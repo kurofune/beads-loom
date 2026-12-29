@@ -300,8 +300,12 @@ the registry as `source: "discovered"` — explicit config wins on any name or
 workdir collision — and rescans every `interval`. Membership changes are pushed
 over SSE as `projects-changed`. Discovered projects can be hidden/unhidden from
 Settings; the choice persists in `discovered-hidden.json` next to the config
-file. Discovery never touches dolt: found projects resolve their server the
-normal way (port file + metadata.json at query time). With discovery enabled,
+file. An integration can add work lists it keeps outside the roots
+(`integration.WorkLister`; djinn's come from `~/.djinn/products/*/product.json`),
+and `internal/discovery/worklists.go` pairs each with its checkout so the project
+shows once. That pairing is the only time discovery reads dolt, to ask whether a
+list holds open work; found projects resolve their server the normal way (port
+file + metadata.json at query time). With discovery enabled,
 `projects:` may be empty.
 
 ## HTTP API (all JSON; `{error: string}` + status code on failure)

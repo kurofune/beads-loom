@@ -8,7 +8,7 @@
 // main builds the provider list, and a provider that is turned off is simply
 // not in it, so it has no routes, no watchers and no capabilities.
 //
-// The optional interfaces below (RunLister, ProjectWatcher, Runner,
+// The optional interfaces below (RunLister, WorkLister, ProjectWatcher, Runner,
 // Closer) are the lifecycle hooks a provider may also need. Set fans
 // each one out over the providers that implement it.
 package integration
@@ -21,6 +21,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/kurofune/beads-loom/internal/bdexec"
+	"github.com/kurofune/beads-loom/internal/discovery"
 	"github.com/kurofune/beads-loom/internal/registry"
 	"github.com/kurofune/beads-loom/internal/sse"
 )
@@ -67,6 +68,12 @@ type Provider interface {
 // to resolve run ids cited in initiative updates.
 type RunLister interface {
 	RunIDs(project, workdir string) ([]string, error)
+}
+
+// WorkLister is implemented by a provider that keeps a project's beads outside
+// the project's own checkout. Discovery asks it on every scan.
+type WorkLister interface {
+	WorkLists(ctx context.Context) []discovery.WorkList
 }
 
 // ProjectWatcher is implemented by a provider that watches project workdirs.
@@ -120,6 +127,17 @@ func (s Set) RunLookup() RunLookup {
 		}
 	}
 	return nil
+}
+
+// WorkLists returns every WorkLister's work lists, in provider order.
+func (s Set) WorkLists(ctx context.Context) []discovery.WorkList {
+	var out []discovery.WorkList
+	for _, p := range s {
+		if wl, ok := p.(WorkLister); ok {
+			out = append(out, wl.WorkLists(ctx)...)
+		}
+	}
+	return out
 }
 
 // EventNames returns every provider's event names, in provider order.

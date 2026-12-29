@@ -33,6 +33,7 @@ Pointers only. The source file always beats this map.
 | `internal/bdexec/` | Write layer — every write shells out to `bd` |
 | `internal/httpapi/` | chi routes, JSON codecs, CSRF guard |
 | `internal/sse/` | Event hub, `dolt_hashof_db()` poller |
+| `internal/discovery/` | Finds beads workspaces under the roots; `worklists.go` merges in lists an integration keeps elsewhere (djinn: `internal/integration/djinn/products.go`) |
 | `internal/runs/` | summoner child process, log tail, forensics parsers |
 | `internal/sweep/` | Untracked-commit reconciliation |
 | `internal/updates/` | Initiative target/nudge logic |

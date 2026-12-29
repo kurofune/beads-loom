@@ -188,6 +188,10 @@ func assignName(workdir string, assigned map[string]bool) string {
 
 	parentBase := filepath.Base(filepath.Dir(workdir))
 	candidate := sanitize(parentBase + "-" + filepath.Base(workdir))
+	return numbered(candidate, assigned)
+}
+
+func numbered(candidate string, assigned map[string]bool) string {
 	if !assigned[candidate] {
 		return candidate
 	}
