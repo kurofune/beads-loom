@@ -76,11 +76,11 @@
 
 ## Next checkpoint
 
-Open: loom-mmnr, a CI flake in the work-columns browser test (timeouts in
-runs 50607995423 and 50730824399). Likely cause, not proven: its vite server
-and text-size's shared one dep cache while running at once; work-columns now
-has its own `cacheDir`. A CI failure in that test alone is the flake: rerun
-once and carry on; do not revert (owner, 21 Dec). Otherwise use Loom on real
+No bead open. loom-mmnr (flaky work-columns browser test) is fixed: the helper
+left Work through `/`, whose late redirect to `/now` could replace the return to
+Work. It now leaves through `/now` and waits for Now. A failure in that test is
+a real failure again: do not just rerun it.
+Use Loom on real
 projects and file what it gets wrong; after a week, review the old-tracker
 features (board drag, backlog edits, create forms). Watch:
 Now reads one shipped list per reachable project each minute (10 with 10

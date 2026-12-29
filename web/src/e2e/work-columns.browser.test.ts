@@ -79,15 +79,16 @@ async function work<T>(
       await context.clock.fastForward('30:00:00')
       // Leave the view and come back, so it asks the mock again, which judges liveness at the time of asking.
       await page.evaluate(() => {
-        history.pushState({}, '', '/')
+        history.pushState({}, '', '/now')
         dispatchEvent(new PopStateEvent('popstate'))
       })
-      await context.clock.runFor(50)
+      await page.waitForSelector('[data-scroll="now"]')
       await page.evaluate((back) => {
         history.pushState({}, '', back)
         dispatchEvent(new PopStateEvent('popstate'))
       }, path)
-      for (let tries = 0; !(await page.$('[data-stale-action]')) && tries < 100; tries++) await context.clock.runFor(100)
+      const staleWork = '[data-scroll="work"] [data-stale-action]'
+      for (let tries = 0; !(await page.$(staleWork)) && tries < 100; tries++) await context.clock.runFor(100)
     }
     await page.evaluate(() => document.fonts.ready)
     const pick = await page.$(`[data-scroll="work"] [role="tab"][data-tab="${tab}"]`)
