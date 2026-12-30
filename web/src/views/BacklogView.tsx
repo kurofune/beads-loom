@@ -751,7 +751,6 @@ export function BacklogView({ projects }: { projects: Project[] }) {
                     focused={item.index === focusIndex}
                     open={row.issue.id === openId}
                     selected={ws.isSelected(row.issue.id)}
-                    staged={ws.isStaged(row.issue.id)}
                     mark={row.issue.status === 'in_progress' && rowMark(row.issue.id, 'chip')}
                     onOpen={() => {
                       setFocusIndex(item.index)

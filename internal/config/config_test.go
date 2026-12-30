@@ -275,11 +275,6 @@ func TestLoad(t *testing.T) {
 			yaml:    "projects:\n  - name: a\n    workdir: ~someone/x\n",
 			wantErr: "~user paths are not supported",
 		},
-		{
-			name:    "negative max_workers",
-			yaml:    "projects:\n  - name: a\n    workdir: /tmp/a\n    summoner:\n      max_workers: -1\n",
-			wantErr: "max_workers must be >= 0",
-		},
 	}
 
 	for _, tc := range tests {

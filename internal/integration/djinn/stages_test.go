@@ -213,12 +213,11 @@ func TestStageRoutesServeOnlyAWorkList(t *testing.T) {
 	}
 	addEvents(t, filepath.Join(at, eventLogName), eventLine(0, "station-builder", "run-1", "gm-a", ""))
 
-	res := &fakeResolver{found: true}
-	p := New(Options{StateDir: t.TempDir(), ProductsHome: home, LookPath: res.lookPath})
+	p := New(Options{ProductsHome: home})
 	if caps := p.Capabilities(list); !caps.Present || !reflect.DeepEqual(caps.Capabilities, []string{CapStages}) {
 		t.Errorf("a work list's capabilities = %+v, want exactly [stages]", caps)
 	}
-	repo := djinnWorkdir(t)
+	repo := t.TempDir()
 	if caps := p.Capabilities(repo); slices.Contains(caps.Capabilities, CapStages) {
 		t.Errorf("a repository's capabilities = %v, want no stages", caps.Capabilities)
 	}

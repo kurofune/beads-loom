@@ -14,7 +14,6 @@ import {
   StaleBadge,
   StatusDot,
 } from './primitives'
-import { useLabelRules } from './labels'
 import { TypeGlyph } from './TypeGlyph'
 
 /**
@@ -30,7 +29,6 @@ export function BacklogRow({
   focused,
   open: isOpen,
   selected,
-  staged,
   onOpen,
   onFocus,
   onToggleSelect,
@@ -43,8 +41,6 @@ export function BacklogRow({
   /** The row whose detail sheet is showing. */
   open: boolean
   selected: boolean
-  /** True when the issue is in the summon queue — client-local, not a status. */
-  staged?: boolean
   onOpen: () => void
   onFocus: () => void
   onToggleSelect: (shift: boolean) => void
@@ -56,7 +52,6 @@ export function BacklogRow({
   staleDays?: number
   mark?: ReactNode
 }) {
-  const labelRules = useLabelRules()
   const closed = issue.status === 'closed'
   const estimate = formatEstimate(issue.estimate)
 
@@ -150,16 +145,6 @@ export function BacklogRow({
 
       <ReadinessMark issue={issue} />
 
-      {staged && (
-        <span
-          className="chip"
-          data-tone="review"
-          title="In the summon queue — client-local, the bead's status is untouched"
-        >
-          queued
-        </span>
-      )}
-
       {staleDays !== undefined && <StaleBadge days={staleDays} />}
 
       {issue.missingAcceptance && (
@@ -178,7 +163,7 @@ export function BacklogRow({
       )}
 
       <span className="hidden shrink-0 items-center gap-1 lg:flex">
-        {sortLabels(issue.labels, labelRules).slice(0, 3).map((label) => (
+        {sortLabels(issue.labels).slice(0, 3).map((label) => (
           <button
             key={label}
             type="button"

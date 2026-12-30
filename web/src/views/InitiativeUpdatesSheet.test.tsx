@@ -28,10 +28,8 @@ async function renderSheet(
   updates: InitiativeUpdate[],
   knownIssueIds: string[] = [`${EPIC}.1`, `${EPIC}.2`],
   onOpenIssue: (id: string) => void = () => undefined,
-  knownRunIds: string[] = [],
-  onOpenRun: (id: string) => void = () => undefined,
 ) {
-  vi.spyOn(api, 'initiativeUpdates').mockResolvedValue({ updates, knownIssueIds, knownRunIds })
+  vi.spyOn(api, 'initiativeUpdates').mockResolvedValue({ updates, knownIssueIds })
   const container = document.createElement('div')
   document.body.append(container)
   root = createRoot(container)
@@ -46,7 +44,6 @@ async function renderSheet(
               epic={EPIC}
               onClose={() => undefined}
               onOpenIssue={onOpenIssue}
-              onOpenRun={onOpenRun}
             />
           </MemoryRouter>
         </ToastProvider>
@@ -158,32 +155,6 @@ describe('InitiativeUpdatesSheet', () => {
     expect(container.textContent).toContain('the read-only view shipped')
   })
 
-  it('links a cited run the project has, and leaves an unknown run as text', async () => {
-    const known = 'run-1754270000000000000'
-    const opened: string[] = []
-    const container = await renderSheet(
-      [
-        published(
-          '2026-W32',
-          `- ${EPIC}.1 landed, verified by ${known}\n- ${EPIC}.1 retried under run-1600000000000000000`,
-        ),
-      ],
-      [],
-      () => undefined,
-      [known],
-      (id) => opened.push(id),
-    )
-
-    const links = [...container.querySelectorAll('a')]
-    expect(links).toHaveLength(1)
-    expect(links[0]?.textContent).toBe(known)
-    await act(async () => links[0]?.click())
-    expect(opened).toEqual([known])
-
-    // The run with no record stays mono text, the same as a sha.
-    expect(container.querySelector('code')?.textContent).toBe('run-1600000000000000000')
-  })
-
   it('renders a quiet week as the agent wrote it, with no filler', async () => {
     const body = `# ${EPIC} — 2026-W33\n\nQuiet week for ${EPIC}: no beads closed, started, or discovered.\n`
     const container = await renderSheet([published('2026-W33', body)])
@@ -222,7 +193,6 @@ describe('InitiativeUpdatesSheet', () => {
                 epic={EPIC}
                 onClose={() => undefined}
                 onOpenIssue={() => undefined}
-                onOpenRun={() => undefined}
               />
             </MemoryRouter>
           </ToastProvider>
@@ -252,7 +222,6 @@ describe('InitiativeUpdatesSheet', () => {
                 epic={EPIC}
                 onClose={() => undefined}
                 onOpenIssue={() => undefined}
-                onOpenRun={() => undefined}
               />
             </MemoryRouter>
           </ToastProvider>
@@ -298,7 +267,6 @@ describe('publish confirm', () => {
     vi.spyOn(api, 'initiativeUpdates').mockResolvedValue({
       updates: [published('2026-W32', `- ${EPIC}.1 landed (${EPIC}.1)`)],
       knownIssueIds: [`${EPIC}.1`],
-      knownRunIds: [],
     })
     await act(async () => confirm.click())
     await act(async () => {

@@ -15,8 +15,6 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-
-	"github.com/kurofune/beads-loom/internal/runs"
 )
 
 const (
@@ -270,7 +268,7 @@ func (h *handlers) handleBeadStages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	bead := chi.URLParam(r, "id")
-	if !runs.ValidID(bead) {
+	if !validBeadID(bead) {
 		writeError(w, http.StatusBadRequest, "invalid bead id")
 		return
 	}

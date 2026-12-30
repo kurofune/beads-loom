@@ -10,7 +10,6 @@ import {
   statusLabel,
 } from '@/lib/beads'
 import { dateOnly } from '@/lib/time'
-import { useLabelRules } from './labels'
 import { useTextScale } from '@/lib/text-size'
 
 /* ---------------------------------------------------------------------------
@@ -65,46 +64,19 @@ const TONE_BY_LABEL = {
 
 const TONE_BY_VERDICT = { pass: 'accent', fail: 'danger', neutral: 'neutral' } as const
 
-/**
- * Label chips carry bd's label semantics (ARCHITECTURE.md §Bead field
- * conventions): `review-follow-up` gets its own hue; `phase-*` / `layer-*` are
- * organisational and stay quiet. A label a mounted integration gives meaning
- * to (djinn's `needs-operator`) follows that integration's rule.
- */
 export function LabelChip({ label }: { label: string }) {
-  const rules = useLabelRules()
-  const rule = rules.find((r) => r.name === label)
-  const tone = labelTone(label, rules)
-  const operator = tone === 'operator'
-  // A state label carries a verdict; `evidence_status:fail` must never wear
-  // the same colour as a pass just because both came from `bd set-state`.
+  const tone = labelTone(label)
   const chipTone = tone === 'state' ? TONE_BY_VERDICT[stateVerdict(label)] : TONE_BY_LABEL[tone]
   return (
     <span
       className="chip"
       data-tone={chipTone}
       data-outline={tone === 'phase' || tone === 'layer' ? 'true' : undefined}
-      data-solid={operator || tone === 'state' ? 'true' : undefined}
-      title={rule?.hint ?? label}
+      data-solid={tone === 'state' ? 'true' : undefined}
+      title={label}
     >
-      {operator && <WarnMark />}
       {label}
     </span>
-  )
-}
-
-function WarnMark() {
-  return (
-    <svg viewBox="0 0 10 10" width="9" height="9" aria-hidden="true">
-      <path
-        d="M5 1 9.3 8.6H0.7z"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.2"
-        strokeLinejoin="round"
-      />
-      <path d="M5 4v2" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
-    </svg>
   )
 }
 

@@ -17,7 +17,6 @@ import { CommandPalette } from '@/components/CommandPalette'
 import { ProjectQuickCreate } from '@/components/QuickCreate'
 import { ToastProvider } from '@/components/Toast'
 import { LiveProvider } from '@/components/Live'
-import { LabelRulesProvider } from '@/components/labels'
 import { EmptyState, ErrorState } from '@/components/states'
 import { NoProjectsFound } from '@/components/NoProjectsFound'
 import { BacklogView } from '@/views/BacklogView'
@@ -37,16 +36,7 @@ import { describeView } from '@/lib/saved-views'
 import { applyTheme, currentTheme, nextTheme, paintTheme, type ThemeId } from '@/lib/theme'
 import { routerBasename } from '@/lib/basename'
 import { applyProjectOrder, moveProject, projectOrder, setProjectOrder } from '@/lib/project-order'
-import { HOME_VIEW, nowIssuePath, portableView, projectHome, type ViewKind } from '@/lib/views'
-import {
-  commandActions,
-  IntegrationRoots,
-  IntegrationRoutes,
-  routeProject,
-  useIntegrations,
-  useViewPaths,
-} from '@/integrations'
-import type { ShortcutHandlers } from '@/keyboard/registry'
+import { HOME_VIEW, isNowSheet, nowIssuePath, portableView, projectHome, type ViewKind } from '@/lib/views'
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -68,13 +58,17 @@ const SHEET_VIEWS = new Set<ViewKind>(['work', 'initiatives', 'board'])
  * and the shortcuts all agree on "where am I" — and so switching projects can
  * preserve the kind of view you were looking at.
  */
+function routeProject(pathname: string): string {
+  if (isNowSheet(pathname)) return ''
+  const [, project = '', view = ''] = pathname.split('/')
+  return view === '' ? '' : decodeURIComponent(project)
+}
+
 function useRoute(): { project: string; view: ViewKind } {
   const { pathname } = useLocation()
   const [, first = '', segment = ''] = pathname.split('/')
   const project = routeProject(pathname)
   if (!project) return { project, view: first === 'now' ? 'now' : HOME_VIEW }
-  // `issue` is the backlog's detail route; any other segment is a view, core or
-  // contributed. An unknown one renders the not-found view, not the backlog.
   return { project, view: segment === 'issue' ? 'backlog' : decodeURIComponent(segment) }
 }
 
@@ -121,16 +115,13 @@ function Shell() {
   )
 
   const savedViews = useSavedViews(currentProject)
-  const mounted = useIntegrations(list.find((p) => p.name === currentProject))
-  const viewPaths = useViewPaths(list)
 
   const go = useCallback(
     (project: string, kind: ViewKind = view) => {
-      // A contributed view only travels to a project that mounts it.
-      const target = project === currentProject ? kind : portableView(kind, viewPaths.get(project) ?? [])
+      const target = project === currentProject ? kind : portableView(kind, [])
       navigate(`/${encodeURIComponent(project)}/${target}`)
     },
-    [currentProject, navigate, view, viewPaths],
+    [currentProject, navigate, view],
   )
   const goView = useCallback(
     (kind: string) => (kind === 'now' ? navigate('/now') : currentProject && go(currentProject, kind)),
@@ -172,34 +163,18 @@ function Shell() {
         // through the URL so there is one code path either way.
         applySavedView: (id) =>
           navigate(`/${encodeURIComponent(currentProject)}/backlog?view=${encodeURIComponent(id)}`),
-        commands: commandActions(mounted.paletteCommands, { currentProject, currentView: view, goView }),
-        // Opened here, not by a synthetic `c`: that key means something
-        // different on each view (New memory on Memories, nothing on Work).
         openCreate: () => setCreating(true),
         toggleTheme,
         openHelp: () => setHelp(true),
         openSettings: () => navigate('/settings'),
       }),
-    [currentProject, go, goView, list, mounted, navigate, savedViews, toggleTheme, view],
-  )
-
-  // Shell-level shortcuts the mounted integrations contribute, e.g. `g r`.
-  // An integration the project lacks registers no handler, so its keys do nothing.
-  const integrationShortcuts = useMemo<ShortcutHandlers>(
-    () =>
-      Object.fromEntries(
-        mounted.shortcuts.flatMap((s) =>
-          s.run ? [[s.shortcut.id, () => s.run?.({ currentProject, goView })]] : [],
-        ),
-      ),
-    [currentProject, goView, mounted],
+    [currentProject, go, goView, list, navigate, savedViews, toggleTheme, view],
   )
 
   useShortcuts({
     'theme.toggle': toggleTheme,
     'help.toggle': () => setHelp((v) => !v),
     'palette.open': () => setPalette((v) => !v),
-    ...integrationShortcuts,
     'view.now': () => navigate('/now'),
     'view.work': () => currentProject && go(currentProject, 'work'),
     'view.initiatives': () => currentProject && go(currentProject, 'initiatives'),
@@ -224,7 +199,6 @@ function Shell() {
 
       <main className="flex min-w-0 flex-1 flex-col">
         <OverlayOpen.Provider value={help || palette || creating}>
-        <LabelRulesProvider rules={mounted.labels}>
         {projects.isError ? (
           <ErrorState error={projects.error as ApiError} onRetry={() => void projects.refetch()} />
         ) : (
@@ -242,13 +216,6 @@ function Shell() {
             <Route path="/:project/initiatives/:updatesId/updates" element={<InitiativesView projects={list} />} />
             <Route path="/:project/board" element={<BoardView projects={list} />} />
             <Route path="/:project/board/issue/:id" element={<BoardView projects={list} />} />
-            {/* Contributed views exist only for a project that mounts them; any
-                other project falls through to the not-found route. */}
-            {mounted.views.flatMap((v) =>
-              v.routes.map((pattern) => (
-                <Route key={`${v.id}:${pattern}`} path={`/:project/${pattern}`} element={<v.element projects={list} />} />
-              )),
-            )}
             <Route path="/:project/graph" element={<GraphView projects={list} />} />
             <Route path="/:project/graph/issue/:id" element={<GraphView projects={list} />} />
             <Route path="/:project/sweep" element={<SweepView projects={list} />} />
@@ -268,7 +235,6 @@ function Shell() {
             <Route path="*" element={<UnknownRoute loading={projects.isLoading} />} />
           </Routes>
         )}
-        </LabelRulesProvider>
         </OverlayOpen.Provider>
       </main>
 
@@ -292,9 +258,7 @@ function Shell() {
           }}
         />
       )}
-      {help && (
-        <CheatSheet project={list.find((p) => p.name === currentProject)} onClose={() => setHelp(false)} />
-      )}
+      {help && <CheatSheet onClose={() => setHelp(false)} />}
     </div>
   )
 }
@@ -339,20 +303,11 @@ function UnknownRoute({ loading }: { loading: boolean }) {
 export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
-      {/* Toast wraps Live: integration stream slots raise toasts (djinn's
-          run-started and run-finished), so the toast API exists above it. */}
       <ToastProvider>
         <LiveProvider>
-          {/* Integration roots sit above the router so their state outlives
-              navigation — a route swap unmounts the view, not djinn's queue. */}
-          <IntegrationRoots>
-            <Router basename={routerBasename(import.meta.env.BASE_URL)}>
-              {/* Each root's route part, outside the routes, so it sees every
-                  project switch whatever view is open. */}
-              <IntegrationRoutes />
-              <Shell />
-            </Router>
-          </IntegrationRoots>
+          <Router basename={routerBasename(import.meta.env.BASE_URL)}>
+            <Shell />
+          </Router>
         </LiveProvider>
       </ToastProvider>
     </QueryClientProvider>

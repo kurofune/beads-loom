@@ -34,14 +34,14 @@ Pointers only. The source file always beats this map.
 | `internal/httpapi/` | chi routes, JSON codecs, CSRF guard |
 | `internal/sse/` | Event hub, `dolt_hashof_db()` poller |
 | `internal/discovery/` | Finds beads workspaces under the roots; `worklists.go` merges in lists an integration keeps elsewhere (djinn: `internal/integration/djinn/products.go`) |
-| `internal/runs/` | summoner child process, log tail, forensics parsers |
+| `internal/integration/` | Integration seam (`Provider`, `WorkLister`) and the djinn v2 adapter (`internal/integration/djinn/`: product discovery + `events.jsonl` stages) |
 | `internal/sweep/` | Untracked-commit reconciliation |
 | `internal/updates/` | Initiative target/nudge logic |
 | `internal/loomtest/livedolt/` | The one live-environment test gate |
 | `web/src/views/` | Work, Initiatives, Backlog (List), Board, IssueDetail (the bead sheet), Now, Graph, Memories, Sweep, Settings |
 | `web/src/api/` | Typed client, TanStack Query hooks, SSE wiring |
 | `web/src/keyboard/` | Shortcut registry + cheat sheet |
-| `web/src/integrations/` | The integration seam; `djinn/` is the one integration (Runs, staging, Summon) |
+| `web/src/integrations/` | The integration seam (`projectBadge`, `detailSections`, `rowMarks`); `djinn/` is the one integration (djinn v2 badge and per-bead stages) |
 
 ## Where the product's parts live
 

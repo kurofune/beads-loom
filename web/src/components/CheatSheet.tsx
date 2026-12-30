@@ -1,22 +1,6 @@
 import { useEffect, useRef } from 'react'
-import type { Project } from '@/api/types'
-import { useIntegrations } from '@/integrations'
 import { SHORTCUTS, SURFACE_LABEL, type Shortcut, type Surface } from '@/keyboard/registry'
 
-/**
- * The `?` sheet.
- *
- * Rendered straight from the shortcut registry, so it lists exactly what is
- * bound — never an aspirational key map. The "also by" column is the receipt
- * for the rule that nothing in Loom is keyboard-only.
- *
- * Grouped **by surface** rather than by category, because the question someone
- * actually has is "what works *here*". A binding live everywhere appears once
- * under Everywhere; one that only works on the board appears under Board.
- *
- * The current project's mounted integrations add their shortcuts and their
- * views' sections; an integration the project lacks adds no row.
- */
 const SURFACE_ORDER: Surface[] = ['*', 'work', 'backlog', 'board', 'graph', 'memories', 'now', 'detail']
 
 interface SheetSection {
@@ -25,32 +9,19 @@ interface SheetSection {
   rows: Shortcut[]
 }
 
-function sections(extra: Shortcut[], views: { id: string; surface?: { label: string; shortcuts: string[] } }[]): SheetSection[] {
-  const all = [...SHORTCUTS, ...extra]
-  const core = SURFACE_ORDER.map((surface) => ({
+function sections(): SheetSection[] {
+  return SURFACE_ORDER.map((surface) => ({
     id: surface,
     label: SURFACE_LABEL[surface],
-    rows: all.filter((s) =>
+    rows: SHORTCUTS.filter((s) =>
       surface === '*' ? !s.surfaces || s.surfaces.length === 0 : s.surfaces?.includes(surface),
     ),
-  }))
-  const integration = views.flatMap((v) =>
-    v.surface
-      ? [{ id: v.id, label: v.surface.label, rows: all.filter((s) => v.surface?.shortcuts.includes(s.id)) }]
-      : [],
-  )
-  // Integration views sit before Now, where Runs always sat.
-  const at = core.findIndex((c) => c.id === 'now')
-  return [...core.slice(0, at), ...integration, ...core.slice(at)].filter((c) => c.rows.length > 0)
+  })).filter((c) => c.rows.length > 0)
 }
 
-export function CheatSheet({ project, onClose }: { project: Project | undefined; onClose: () => void }) {
+export function CheatSheet({ onClose }: { onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null)
-  const mounted = useIntegrations(project)
-  const list = sections(
-    mounted.shortcuts.map((s) => s.shortcut),
-    mounted.views,
-  )
+  const list = sections()
 
   useEffect(() => {
     ref.current?.focus()

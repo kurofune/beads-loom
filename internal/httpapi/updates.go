@@ -53,9 +53,6 @@ type initiativeUpdatesResponse struct {
 	// KnownIssueIDs is the subset of the cited, id-shaped tokens that name a
 	// real issue. Only these become links; the rest stay plain text.
 	KnownIssueIDs []string `json:"knownIssueIds"`
-	// KnownRunIDs is the same answer for run citations: the subset the project's
-	// run history knows, which is what the run detail route can open.
-	KnownRunIDs []string `json:"knownRunIds"`
 }
 
 func (s *Server) handleInitiativeUpdates(w http.ResponseWriter, r *http.Request) {
@@ -98,40 +95,7 @@ func (s *Server) handleInitiativeUpdates(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, initiativeUpdatesResponse{
 		Updates:       history,
 		KnownIssueIDs: known,
-		KnownRunIDs:   s.knownRunIDs(project, workdir, updates.CitedRunIDs(history)),
 	})
-}
-
-// knownRunIDs is the run half of what ExistingIssueIDs does for beads: a cited
-// run id links only when the project's run history has that run.
-//
-// It reads through Deps.RunLookup, which the integration keeping run history
-// supplies from the same history its run routes answer from, so the link the
-// sheet writes and the page it opens agree by construction. Update history is
-// served for every project, but run history exists only where such an
-// integration is mounted and applies, so no lookup and an unreadable history
-// both degrade to plain text.
-func (s *Server) knownRunIDs(project, workdir string, cited []string) []string {
-	known := []string{}
-	if len(cited) == 0 || s.deps.RunLookup == nil {
-		return known
-	}
-	ids, err := s.deps.RunLookup(project, workdir)
-	if err != nil {
-		s.log.Warn("could not resolve cited run ids", "project", project, "err", err)
-		return known
-	}
-	have := make(map[string]bool, len(ids))
-	for _, id := range ids {
-		have[id] = true
-	}
-	// cited arrives sorted, so the answer is sorted too.
-	for _, id := range cited {
-		if have[id] {
-			known = append(known, id)
-		}
-	}
-	return known
 }
 
 // publishUpdateBody carries the sha of the body the operator actually read.

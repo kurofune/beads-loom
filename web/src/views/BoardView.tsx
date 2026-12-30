@@ -183,16 +183,8 @@ export function BoardView({ projects }: { projects: Project[] }) {
     focusedEl: () => cardEl(focusId),
     onOpenIssue: toRoute,
     readOnly: !reachable,
-    // The board carries no summon queue panel (loom-ihl): it is a kanban of bd
-    // status, and dispatch is decided in the views that own it. Staged cards
-    // still read as staged here.
-    floating: false,
   })
 
-  // Staging is deliberately absent from a drop: moving a card into `open` used
-  // to stage it as a side effect, which made staging undiscoverable (loom-0n6).
-  // Staging is now always an explicit gesture — `q`, the bulk bar, or the
-  // detail panel.
   const move = useCallback(
     (id: string, intent: DropIntent) => {
       switch (intent.kind) {
@@ -502,7 +494,6 @@ export function BoardView({ projects }: { projects: Project[] }) {
                         focusId={focusId}
                         dragId={drag}
                         isSelected={ws.isSelected}
-                        isStaged={ws.isStaged}
                         onOpen={toRoute}
                         onFocus={setFocusId}
                         onToggleSelect={ws.toggle}
@@ -523,7 +514,6 @@ export function BoardView({ projects }: { projects: Project[] }) {
             <div className="w-[248px] rotate-[1.5deg] opacity-95" style={{ boxShadow: 'var(--shadow-overlay)' }}>
               <BoardCard
                 issue={dragged}
-                staged={ws.isStaged(dragged.id)}
                 containerCount={containerCounts.get(dragged.id)}
                 mark={(lastActivity) => rowMark(dragged.id, 'line', lastActivity)}
               />
@@ -606,7 +596,6 @@ function Column({
   focusId,
   dragId,
   isSelected,
-  isStaged,
   onOpen,
   onFocus,
   onToggleSelect,
@@ -636,7 +625,6 @@ function Column({
   focusId: string | null
   dragId: string | null
   isSelected: (id: string) => boolean
-  isStaged: (id: string) => boolean
   onOpen: (id: string) => void
   onFocus: (id: string) => void
   onToggleSelect: (id: string, shift?: boolean) => void
@@ -747,7 +735,6 @@ function Column({
               issue={issue}
               focused={issue.id === focusId}
               selected={isSelected(issue.id)}
-              staged={isStaged(issue.id)}
               containerCount={containerCounts.get(issue.id)}
               mark={(lastActivity) => rowMark(issue.id, 'line', lastActivity)}
               dragging={issue.id === dragId}

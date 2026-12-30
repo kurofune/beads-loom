@@ -1,12 +1,10 @@
 import { act } from 'react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { useStats } from '@/api/hooks'
-import type { Project, Stats } from '@/api/types'
-import { DJINN, testProject } from '@/test/projects'
+import type { Stats } from '@/api/types'
+import { testProject } from '@/test/projects'
 import { renderWithProjects, until, type Rendered } from '@/test/render'
 import { StatsStrip } from './StatsStrip'
-
-/** The spend tile is djinn's `statTiles` contribution, read from /x/djinn/spend. */
 
 const stats: Stats = { byStatus: { open: 3 }, ready: 2, depBlocked: 1, closedLast7d: 4 }
 
@@ -14,56 +12,6 @@ let view: Rendered | undefined
 afterEach(() => {
   view?.unmount()
   view = undefined
-})
-
-const spendUrl = (p: string) => `/api/projects/${p}/x/djinn/spend`
-
-async function strip(project: Project, reply?: () => { status: number; body: unknown } | 'pending') {
-  view = await renderWithProjects(<StatsStrip project={project.name} stats={stats} />, {
-    projects: [project],
-    routes: reply ? { [spendUrl(project.name)]: reply } : {},
-  })
-  return view
-}
-
-const tile = () => document.querySelector<HTMLElement>('[data-testid="djinn-spend"]')
-
-describe('StatsStrip spend tile', () => {
-  it('renders a placeholder value while the request is pending', async () => {
-    await strip(testProject('loom', DJINN), () => 'pending')
-    expect(tile()?.textContent).toBe('—')
-    expect(tile()?.querySelector('[aria-busy="true"]')).not.toBeNull()
-  })
-
-  it('reads "no run history" when no run touched the window', async () => {
-    await strip(testProject('loom', DJINN), () => ({ status: 200, body: { last7dUsd: null } }))
-    await until(() => tile()?.textContent === 'no run history')
-    expect(tile()?.textContent).toBe('no run history')
-  })
-
-  it('reads the dollar total when there is one', async () => {
-    await strip(testProject('loom', DJINN), () => ({ status: 200, body: { last7dUsd: 3.5 } }))
-    await until(() => tile()?.textContent?.includes('/ 7d') ?? false)
-    expect(tile()?.textContent).toMatch(/^\$3\.50 \/ 7d$/)
-  })
-
-  it('renders the shared error affordance with the status code on a 5xx', async () => {
-    await strip(testProject('loom', DJINN), () => ({ status: 502, body: { error: 'bad gateway' } }))
-    await until(() => document.querySelector('[data-state="error"]') !== null)
-    const error = document.querySelector('[data-state="error"]')!
-    expect(error.getAttribute('role')).toBe('alert')
-    expect(error.textContent).toContain('HTTP 502')
-    expect(error.textContent).toContain('spend')
-  })
-
-  it('renders no spend tile and makes no spend request without djinn', async () => {
-    const rendered = await strip(testProject('plain'))
-    expect(tile()).toBeNull()
-    expect(document.body.textContent).not.toMatch(/\/ 7d|run history/)
-    expect(rendered.requests.filter((r) => r.includes('/x/djinn/'))).toEqual([])
-    // The core facts still render.
-    expect(document.body.textContent).toContain('ready')
-  })
 })
 
 /** The strip as BacklogView mounts it: fed by useStats, retrying through it. */

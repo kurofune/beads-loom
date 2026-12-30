@@ -1,5 +1,10 @@
 import type { DjinnStage, DjinnStageRun } from '@/api/types'
 
+export const djinnKeys = {
+  currentStages: (project: string) => ['djinn-stages', project] as const,
+  stages: (project: string, bead: string) => ['djinn-stages', project, bead] as const,
+}
+
 const ROUTE = ['workspace', 'builder', 'check', 'reviewer', 'landing']
 
 const STAGE_WORDS: Record<string, { doing: string; name: string }> = {

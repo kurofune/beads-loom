@@ -491,9 +491,6 @@ export function InitiativesView({ projects }: { projects: Project[] }) {
           epic={openUpdatesFor}
           onClose={() => toUpdates()}
           onOpenIssue={(id) => toIssue(id)}
-          onOpenRun={(id) =>
-            navigate(`/${encodeURIComponent(projectName)}/runs/${encodeURIComponent(id)}`)
-          }
         />
       )}
     </div>

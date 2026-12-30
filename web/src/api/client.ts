@@ -10,12 +10,10 @@ import type {
   DoltStatus,
   DjinnCurrentStages,
   DjinnStageRuns,
-  EvidenceResponse,
   DoltSyncResult,
   DiscoveryRescanResult,
   DiscoveryStatus,
   DismissFindingRequest,
-  Forensics,
   ForgetMemoryResult,
   GraphResponse,
   Health,
@@ -28,7 +26,6 @@ import type {
   IssueFilter,
   IssueList,
   IssuePatch,
-  LogChunk,
   Memory,
   NowResponse,
   ReviewedResponse,
@@ -40,14 +37,7 @@ import type {
   QueryResult,
   ReleaseIssueRequest,
   HumanRespondRequest,
-  RunDetail,
-  RunList,
   Stats,
-  SummonPreview,
-  SummonPreviewRequest,
-  SummonRequest,
-  SummonResponse,
-  SpendResponse,
   StaleResponse,
   SweepReport,
 } from './types'
@@ -254,15 +244,6 @@ export interface LoomClient {
   shipped(since?: string, project?: string, fromReview?: boolean): Promise<ShippedResponse>
   /** Store the project's review mark, through `bd kv set`; no other project's moves. */
   markReviewed(project: string, reviewedAt: string): Promise<ReviewedResponse>
-  runs(project: string): Promise<RunList>
-  run(project: string, runId: string): Promise<RunDetail>
-  runLog(project: string, runId: string, offset?: number): Promise<LogChunk>
-  forensics(project: string, bead: string): Promise<Forensics>
-  summonPreview(project: string, body: SummonPreviewRequest): Promise<SummonPreview>
-  summon(project: string, body: SummonRequest): Promise<SummonResponse>
-  stopRun(project: string, runId: string): Promise<void>
-  evidence(project: string, bead: string): Promise<EvidenceResponse>
-  spend(project: string): Promise<SpendResponse>
   currentStages(project: string): Promise<DjinnCurrentStages>
   beadStages(project: string, bead: string): Promise<DjinnStageRuns>
 
@@ -381,25 +362,6 @@ export const httpClient: LoomClient = {
     request<ShippedResponse>(`/api/shipped${toQuery({ since, project, fromReview })}`),
   markReviewed: (project, reviewedAt) =>
     request<ReviewedResponse>(`/api/projects/${p(project)}/reviewed`, { ...json({ reviewedAt }), method: 'PUT' }),
-  runs: (project) => request<RunList>(`${djinn(project)}/runs`),
-  run: (project, runId) => request<RunDetail>(`${djinn(project)}/runs/${p(runId)}`),
-  runLog: (project, runId, offset = 0) =>
-    request<LogChunk>(
-      `${djinn(project)}/runs/${p(runId)}/log${toQuery({ offset })}`,
-    ),
-  forensics: (project, bead) =>
-    request<Forensics>(`${djinn(project)}/beads/${p(bead)}/forensics`),
-  summonPreview: (project, body) =>
-    request<SummonPreview>(`${djinn(project)}/summon/preview`, json(body)),
-  summon: (project, body) =>
-    request<SummonResponse>(`${djinn(project)}/summon`, json(body)),
-  stopRun: (project, runId) =>
-    request<void>(`${djinn(project)}/runs/${p(runId)}/stop`, json({})).then(
-      () => undefined,
-    ),
-  evidence: (project, bead) =>
-    request<EvidenceResponse>(`${djinn(project)}/beads/${p(bead)}/evidence`),
-  spend: (project) => request<SpendResponse>(`${djinn(project)}/spend`),
   currentStages: (project) => request<DjinnCurrentStages>(`${djinn(project)}/stages`),
   beadStages: (project, bead) => request<DjinnStageRuns>(`${djinn(project)}/beads/${p(bead)}/stages`),
 
@@ -496,15 +458,6 @@ export const api: LoomClient = MOCK_MODE
       now: () => getMock().then((c) => c.now()),
       shipped: (since, project, fromReview) => getMock().then((c) => c.shipped(since, project, fromReview)),
       markReviewed: (project, reviewedAt) => getMock().then((c) => c.markReviewed(project, reviewedAt)),
-      runs: (project) => getMock().then((c) => c.runs(project)),
-      run: (project, runId) => getMock().then((c) => c.run(project, runId)),
-      runLog: (project, runId, offset) => getMock().then((c) => c.runLog(project, runId, offset)),
-      forensics: (project, bead) => getMock().then((c) => c.forensics(project, bead)),
-      summonPreview: (project, body) => getMock().then((c) => c.summonPreview(project, body)),
-      summon: (project, body) => getMock().then((c) => c.summon(project, body)),
-      stopRun: (project, runId) => getMock().then((c) => c.stopRun(project, runId)),
-      evidence: (project, bead) => getMock().then((c) => c.evidence(project, bead)),
-      spend: (project) => getMock().then((c) => c.spend(project)),
       currentStages: (project) => getMock().then((c) => c.currentStages(project)),
       beadStages: (project, bead) => getMock().then((c) => c.beadStages(project, bead)),
       graph: (project, opts) => getMock().then((c) => c.graph(project, opts)),

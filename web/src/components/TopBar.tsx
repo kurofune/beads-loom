@@ -2,7 +2,6 @@ import { useEffect, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useMemories } from '@/api/hooks'
 import type { Project } from '@/api/types'
-import { useIntegrations } from '@/integrations'
 import { ISSUES_VIEWS, isIssuesView, lastIssuesView, rememberIssuesView, type ViewKind } from '@/lib/views'
 import { DoltSync } from './DoltSync'
 import { ProjectBadges } from './ProjectBadges'
@@ -18,12 +17,6 @@ interface Tab {
   views: readonly string[]
 }
 
-/**
- * Core's tabs. Work stands for itself and the epics table it links to.
- * Issues stands for the list and the board, and opens whichever of the two
- * was last used in the project. Integrations add theirs through their
- * `views` slot.
- */
 const CORE_TABS: Tab[] = [
   { id: 'work', label: 'Work', path: () => 'work', chord: 'g w', views: ['work', 'initiatives'] },
   {
@@ -58,17 +51,9 @@ export function TopBar({
   children?: ReactNode
 }) {
   const navigate = useNavigate()
-  const mounted = useIntegrations(project)
   const memories = useMemories(project?.name ?? '', Boolean(project?.reachable))
   const counts: Record<string, number | undefined> = { memories: memories.data?.length }
-  // A contributed view's tab exists only where it mounted, placed where Runs
-  // always sat: after the issues.
-  const at = CORE_TABS.findIndex((t) => t.id === 'issues') + 1
-  const tabs: Tab[] = [
-    ...CORE_TABS.slice(0, at),
-    ...mounted.views.map((v) => ({ id: v.id, label: v.label, path: () => v.path, chord: v.chord ?? '', views: [v.path] })),
-    ...CORE_TABS.slice(at),
-  ]
+  const tabs = CORE_TABS
   const issuesView = isIssuesView(current) ? current : undefined
   const projectName = project?.name
   useEffect(() => {

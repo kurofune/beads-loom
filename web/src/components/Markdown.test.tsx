@@ -1,7 +1,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it } from 'vitest'
-import { ISSUE_LINK_SCHEME, RUN_LINK_SCHEME } from '@/lib/updates'
+import { ISSUE_LINK_SCHEME } from '@/lib/updates'
 import { Markdown } from './Markdown'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
@@ -37,30 +37,14 @@ describe('Markdown in-app link schemes', () => {
     expect(opened).toEqual(['loom-d1q.1'])
   })
 
-  it('keeps a run link live when a handler will intercept it', () => {
-    const opened: string[] = []
-    const container = render(
-      <Markdown onRunLink={(id) => opened.push(id)}>
-        {`[run-17](${RUN_LINK_SCHEME}run-17)`}
-      </Markdown>,
-    )
-    const link = container.querySelector('a')!
-    expect(link.getAttribute('href')).toBe(`${RUN_LINK_SCHEME}run-17`)
-    act(() => link.click())
-    expect(opened).toEqual(['run-17'])
-  })
-
   it('sanitizes an in-app scheme nobody will intercept, rather than opening a tab on it', () => {
-    // Bead prose can contain a literal loom-issue: link. With no handler there
-    // is nothing to intercept it, so it must not survive as a live href.
     const container = render(
-      <Markdown>{`[x](${ISSUE_LINK_SCHEME}loom-d1q.1) [y](${RUN_LINK_SCHEME}run-17)`}</Markdown>,
+      <Markdown>{`[x](${ISSUE_LINK_SCHEME}loom-d1q.1)`}</Markdown>,
     )
     for (const link of container.querySelectorAll('a')) {
       expect(link.getAttribute('href')).toBe('')
     }
     expect(container.textContent).toContain('x')
-    expect(container.textContent).toContain('y')
   })
 
   it('leaves an ordinary link external and out of flow', () => {

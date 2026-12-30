@@ -2,9 +2,6 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import clsx from 'clsx'
 import { useLoomStream, type StreamStatus } from '@/api/sse'
 import { MOCK_MODE } from '@/api/client'
-import { useProjects } from '@/api/hooks'
-import { streamSlots } from '@/integrations'
-import { useToast } from './Toast'
 
 /**
  * Live-update context.
@@ -25,11 +22,7 @@ const LiveContext = createContext<LiveApi | null>(null)
 
 export function LiveProvider({ children }: { children: ReactNode }) {
   const [locks, setLocks] = useState(0)
-  const toast = useToast()
-  const projects = useProjects()
-  // Only integrations some project has add listeners to the stream.
-  const slots = useMemo(() => streamSlots(projects.data ?? []), [projects.data])
-  const status = useLoomStream(locks, slots, toast.push)
+  const status = useLoomStream(locks)
 
   const acquire = useCallback(() => {
     setLocks((n) => n + 1)

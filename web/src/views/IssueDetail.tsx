@@ -9,7 +9,6 @@ import { CloseGlyph } from '@/components/CheatSheet'
 import { CommentComposer } from '@/components/CommentComposer'
 import { CriteriaEditor } from '@/components/CriteriaEditor'
 import { Section } from '@/components/DetailSection'
-import { useLabelRules } from '@/components/labels'
 import { useIntegrations } from '@/integrations'
 import { InitiativeHealth } from '@/components/InitiativeHealth'
 import { IssueCommits } from '@/components/IssueCommits'
@@ -307,7 +306,6 @@ function SheetBody({
   step: SheetStep | undefined
 }) {
   const mounted = useIntegrations(project)
-  const labelRules = useLabelRules()
   const criteria = splitCriteria(issue.acceptanceCriteria)
   const { deps } = issue
   const estimate = formatEstimate(issue.estimate)
@@ -678,9 +676,6 @@ function SheetBody({
             release
           </button>
         )}
-        {mounted.issueActions.map((action) => (
-          <action.component key={action.id} project={project} issue={issue} />
-        ))}
       </SheetHeader>
 
       <div className="min-h-0 flex-1 overflow-y-auto">
@@ -742,7 +737,7 @@ function SheetBody({
               className="flex items-center gap-1.5 overflow-x-auto pr-[16px] [mask-image:linear-gradient(to_right,black_calc(100%-16px),transparent)] [scrollbar-width:none] *:shrink-0"
               data-sheet-row=""
             >
-              {sortLabels(issue.labels, labelRules).map((label) => (
+              {sortLabels(issue.labels).map((label) => (
                 <button key={label} type="button" onClick={openMenu('labels')} title="Edit labels (l)">
                   <LabelChip label={label} />
                 </button>

@@ -17,72 +17,6 @@ func loadYAML(t *testing.T, body string) (*Config, string, error) {
 	return cfg, path, err
 }
 
-func TestProjectIntegrationsDjinnBlockDecodes(t *testing.T) {
-	cfg, _, err := loadYAML(t, `projects:
-  - name: a
-    workdir: /tmp/a
-    integrations:
-      djinn:
-        max_workers: 4
-        max_beads: 9
-        no_push: true
-`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := cfg.Projects[0].DjinnSettings()
-	if got == nil || *got != (Summoner{MaxWorkers: 4, MaxBeads: 9, NoPush: true}) {
-		t.Fatalf("DjinnSettings() = %+v, want {4 9 true}", got)
-	}
-}
-
-func TestLegacySummonerBlockDecodesIntoTheSameSettings(t *testing.T) {
-	cfg, _, err := loadYAML(t, `projects:
-  - name: a
-    workdir: /tmp/a
-    summoner:
-      max_workers: 3
-      no_push: true
-`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := cfg.Projects[0].DjinnSettings()
-	if got == nil || *got != (Summoner{MaxWorkers: 3, NoPush: true}) {
-		t.Fatalf("DjinnSettings() = %+v, want the legacy block {3 0 true}", got)
-	}
-}
-
-func TestIntegrationsDjinnWinsOverLegacySummoner(t *testing.T) {
-	cfg, _, err := loadYAML(t, `projects:
-  - name: a
-    workdir: /tmp/a
-    summoner:
-      max_workers: 3
-      no_push: true
-    integrations:
-      djinn:
-        max_workers: 7
-`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := cfg.Projects[0].DjinnSettings()
-	if got == nil || *got != (Summoner{MaxWorkers: 7}) {
-		t.Fatalf("DjinnSettings() = %+v, want integrations.djinn {7 0 false} to win whole", got)
-	}
-}
-
-func TestNoDjinnSettingsIsNil(t *testing.T) {
-	cfg, _, err := loadYAML(t, "projects:\n  - name: a\n    workdir: /tmp/a\n")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := cfg.Projects[0].DjinnSettings(); got != nil {
-		t.Fatalf("DjinnSettings() = %+v, want nil with neither block", got)
-	}
-}
-
 func TestDjinnEnabledAcceptsAutoTrueFalse(t *testing.T) {
 	cases := []struct {
 		yaml        string
@@ -126,19 +60,6 @@ func TestDjinnEnabledRejectsAnyOtherValueNamingTheField(t *testing.T) {
 				t.Errorf("error = %q, want it to carry the config path", err)
 			}
 		})
-	}
-}
-
-func TestNegativeDjinnKnobsFailLoad(t *testing.T) {
-	for _, block := range []string{
-		"    summoner:\n      max_workers: -1\n",
-		"    integrations:\n      djinn:\n        max_workers: -1\n",
-		"    integrations:\n      djinn:\n        max_beads: -2\n",
-	} {
-		_, _, err := loadYAML(t, "projects:\n  - name: a\n    workdir: /tmp/a\n"+block)
-		if err == nil {
-			t.Errorf("Load() accepted a negative knob:\n%s", block)
-		}
 	}
 }
 

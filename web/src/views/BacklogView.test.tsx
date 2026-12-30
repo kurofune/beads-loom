@@ -9,7 +9,6 @@ import { qk } from '@/api/hooks'
 import { applyActions } from '@/api/sse'
 import type { Issue, IssueDetail, IssueList, Project } from '@/api/types'
 import { ToastProvider } from '@/components/Toast'
-import { IntegrationRoots } from '@/integrations'
 import { clearViews, loadViews, saveView } from '@/lib/saved-views'
 import { BacklogView } from './BacklogView'
 
@@ -128,13 +127,11 @@ async function renderPagedBacklog(
     root?.render(
       <QueryClientProvider client={qc}>
         <ToastProvider>
-          <IntegrationRoots>
             <MemoryRouter initialEntries={[initial]}>
               <Routes>
                 <Route path="/:project/backlog" element={<BacklogView projects={[project]} />} />
               </Routes>
             </MemoryRouter>
-          </IntegrationRoots>
         </ToastProvider>
       </QueryClientProvider>,
     )
@@ -230,13 +227,11 @@ describe('BacklogView', () => {
       root?.render(
         <QueryClientProvider client={client}>
           <ToastProvider>
-            <IntegrationRoots>
               <MemoryRouter initialEntries={['/loom-scale/backlog?epic=scale-001']}>
                 <Routes>
                   <Route path="/:project/backlog" element={<BacklogView projects={[project]} />} />
                 </Routes>
               </MemoryRouter>
-            </IntegrationRoots>
           </ToastProvider>
         </QueryClientProvider>,
       )
@@ -676,13 +671,11 @@ describe('BacklogView', () => {
       root?.render(
         <QueryClientProvider client={client}>
           <ToastProvider>
-            <IntegrationRoots>
               <MemoryRouter initialEntries={['/loom-scale/backlog?epic=scale-001']}>
                 <Routes>
                   <Route path="/:project/backlog" element={<BacklogView projects={[project]} />} />
                 </Routes>
               </MemoryRouter>
-            </IntegrationRoots>
           </ToastProvider>
         </QueryClientProvider>,
       )
@@ -795,13 +788,11 @@ describe('BacklogView', () => {
       root?.render(
         <QueryClientProvider client={client}>
           <ToastProvider>
-            <IntegrationRoots>
               <MemoryRouter initialEntries={['/loom-scale/backlog?epic=scale-001']}>
                 <Routes>
                   <Route path="/:project/backlog" element={<BacklogView projects={[project]} />} />
                 </Routes>
               </MemoryRouter>
-            </IntegrationRoots>
           </ToastProvider>
         </QueryClientProvider>,
       )
@@ -958,13 +949,11 @@ describe('BacklogView ready filter', () => {
       root?.render(
         <QueryClientProvider client={qc}>
           <ToastProvider>
-            <IntegrationRoots>
               <MemoryRouter initialEntries={[initial]}>
                 <Routes>
                   <Route path="/:project/backlog" element={<BacklogView projects={[project]} />} />
                 </Routes>
               </MemoryRouter>
-            </IntegrationRoots>
           </ToastProvider>
         </QueryClientProvider>,
       )

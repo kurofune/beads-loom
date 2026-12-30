@@ -13,18 +13,12 @@ import (
 	"testing"
 )
 
-// The integration seam holds only while core packages cannot reach across
-// it. Two import paths sit behind the seam: the run machinery and the djinn
-// adapter. Only the composition root (package main at the module root) and
-// the adapter itself may import either. The gate reads the production package
-// graph — what the binary links — so a _test.go file is outside it.
 const (
 	modulePath = "github.com/kurofune/beads-loom"
 	adapterPkg = modulePath + "/internal/integration/djinn"
 )
 
 var forbiddenImports = []string{
-	modulePath + "/internal/runs",
 	adapterPkg,
 }
 
@@ -147,15 +141,14 @@ func TestBoundaryRuleNamesTheImporterAndTheForbiddenImport(t *testing.T) {
 	mod := &struct{ Path string }{Path: modulePath}
 	pkgs := []listedPackage{
 		{ImportPath: modulePath, Name: "main", Imports: forbiddenImports, Module: mod},
-		{ImportPath: adapterPkg, Name: "djinn", Imports: []string{modulePath + "/internal/runs"}, Module: mod},
 		{ImportPath: adapterPkg + "/sub", Name: "sub", Imports: forbiddenImports, Module: mod},
-		{ImportPath: modulePath + "/internal/httpapi", Name: "httpapi", Imports: []string{"net/http", modulePath + "/internal/runs"}, Module: mod},
+		{ImportPath: modulePath + "/internal/httpapi", Name: "httpapi", Imports: []string{"net/http", adapterPkg}, Module: mod},
 		{ImportPath: modulePath + "/cmd/tool", Name: "main", Imports: []string{adapterPkg}, Module: mod},
 		{ImportPath: "net/http", Name: "http", Imports: []string{"io"}},
 	}
 	got := boundaryViolations(pkgs)
 	want := []string{
-		modulePath + "/internal/httpapi imports " + modulePath + "/internal/runs",
+		modulePath + "/internal/httpapi imports " + adapterPkg,
 		modulePath + "/cmd/tool imports " + adapterPkg,
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {

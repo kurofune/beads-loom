@@ -6,7 +6,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '@/api/client'
 import { BUILTIN_SCHEMA, type Initiative, type Issue, type Project, type ProjectSchema } from '@/api/types'
 import { ToastProvider } from '@/components/Toast'
-import { IntegrationRoots } from '@/integrations'
 import { BoardView } from './BoardView'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
@@ -112,13 +111,11 @@ async function renderBoard(
     root?.render(
       <QueryClientProvider client={client}>
         <ToastProvider>
-          <IntegrationRoots>
             <MemoryRouter initialEntries={['/loom/board']}>
               <Routes>
                 <Route path="/:project/board" element={<BoardView projects={[project]} />} />
               </Routes>
             </MemoryRouter>
-          </IntegrationRoots>
         </ToastProvider>
       </QueryClientProvider>,
     )

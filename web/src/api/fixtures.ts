@@ -37,7 +37,6 @@ import type {
   Priority,
   Project,
   ProjectSchema,
-  Run,
   Stats,
   IssueTiming,
 } from './types'
@@ -256,7 +255,6 @@ const LOOM_ISSUES: Issue[] = [
     type: 'chore',
     status: 'open',
     priority: 2,
-    // The loud one: summoner cannot finish this unattended.
     labels: ['phase-2', 'needs-operator'],
     updated: ago(60 * 45),
     ready: false,
@@ -715,7 +713,7 @@ const PROJECTS: Project[] = [
     reason: '',
     writable: true,
     writeReason: '',
-    integrations: { djinn: { capabilities: ['runs', 'evidence', 'dispatch'] } },
+    integrations: { djinn: { capabilities: ['stages'] } },
     health: healthOf(DJINN_ISSUES),
   },
   {
@@ -739,12 +737,7 @@ const PROJECTS: Project[] = [
     reason: 'dial tcp 127.0.0.1:3309: connect: connection refused',
     writable: true,
     writeReason: '',
-    integrations: {
-      djinn: {
-        capabilities: ['runs', 'evidence'],
-        reasons: { dispatch: 'the summoner binary was not found on PATH; install it to dispatch from Loom' },
-      },
-    },
+    integrations: { djinn: { capabilities: ['stages'] } },
     health: { ready: 0, inProgress: 0, blocked: 0, open: 0, notClosed: 0, total: 0 },
   },
 ]
@@ -1903,12 +1896,6 @@ export const mockClient: LoomClient = {
   doltSync: (_project, verb) =>
     delay({ ok: true, output: `Dolt ${verb} complete.\nEverything up-to-date.\n` }),
 
-  /* --- runs ---------------------------------------------------------------
-   * Shapes copied from live /runs responses (internal/runs/model.go),
-   * including the awkward ones the UI has to survive: an external run (no argv,
-   * no Loom-side console capture), null cost caps, and a CRASHED verdict.
-   * --------------------------------------------------------------------- */
-
   now: () => delay(mockNow()),
   shipped: (since?: string, project?: string, fromReview?: boolean) =>
     project && !PROJECTS.some((p) => p.name === project)
@@ -1924,84 +1911,6 @@ export const mockClient: LoomClient = {
     return delay({ project, reviewedAt: MOCK_REVIEWED.get(project)!, moved: true })
   },
 
-  runs: (project) =>
-    delay({ runs: project === 'loom' ? [] : [MOCK_RUN, MOCK_EXTERNAL_RUN] }),
-
-  run: (project, runId) => {
-    const found = [MOCK_RUN, MOCK_EXTERNAL_RUN].find((r) => r.id === runId)
-    if (!found || project === 'loom') return Promise.reject(new Error(`no run ${runId}`))
-    return delay({
-      ...found,
-      activeSlots:
-        found.state === 'running'
-          ? [
-              {
-                bead: found.beads[0]!.id,
-                spawnedAt: found.beads[0]!.spawnedAt,
-                currentStep: {
-                  loop: 'impl-loop',
-                  step: 'impl',
-                  iter: 2,
-                  procedure: 'implement',
-                  mtime: ago(1),
-                },
-              },
-            ]
-          : [],
-      ...(found.source === 'loom' ? { logPath: '.djinn/summoner-logs/console-mock.log' } : {}),
-    })
-  },
-
-  runLog: (_project, _runId, offset = 0) => {
-    const text = MOCK_LOG.slice(offset)
-    return delay({ text, offset: MOCK_LOG.length, eof: true })
-  },
-
-  forensics: (_project, bead) =>
-    delay({
-      bead,
-      claimSha: '4f2a1c9e8b7d6a5f4e3c2b1a0987654321fedcba',
-      timeline: [
-        { loop: 'ac-quality-loop', step: 'ac-quality', iter: 1, procedure: 'ac-quality-review', mtime: ago(40) },
-        { loop: 'impl-loop', step: 'impl', iter: 1, procedure: 'implement', mtime: ago(32) },
-        { loop: 'impl-loop', step: 'impl', iter: 2, procedure: 'implement', mtime: ago(24) },
-        { loop: 'review-impl-loop', step: 'review-impl', iter: 1, procedure: 'review-impl', mtime: ago(18) },
-        { loop: 'review-tests-loop', step: 'review-tests', iter: 1, procedure: 'review-tests', mtime: ago(12) },
-        { loop: 'verify-loop', step: 'verify', iter: 1, procedure: 'verify-impl', mtime: ago(6) },
-      ],
-      verdicts: [
-        { loop: 'verify-loop', iter: 1, procedure: 'verify-impl', json: { verdict: 'pass', notes: 'all criteria met' } },
-        { loop: 'review-impl-loop', iter: 1, procedure: 'review-impl', text: 'LGTM with one nit filed.' },
-      ],
-    }),
-
-  summonPreview: (project, body) => {
-    const all = BY_PROJECT[project] ?? []
-    const asked = body.beads?.length ? body.beads : all.filter((i) => i.ready).map((i) => i.id)
-    const known = asked.filter((id) => all.some((i) => i.id === id))
-    return delay({
-      ordered: known.slice(0, 4),
-      warnings: asked
-        .filter((id) => !known.includes(id))
-        .map((bead) => ({ bead, reason: 'not in the ready set (unknown or not ready); skipping' })),
-      // Mirrors the backend, which merges summoner's answer with a SQL check
-      // for the needs-operator label.
-      needsOperator: known.filter((id) =>
-        all.find((i) => i.id === id)?.labels.includes('needs-operator'),
-      ),
-      preflight: Boolean(body.preflight),
-    })
-  },
-
-  summon: (project, _body) =>
-    delay({ runId: MOCK_RUN.id, run: { ...MOCK_RUN, project } }),
-
-  stopRun: () => delay(undefined),
-
-  // The mock has no evidence records; the section stays absent, as it does for
-  // a bead no worker has touched.
-  evidence: () => delay({ evidence: null }),
-  spend: (project) => delay({ last7dUsd: project === 'loom' ? null : 4.12 }),
   currentStages: () => delay({ beads: {} }),
   beadStages: () => delay({ runs: [] }),
 
@@ -2085,7 +1994,6 @@ export const mockClient: LoomClient = {
     return delay({
       updates,
       knownIssueIds: [`${epic}.1`, `${epic}.2`, 'loom-9dx'],
-      knownRunIds: [MOCK_RUN_ID],
     })
   },
   publishUpdate: (_project: string, epic: string, week: string) => {
@@ -2109,68 +2017,6 @@ export const mockClient: LoomClient = {
   forgetMemory: (project, key) => {
     MOCK_MEMORIES.set(project, memoriesOf(project).filter((m) => m.key !== key))
     return delay({ deleted: true, key })
-  },
-}
-
-const MOCK_LOG = [
-  'summoner: dispatching 3 bead(s) with 3 worker(s)',
-  '✅ Done [ac-quality iter 1/3] (cost: $0.1204, ctx: 3%, dur=18.2s)',
-  '✅ Done [implement iter 1/3] (cost: $1.8831, ctx: 11%, dur=4m02.7s)',
-  '✅ Done [review-impl iter 1/3] (cost: $0.4419, ctx: 6%, dur=51.4s)',
-  '✅ Done [verify-impl iter 2/3] (cost: $0.8135, ctx: 6%, dur=1m26.3s)',
-  'summoner: worker for loom-3ft.5 exited COMPLETE (closed)',
-].join('\n') + '\n'
-
-const MOCK_RUN: Run = {
-  id: MOCK_RUN_ID,
-  project: 'djinn',
-  source: 'loom',
-  startedAt: ago(22),
-  endedAt: null,
-  state: 'running',
-  args: ['--bead', 'djinn-b7k', '--max-workers', '3'],
-  beads: [
-    { id: 'djinn-b7k', spawnedAt: ago(22), exitedAt: null, retries: 0 },
-    { id: 'djinn-c3m', spawnedAt: ago(20), exitedAt: ago(4), verdict: 'COMPLETE', finalStatus: 'closed', retries: 1 },
-  ],
-  costSoFar: 3.2589,
-  caps: { maxCostUsdPerBead: 4, maxCostUsdPerSession: 12 },
-}
-
-// An external run: started at a terminal, reconstructed from djinn's own logs.
-// No argv, no Loom console capture, and null caps — the real config.json has
-// neither key.
-const MOCK_EXTERNAL_RUN: Run = {
-  id: 'ext-20260624T074233Z',
-  project: 'djinn',
-  source: 'external',
-  startedAt: ago(60 * 30),
-  endedAt: ago(60 * 27),
-  state: 'finished',
-  beads: [
-    { id: 'djinn-gggc', spawnedAt: ago(60 * 30), exitedAt: ago(60 * 29), verdict: 'COMPLETE', finalStatus: 'closed', retries: 0 },
-    { id: 'djinn-9sxi', spawnedAt: ago(60 * 29), exitedAt: ago(60 * 28), verdict: 'FAILED', finalStatus: 'operator-escalation halt (loop_exhausted)', retries: 2 },
-    { id: 'djinn-n758', spawnedAt: ago(60 * 28), exitedAt: ago(60 * 27), verdict: 'CRASHED', finalStatus: 'open', retries: 0 },
-  ],
-  costSoFar: 5.74,
-  caps: { maxCostUsdPerBead: null, maxCostUsdPerSession: null },
-  summary: {
-    iterations: 1,
-    closed: 1,
-    failures: 2,
-    totalCostUsd: 5.74,
-    peakContext: 0,
-    ran: '9m47.9s',
-    ranSeconds: 587.9,
-    halt: 'iter 1: loop impl-loop exhausted',
-    gateFailures: [],
-    sandbagging: '(no mutation data)',
-    dispatched: [
-      { bead: 'djinn-gggc', verdict: 'COMPLETE' },
-      { bead: 'djinn-9sxi', verdict: 'FAILED' },
-      { bead: 'djinn-n758', verdict: 'CRASHED' },
-    ],
-    filedFollowUps: 3,
   },
 }
 

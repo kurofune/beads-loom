@@ -14,7 +14,6 @@ import {
   type ShippedTicket,
 } from '@/api/types'
 import { ToastProvider } from '@/components/Toast'
-import { IntegrationRoots } from '@/integrations'
 import { OverlayOpen } from '@/keyboard/overlay'
 import { compareInstants, REVIEW_MARKER_KEY } from '@/lib/shipped'
 import type { SheetStep } from './IssueDetail'
@@ -221,7 +220,6 @@ async function render(
     root?.render(
       <QueryClientProvider client={queries}>
         <ToastProvider>
-          <IntegrationRoots>
             <MemoryRouter initialEntries={['/kas/work']}>
               <Where />
               {withNow && (
@@ -238,7 +236,6 @@ async function render(
                 </div>
               </Overlay>
             </MemoryRouter>
-          </IntegrationRoots>
         </ToastProvider>
       </QueryClientProvider>,
     )

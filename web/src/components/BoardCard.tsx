@@ -15,7 +15,6 @@ import {
   LabelChip,
   PriorityBadge,
 } from './primitives'
-import { useLabelRules } from './labels'
 import { TypeGlyph, typeColor } from './TypeGlyph'
 
 /**
@@ -33,7 +32,6 @@ export function BoardCard({
   issue,
   focused,
   selected,
-  staged,
   dragging,
   onOpen,
   onFocus,
@@ -45,8 +43,6 @@ export function BoardCard({
   issue: Issue
   focused?: boolean
   selected?: boolean
-  /** True when the issue is in the summon queue — client-local, not a status. */
-  staged?: boolean
   /** True for the card left in place while its clone rides the cursor. */
   dragging?: boolean
   onOpen?: () => void
@@ -58,7 +54,6 @@ export function BoardCard({
   containerCount?: ContainerCount
   mark?: (lastActivity: ReactNode) => ReactNode
 }) {
-  const labelRules = useLabelRules()
   const { attributes, listeners, setNodeRef } = useDraggable({
     id: issue.id,
     data: { status: issue.status },
@@ -181,7 +176,7 @@ export function BoardCard({
             {issue.childStats && (
               <ChildProgress total={issue.childStats.total} closed={issue.childStats.closed} started={issue.childStats.started} />
             )}
-            {sortLabels(issue.labels, labelRules)
+            {sortLabels(issue.labels)
               .slice(0, 2)
               .map((label) => (
                 <button
@@ -208,18 +203,9 @@ export function BoardCard({
             <TypeGlyph type={issue.type} />
             <span className="text-[10.5px] font-medium">{issue.type}</span>
           </span>
-          {staged && (
-            <span
-              className="chip ml-auto"
-              data-tone="review"
-              title="In the summon queue — client-local, the bead's status is untouched"
-            >
-              queued
-            </span>
-          )}
           {ready && (
             <span
-              className={clsx('chip', !staged && 'ml-auto')}
+              className="chip ml-auto"
               data-tone="accent"
               title="Ready — no unmet dependencies"
             >
@@ -228,7 +214,7 @@ export function BoardCard({
           )}
           {inStatus && (
             <span
-              className={clsx('mono text-[10px]', ready || staged ? '' : 'ml-auto')}
+              className={clsx('mono text-[10px]', ready ? '' : 'ml-auto')}
               title={`In ${issue.status} since ${absoluteTime(issue.statusSince)}`}
             >
               {inStatus} in status
@@ -236,7 +222,7 @@ export function BoardCard({
           )}
           {!showsLastActivity && (
             <span
-              className={clsx('mono text-[10px]', ready || staged || inStatus ? '' : 'ml-auto')}
+              className={clsx('mono text-[10px]', ready || inStatus ? '' : 'ml-auto')}
               title={`Updated ${absoluteTime(issue.updated)}`}
             >
               {relativeTime(issue.updated)}

@@ -1,5 +1,4 @@
 import { useEffect, useRef } from 'react'
-import { registeredShortcuts } from '@/integrations'
 import { SHORTCUTS, type Shortcut, type ShortcutHandlers } from './registry'
 
 /** Chord window: `g` then `l`. Long enough to be humane, short enough that a
@@ -53,9 +52,7 @@ export function useShortcuts(handlers: ShortcutHandlers, enabled = true): void {
   useEffect(() => {
     if (!enabled) return
 
-    // Integration bindings join the match list; one is live only while a
-    // mounted slot registered a handler for it.
-    const all = [...SHORTCUTS, ...registeredShortcuts()]
+    const all = SHORTCUTS
     let pending: string[] = []
     let timer: number | undefined
 

@@ -3,7 +3,7 @@
 **Mode:** post-launch.
 **Goal:** keep Loom working for any beads user: public CI green, review follow-ups worked down.
 **Direction (20 Dec, DECISIONS.md):** Loom is where the owner sees and decides; the work goes through the owner's agent.
-**Last change:** a bead djinn works on shows its stage: a chip on its In progress line on Work, Now and Issues, a line on its Board card in place of the last activity, and in its sheet a Stages timeline with the steps still to come, read from the product's `events.jsonl` (loom-p9a0, loom-xdh3, 29 Dec). Before it, a project built by djinn shows once, from djinn's own work list under `~/.djinn/products` (loom-70i8, 29 Dec). Before it, Reply on Asked of you hands the work bead back instead of closing it (loom-m031, 27 Dec; it replaces loom-of3l, since ~/.agents now labels the waiting work bead `human`). Before it, Copy for agent removed (loom-xker). The product it left is below.
+**Last change:** removed legacy djinn v1 (`.djinn/` directory, `internal/runs/`, Runs tab, summoner dispatch, staging tray, evidence, spend, `needs-operator`) and trimmed unused integration seam slots; the `djinn` badge now shows exclusively for djinn v2 products discovered under `~/.djinn/products` (loom-zrcb, 30 Dec). Before it, a bead djinn works on shows its stage: a chip on its In progress line on Work, Now and Issues, a line on its Board card in place of the last activity, and in its sheet a Stages timeline with the steps still to come, read from the product's `events.jsonl` (loom-p9a0, loom-xdh3, 29 Dec). Before it, a project built by djinn shows once, from djinn's own work list under `~/.djinn/products` (loom-70i8, 29 Dec). Before it, Reply on Asked of you hands the work bead back instead of closing it (loom-m031, 27 Dec). The product it left is below.
 
 ## Product
 
@@ -19,8 +19,10 @@
   Shipped counts from the review mark. Its Epics table link opens
   Initiatives, which has no tab.
 - Core tab row: Work, Issues (a List | Board toggle, last one used per
-  project), Graph, Memories; Sweep is a link at the end. A project where the
-  djinn integration mounts gets its Runs tab between Issues and Graph.
+  project), Graph, Memories; Sweep is a link at the end. A project built by
+  djinn v2 (`~/.djinn/products/*/worklist`) carries the `djinn` badge in the
+  sidebar, top bar, and Now, plus per-bead stage chips and a Stages timeline in
+  the bead sheet.
 - **Now** is Work over every reachable project: the same tab bar and counts
   (each the sum over projects), the same tree and columns, with each project a
   top line in sidebar order that holds its epics. A project with nothing on the
@@ -67,8 +69,7 @@
 
 ## Assumptions
 
-- The summoner contract `internal/runs/` reads stays. djinn now writes its drain logs under `<git common dir>/djinn/`; Loom reads both places.
-- The repo carries no djinn harness (removed 2026-11-20 while djinn is rebuilt; it returns fresh through `djinn init`). The djinn integration is product code and stays.
+- djinn v2 keeps products under `~/.djinn/products/<name>/` with `product.json` and `events.jsonl`. Legacy djinn v1 (`.djinn/`, `summoner`) is gone.
 
 ## Open questions
 

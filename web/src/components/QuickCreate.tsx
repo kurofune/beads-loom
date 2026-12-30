@@ -9,7 +9,6 @@ import { ReadOnlyNote } from './ReadOnlyBadge'
 import { Menu, type MenuItem } from './Menu'
 import { TypeGlyph } from './TypeGlyph'
 import { LabelChip } from './primitives'
-import { useLabelRules } from './labels'
 import { useToast } from './Toast'
 import { CriteriaEditor } from './CriteriaEditor'
 import { isSubmitEnter } from '@/lib/enter'
@@ -71,17 +70,15 @@ export function QuickCreate({
   const [estimate, setEstimate] = useState('')
   const [menu, setMenu] = useState<{ kind: 'type' | 'priority' | 'parent' | 'labels'; anchor: DOMRect } | null>(null)
 
-  const labelRules = useLabelRules()
   const labelOptions = useMemo(
     () =>
       [
         ...new Set([
           ...issues.flatMap((i) => i.labels),
           ...LABEL_SEEDS,
-          ...labelRules.filter((r) => r.seed).map((r) => r.name),
         ]),
       ].sort(),
-    [issues, labelRules],
+    [issues],
   )
 
   const submit = async () => {

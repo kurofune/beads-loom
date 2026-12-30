@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { Issue, Project } from '@/api/types'
-import { commandActions, mountIntegrations } from '@/integrations'
 import { fuzzyMatch, rank } from './fuzzy'
 import {
   buildActions,
@@ -511,51 +510,6 @@ describe('describeScope', () => {
     }
   })
 })
-
-/* --- integration commands (loom-wvr) -------------------------------------- */
-
-describe('palette commands come from the mounted integrations', () => {
-  /** The palette for one project, its commands mounted exactly as the shell mounts them. */
-  const paletteFor = (current: Project) => {
-    const host = { currentProject: current.name, currentView: 'backlog', goView: vi.fn() }
-    const actions = buildActions(
-      ctx({
-        projects: [current],
-        currentProject: current.name,
-        goView: host.goView,
-        commands: commandActions(mountIntegrations(current).paletteCommands, host),
-      }),
-    )
-    return { actions, labels: actions.map((a) => a.label), goView: host.goView }
-  }
-
-  it('lists no "Summon djinn" and no "Runs" command for a project without djinn', () => {
-    const { labels } = paletteFor(project('plain', { integrations: {} }))
-    expect(labels).not.toContain('Summon djinn')
-    expect(labels.some((l) => /\bruns\b/i.test(l))).toBe(false)
-  })
-
-  it('lists both for a djinn project that can dispatch', () => {
-    const { actions, labels, goView } = paletteFor(
-      project('loom', { integrations: { djinn: { capabilities: ['runs', 'evidence', 'dispatch'] } } }),
-    )
-    expect(labels).toContain('Summon djinn')
-    expect(labels).toContain('Go to runs')
-    actions.find((a) => a.label === 'Go to runs')!.run()
-    expect(goView).toHaveBeenCalledWith('runs')
-  })
-
-  it('offers runs but not summon when djinn cannot dispatch here', () => {
-    const { labels } = paletteFor(
-      project('loom', {
-        integrations: { djinn: { capabilities: ['runs', 'evidence'], reasons: { dispatch: 'no summoner' } } },
-      }),
-    )
-    expect(labels).toContain('Go to runs')
-    expect(labels).not.toContain('Summon djinn')
-  })
-})
-
 
 /* --- lm-z64: sidebar order, New issue, and bead ids across projects -------- */
 

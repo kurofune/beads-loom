@@ -3,7 +3,6 @@ import { useIsMutating, useQueryClient, type QueryClient } from '@tanstack/react
 import { MOCK_MODE } from './client'
 import { qk } from './hooks'
 import type { Project, ProjectHealth } from './types'
-import type { SseHost, SseSlot } from '@/integrations'
 import { backoffDelay } from '@/lib/backoff'
 import { initiativesRefetch, memoriesRefetch } from '@/lib/rollup-refetch'
 import {
@@ -33,13 +32,7 @@ export function uiIsBusy(): boolean {
   return streamBusy.current
 }
 
-/** The event names core handles. Integrations add theirs through `sse` slots. */
 export const CORE_EVENT_NAMES = ['db-invalidated', 'project-health', 'projects-changed'] as const
-
-/** Core names plus every given slot's names, each once, core first. */
-export function streamEventNames(slots: readonly SseSlot[]): string[] {
-  return [...new Set<string>([...CORE_EVENT_NAMES, ...slots.flatMap((slot) => slot.eventNames)])]
-}
 
 type StreamCacheAction = CacheAction | { kind: 'invalidate-project-set' }
 
@@ -179,17 +172,7 @@ export interface StreamStatus {
  * project's counts changing under an open menu is still visual noise, and
  * coalescing keeps only the last one per project anyway.
  */
-/**
- * `slots` are the mounted integrations' stream slots. Their event names are
- * listened for in addition to core's; a slot that arrives or leaves after the
- * connection opened adds or removes its listeners on the live source, without
- * a reconnect.
- */
-export function useLoomStream(
-  interactionCount: number,
-  slots: readonly SseSlot[],
-  toast: SseHost['toast'],
-): StreamStatus {
+export function useLoomStream(interactionCount: number): StreamStatus {
   const qc = useQueryClient()
   const pendingMutations = useIsMutating()
   const busy = interactionCount > 0 || pendingMutations > 0
@@ -205,10 +188,6 @@ export function useLoomStream(
   busyRef.current = busy
   streamBusy.current = busy
 
-  /**
-   * Apply now, or park until the interaction ends. Stable identity (it only
-   * reads refs) so the EventSource effect never has to re-subscribe.
-   */
   const dispatch = useCallback(
     (actions: StreamCacheAction[]) => {
       if (actions.length === 0) return
@@ -223,62 +202,15 @@ export function useLoomStream(
   )
   const dispatchRef = useRef(dispatch)
   dispatchRef.current = dispatch
-  const slotsRef = useRef(slots)
-  slotsRef.current = slots
-  const toastRef = useRef(toast)
-  toastRef.current = toast
-  const sourceRef = useRef<EventSource | null>(null)
-  const listening = useRef(new Map<string, (e: Event) => void>())
 
-  /** Route one frame: core names here, the rest to the slot that claims them. */
-  const onFrame = useCallback(
-    (name: string, data: string) => {
-      if (name === 'projects-changed') {
-        dispatchRef.current(projectsChangedActions(data))
-        return
-      }
-      if ((CORE_EVENT_NAMES as readonly string[]).includes(name)) {
-        const event = parseEvent(name, data)
-        if (event) dispatchRef.current(actionsFor(event))
-        return
-      }
-      const host: SseHost = {
-        dispatch: (actions) => dispatchRef.current(actions),
-        toast: (t) => toastRef.current(t),
-      }
-      for (const slot of slotsRef.current) {
-        if (slot.eventNames.includes(name)) slot.onEvent(name, data, host)
-      }
-    },
-    [],
-  )
-
-  /**
-   * Make the source hear exactly the wanted names: add a listener for each new
-   * one and remove the listener of each name no mounted slot still wants.
-   */
-  const listen = useCallback(
-    (source: EventSource) => {
-      const wanted = new Set(streamEventNames(slotsRef.current))
-      for (const [name, listener] of listening.current) {
-        if (wanted.has(name)) continue
-        source.removeEventListener(name, listener)
-        listening.current.delete(name)
-      }
-      for (const name of wanted) {
-        if (listening.current.has(name)) continue
-        const listener = (e: Event) => onFrame(name, (e as MessageEvent<string>).data)
-        listening.current.set(name, listener)
-        source.addEventListener(name, listener)
-      }
-    },
-    [onFrame],
-  )
-
-  const names = streamEventNames(slots).join(',')
-  useEffect(() => {
-    if (sourceRef.current) listen(sourceRef.current)
-  }, [names, listen])
+  const onFrame = useCallback((name: string, data: string) => {
+    if (name === 'projects-changed') {
+      dispatchRef.current(projectsChangedActions(data))
+      return
+    }
+    const event = parseEvent(name, data)
+    if (event) dispatchRef.current(actionsFor(event))
+  }, [])
 
   // Flush the moment the UI goes quiet.
   useEffect(() => {
@@ -290,8 +222,6 @@ export function useLoomStream(
   }, [busy, qc])
 
   useEffect(() => {
-    // The mock transport has no server to stream from; say so honestly rather
-    // than showing a live dot that means nothing.
     if (MOCK_MODE || typeof EventSource === 'undefined') return
 
     let source: EventSource | null = null
@@ -305,24 +235,19 @@ export function useLoomStream(
       source = new EventSource('/api/events')
 
       source.onopen = () => {
-        // A reconnect means we may have missed events entirely; the backend
-        // re-sends a health snapshot, but issue data has to be swept once.
         dispatchRef.current(actionsForConnect(everConnected))
         everConnected = true
         attempt = 0
         setStatus((s) => ({ ...s, state: 'live', attempts: 0 }))
       }
 
-      sourceRef.current = source
-      listening.current = new Map()
-      listen(source)
+      for (const name of CORE_EVENT_NAMES) {
+        source.addEventListener(name, (e: Event) => onFrame(name, (e as MessageEvent<string>).data))
+      }
 
       source.onerror = () => {
-        // EventSource retries on its own schedule; close it so the backoff
-        // here is the only one in play.
         source?.close()
         source = null
-        sourceRef.current = null
         if (closed) return
 
         const delay = backoffDelay(attempt)
@@ -342,9 +267,8 @@ export function useLoomStream(
       closed = true
       if (retry) window.clearTimeout(retry)
       source?.close()
-      sourceRef.current = null
     }
-  }, [listen])
+  }, [onFrame])
 
   return status
 }

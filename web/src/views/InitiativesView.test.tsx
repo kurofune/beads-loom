@@ -7,7 +7,6 @@ import { api, ApiError } from '@/api/client'
 import { qk } from '@/api/hooks'
 import type { Initiative, Project } from '@/api/types'
 import { ToastProvider } from '@/components/Toast'
-import { IntegrationRoots } from '@/integrations'
 import { INITIATIVE_COLUMNS, initiativeColumns, InitiativesView } from './InitiativesView'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
@@ -142,7 +141,6 @@ async function renderInitiatives({
     root?.render(
       <QueryClientProvider client={qc}>
         <ToastProvider>
-          <IntegrationRoots>
             <MemoryRouter initialEntries={[initial]}>
               <LocationProbe />
               <Routes>
@@ -154,7 +152,6 @@ async function renderInitiatives({
                 <Route path="/:project/work" element={<div>Work route</div>} />
               </Routes>
             </MemoryRouter>
-          </IntegrationRoots>
         </ToastProvider>
       </QueryClientProvider>,
     )
@@ -301,7 +298,7 @@ describe('InitiativesView updates column', () => {
     sheet.real = true
     const historySpy = vi
       .spyOn(api, 'initiativeUpdates')
-      .mockResolvedValue({ updates: [], knownIssueIds: [], knownRunIds: [] })
+      .mockResolvedValue({ updates: [], knownIssueIds: [] })
     const { container } = await renderView([initiative('epic-a')], '/loom/initiatives/epic-a/updates')
 
     expect(historySpy).toHaveBeenCalledWith('loom', 'epic-a')

@@ -30,7 +30,6 @@ import (
 	"github.com/kurofune/beads-loom/internal/integration/djinn"
 	"github.com/kurofune/beads-loom/internal/queries"
 	"github.com/kurofune/beads-loom/internal/registry"
-	"github.com/kurofune/beads-loom/internal/runs"
 	"github.com/kurofune/beads-loom/internal/sse"
 	"github.com/kurofune/beads-loom/internal/webembed"
 )
@@ -89,12 +88,10 @@ func run() error {
 	bdVersion := checkBD(log)
 	banner(cfg, bdVersion)
 
-	// The live-update hub comes first: the integrations publish on it, and the
-	// registry asks them for capabilities on every refresh.
 	hub := sse.NewHub()
 	defer hub.Close()
 
-	integrations := buildIntegrations(cfg, hub, log)
+	integrations := buildIntegrations(cfg, log)
 
 	reg := registry.New(cfg, integrations.Detectors()...)
 	defer reg.Close()
@@ -143,17 +140,6 @@ func run() error {
 		log.Info("no frontend embedded; serving the API only",
 			"hint", "make build embeds web/dist, or use make dev for vite on :5173")
 	}
-
-	// Each integration watches the projects it applies to; discovery attaches
-	// and detaches projects while Loom runs.
-	for _, p := range reg.Snapshot() {
-		integrations.ProjectAdded(p)
-	}
-	integrationsDone := make(chan struct{})
-	go func() {
-		defer close(integrationsDone)
-		integrations.Run(ctx)
-	}()
 
 	disc, discDone, err := startDiscovery(ctx, cfg, log, reg, monitor, integrations, hub)
 	if err != nil {
@@ -209,36 +195,19 @@ func run() error {
 		if err := srv.Shutdown(shutdownCtx); err != nil {
 			log.Warn("graceful shutdown timed out", "err", err)
 		}
-		// Each integration releases what it owns; djinn stops its managed
-		// summoner runs and names every live drain it kills.
-		integrations.Close(shutdownCtx)
-
 		// Ends any SSE handler still parked on its subscription.
 		hub.Close()
 		<-refreshDone
-		<-integrationsDone
 		<-discDone
 		<-serveErr
 	}
 	return nil
 }
 
-// buildIntegrations is the compiled-in provider list. A provider that config
-// turns off is left out entirely, so it has no routes, no watchers and no
-// capabilities anywhere.
-func buildIntegrations(cfg *config.Config, hub *sse.Hub, log *slog.Logger) integration.Set {
+func buildIntegrations(cfg *config.Config, log *slog.Logger) integration.Set {
 	var set integration.Set
 	if cfg.DjinnEnabled() {
-		settings := make(map[string]*config.Summoner, len(cfg.Projects))
-		for _, pc := range cfg.Projects {
-			settings[pc.Name] = pc.DjinnSettings()
-		}
-		p := djinn.New(djinn.Options{Settings: settings, ProductsHome: djinn.ProductsHome(), Hub: hub, Logger: log})
-		if _, err := p.Manager().ResolveBinary(); err != nil {
-			log.Warn("summoner not found on PATH; dispatch will report 503 until it is installed")
-		}
-		log.Info("djinn integration ready", "stateDir", p.Store().Root())
-		set = append(set, p)
+		set = append(set, djinn.New(djinn.Options{ProductsHome: djinn.ProductsHome(), Logger: log}))
 	} else {
 		log.Info("djinn integration disabled by integrations.djinn.enabled: false")
 	}
@@ -305,15 +274,11 @@ func startDiscovery(
 			added, removed := reg.SetDiscovered(ps)
 			for _, name := range removed {
 				monitor.Remove(name)
-				integrations.ProjectRemoved(name)
 			}
 			for _, name := range added {
 				// The monitor's first tick resolves and health-checks the
 				// project, so no explicit refresh is needed here.
 				monitor.Add(name)
-				if p, err := reg.Get(name); err == nil {
-					integrations.ProjectAdded(p)
-				}
 			}
 			if len(added) > 0 || len(removed) > 0 {
 				log.Info("discovered project set changed", "added", added, "removed", removed)
@@ -430,9 +395,8 @@ func usage() {
 	fmt.Fprintf(flag.CommandLine.Output(),
 		"\nEnvironment:\n"+
 			"  %s\tpath to config.yaml (overridden by --config)\n"+
-			"  %s\twhere run records and console captures are kept\n"+
 			"\nSee README.md for the full configuration reference.\n",
-		config.EnvConfigPath, runs.StateDirEnv)
+		config.EnvConfigPath)
 }
 
 // banner prints the startup summary to stdout.
@@ -450,21 +414,12 @@ func banner(cfg *config.Config, bdVersion string) {
 
 	bdLine := bdVersion
 	if bdLine == "" {
-		bdLine = "NOT FOUND on PATH — writes and dispatch are disabled"
+		bdLine = "NOT FOUND on PATH — writes are disabled"
 	} else if !strings.Contains(bdLine, expectedBDVersion) {
 		bdLine += fmt.Sprintf("  (warning: verified against %s)", expectedBDVersion)
 	}
 
-	djinn := 0
-	for _, p := range cfg.Projects {
-		if (runs.Project{Name: p.Name, Workdir: p.Workdir}).IsDjinnProject() {
-			djinn++
-		}
-	}
 	projectLine := fmt.Sprintf("%d configured", len(cfg.Projects))
-	if djinn > 0 {
-		projectLine += fmt.Sprintf(", %d with .djinn", djinn)
-	}
 	if cfg.Discovery != nil && cfg.Discovery.Enabled {
 		projectLine += fmt.Sprintf(", discovery on (%d roots)", len(cfg.Discovery.Roots))
 	}

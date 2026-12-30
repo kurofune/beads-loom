@@ -171,7 +171,7 @@ describe('the initiatives rollup under a burst of writes', () => {
 
     function BoardTabWithMenu() {
       useInitiatives('loom', false)
-      useLoomStream(locks, [], () => {})
+      useLoomStream(locks)
       return null
     }
 

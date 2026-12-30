@@ -1,27 +1,10 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Issue, IssueList, Project, Run, Stats } from '@/api/types'
-import { DJINN, DJINN_NO_DISPATCH, testProject } from '@/test/projects'
+import type { Issue, IssueList, Project, Stats } from '@/api/types'
+import { testProject } from '@/test/projects'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
-
-/**
- * The djinn view seam, through the whole App against a stubbed fetch: the
- * real router, the real top bar, the real shortcut binding. A project's
- * `integrations` decides whether the Runs view exists at all.
- */
-
-const RUN: Run = {
-  id: 'run-history-1',
-  project: 'loom',
-  source: 'external',
-  startedAt: '2026-10-30T10:00:00Z',
-  endedAt: '2026-10-30T10:20:00Z',
-  state: 'finished',
-  beads: [],
-  costSoFar: 1.5,
-}
 
 let mounted: Root | undefined
 let container: HTMLDivElement
@@ -44,9 +27,7 @@ async function mountAt(path: string, projects: Project[], extra: (pathname: stri
       const body =
         url.pathname === '/api/projects'
           ? projects
-          : url.pathname.endsWith('/x/djinn/runs')
-            ? { runs: [RUN] }
-            : extra(url.pathname)
+          : extra(url.pathname)
       return new Response(JSON.stringify(body ?? { error: `no stub for ${url.pathname}` }), {
         status: body ? 200 : 404,
         headers: { 'Content-Type': 'application/json' },
@@ -227,55 +208,6 @@ describe('a project without djinn', () => {
   })
 })
 
-describe('a djinn project with runs', () => {
-  it('renders the Runs tab after Issues, and g r goes there', async () => {
-    await mountAt('/loom/backlog', [testProject('loom', DJINN)])
-    expect(tabs()).toEqual(['Work', 'Issues', 'Runs', 'Graph', 'Memories'])
-    await press('g', 'r')
-    expect(window.location.pathname).toBe('/loom/runs')
-  })
-
-  it('renders RunsView at /<project>/runs with its history', async () => {
-    await mountAt('/loom/runs', [testProject('loom', DJINN)])
-    await until(() => text().includes(RUN.id))
-    expect(currentTab()).toBe('Runs')
-    expect(text()).toContain(RUN.id)
-  })
-
-  it('renders RunsView at /<project>/runs/:runId', async () => {
-    await mountAt(`/loom/runs/${RUN.id}`, [testProject('loom', DJINN)])
-    await until(() => requests.some((r) => r.endsWith(`/x/djinn/runs/${RUN.id}`)))
-    expect(currentTab()).toBe('Runs')
-    expect(text()).not.toContain('Nothing here')
-    expect(requests).toContain(`/api/projects/loom/x/djinn/runs/${RUN.id}`)
-  })
-
-  // A link written before external run ids named their project still opens
-  // the run, and the server streams its lines under the id the detail returns.
-  it('tails a run opened by its legacy id under the canonical id', async () => {
-    const legacy = 'ext-20261030T100000Z'
-    const canonical = `${legacy}-0a1b2c3d`
-    const detail = { ...RUN, id: canonical, state: 'running', endedAt: undefined, activeSlots: [] }
-    await mountAt(`/loom/runs/${legacy}`, [testProject('loom', DJINN)], (pathname) =>
-      pathname.endsWith(`/x/djinn/runs/${legacy}`) ? detail : null,
-    )
-    await until(() => text().includes('Console'))
-    const { runLogs } = await import('@/integrations/djinn/run-log-store')
-    await act(async () => {
-      runLogs.append(canonical, ['appended lifecycle line'])
-    })
-    await settle(10)
-    expect(text().split('appended lifecycle line')).toHaveLength(2)
-  })
-
-  it('lists run history when djinn has runs but cannot dispatch', async () => {
-    await mountAt('/loom/runs', [testProject('loom', DJINN_NO_DISPATCH)])
-    await until(() => text().includes(RUN.id))
-    expect(currentTab()).toBe('Runs')
-    expect(text()).toContain(RUN.id)
-  })
-})
-
 /**
  * The boundary gate's render half: the App built with no integration at all.
  * Core must stand on its own — no integration's words, no integration's
@@ -379,8 +311,7 @@ describe('the App with zero integrations registered', () => {
   it('binds no issue.stage shortcut on the backlog or the board', async () => {
     await mountBare('/plain/backlog')
     const { SHORTCUTS } = await import('@/keyboard/registry')
-    const { registeredShortcuts } = await import('@/integrations')
-    const onSurface = [...SHORTCUTS, ...registeredShortcuts()].filter(
+    const onSurface = SHORTCUTS.filter(
       (s) => !s.surfaces || s.surfaces.includes('backlog') || s.surfaces.includes('board'),
     )
     expect(onSurface.length).toBeGreaterThan(0)

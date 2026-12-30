@@ -5,10 +5,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { vi } from 'vitest'
 import { qk } from '@/api/hooks'
 import type { Project } from '@/api/types'
-import { LabelRulesProvider } from '@/components/labels'
 import { LiveProvider } from '@/components/Live'
 import { ToastProvider } from '@/components/Toast'
-import { IntegrationRoots, IntegrationRoutes, mountIntegrations } from '@/integrations'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
@@ -22,22 +20,14 @@ export interface Rendered {
 
 type Reply = { status: number; body: unknown } | 'pending'
 
-/**
- * Mount `ui` inside the app's providers, with `projects` already in the
- * projects cache (so resolving capabilities costs no request) and fetch
- * answering from `routes` by path. Unknown paths answer 404. The label rules
- * are the current project's, as the shell provides them.
- */
 export async function renderWithProjects(
   ui: ReactNode,
   {
     projects,
-    current,
     routes = {},
     path = '/',
   }: {
     projects: Project[]
-    /** The project whose label rules the shell would provide. */
     current?: string
     routes?: Record<string, () => Reply>
     path?: string
@@ -59,7 +49,6 @@ export async function renderWithProjects(
   )
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   qc.setQueryData(qk.projects, projects)
-  const rules = mountIntegrations(projects.find((p) => p.name === current)).labels
   const container = document.createElement('div')
   document.body.append(container)
   const root: Root = createRoot(container)
@@ -68,12 +57,7 @@ export async function renderWithProjects(
       <QueryClientProvider client={qc}>
         <ToastProvider>
           <LiveProvider>
-            <IntegrationRoots>
-              <MemoryRouter initialEntries={[path]}>
-                <IntegrationRoutes />
-                <LabelRulesProvider rules={rules}>{ui}</LabelRulesProvider>
-              </MemoryRouter>
-            </IntegrationRoots>
+            <MemoryRouter initialEntries={[path]}>{ui}</MemoryRouter>
           </LiveProvider>
         </ToastProvider>
       </QueryClientProvider>,

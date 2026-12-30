@@ -5,7 +5,6 @@ import { useBulkPatch, usePatchIssue } from '@/api/mutations'
 import { isActive, priorityLabel, statusLabel } from '@/lib/beads'
 import { Menu, type MenuItem, type MenuRequest } from './Menu'
 import { useToast } from './Toast'
-import { useLabelRules } from './labels'
 import { LabelChip } from './primitives'
 
 /**
@@ -52,7 +51,6 @@ export function EditMenu({
   const toast = useToast()
   const patch = usePatchIssue(project)
   const bulk = useBulkPatch(project)
-  const labelRules = useLabelRules()
   const { statuses } = useProjectSchema(project)
   const writeBlock = useWriteBlock(project)
 
@@ -179,8 +177,7 @@ export function EditMenu({
 
   // Labels — multi-select, and the only menu that stays open between picks.
   const inUse = [...new Set(issues.flatMap((i) => i.labels))]
-  const seeds = [...SEED_LABELS, ...labelRules.filter((r) => r.seed).map((r) => r.name)]
-  const options = [...new Set([...inUse, ...seeds])].sort()
+  const options = [...new Set([...inUse, ...SEED_LABELS])].sort()
   // With several issues selected, a label is "on" only when all of them carry
   // it; picking it then adds it to the ones missing it.
   const onAll = (label_: string) => targets.length > 0 && targets.every((i) => i.labels.includes(label_))

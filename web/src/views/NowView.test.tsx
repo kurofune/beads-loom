@@ -14,7 +14,6 @@ import {
 } from '@/api/types'
 import { useInteractionLock } from '@/components/Live'
 import { ToastProvider } from '@/components/Toast'
-import { IntegrationRoots } from '@/integrations'
 import { testIssue } from '@/test/issues'
 import { SHORTCUTS } from '@/keyboard/registry'
 import { WORK_TABS } from '@/lib/work'
@@ -173,7 +172,6 @@ async function renderNow({
     root?.render(
       <QueryClientProvider client={queries}>
         <ToastProvider>
-          <IntegrationRoots>
             <MemoryRouter initialEntries={[path]}>
               <Where />
               <Routes>
@@ -181,7 +179,6 @@ async function renderNow({
                 <Route path="/now/issue/:project/:id" element={<NowView projects={projects} />} />
               </Routes>
             </MemoryRouter>
-          </IntegrationRoots>
         </ToastProvider>
       </QueryClientProvider>,
     )

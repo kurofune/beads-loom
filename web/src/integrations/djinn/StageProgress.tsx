@@ -8,8 +8,7 @@ import { InlineError } from '@/components/states'
 import { idleFor } from '@/lib/activity'
 import { absoluteTime, exactTime, formatDuration } from '@/lib/time'
 import type { RowMarkProps } from '../types'
-import { djinnKeys } from './live'
-import { elapsed, runOutcome, stageDoing, stageName, stagesToCome } from './stages'
+import { djinnKeys, elapsed, runOutcome, stageDoing, stageName, stagesToCome } from './stages'
 
 const LIVE_POLL_MS = 5_000
 const IDLE_POLL_MS = 30_000

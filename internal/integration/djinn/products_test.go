@@ -48,7 +48,7 @@ func TestWorkListsReadsEveryProduct(t *testing.T) {
 		}
 	}
 
-	got := New(Options{StateDir: t.TempDir(), ProductsHome: home}).WorkLists(context.Background())
+	got := New(Options{ProductsHome: home}).WorkLists(context.Background())
 	want := []discovery.WorkList{
 		{Name: "arcade", Provider: "djinn", Workdir: localList, Checkout: arcade, WorkLabel: "djinn-work"},
 		{Name: "bare", Provider: "djinn", Workdir: noOriginList, WorkLabel: "djinn-work"},
@@ -61,7 +61,7 @@ func TestWorkListsReadsEveryProduct(t *testing.T) {
 
 func TestWorkListsWithoutProductsIsEmpty(t *testing.T) {
 	for _, home := range []string{"", filepath.Join(t.TempDir(), "absent")} {
-		if got := New(Options{StateDir: t.TempDir(), ProductsHome: home}).WorkLists(context.Background()); len(got) != 0 {
+		if got := New(Options{ProductsHome: home}).WorkLists(context.Background()); len(got) != 0 {
 			t.Errorf("ProductsHome %q: WorkLists() = %+v, want none", home, got)
 		}
 	}

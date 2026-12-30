@@ -5,7 +5,7 @@ import { BoardCard } from '@/components/BoardCard'
 import { EpicGroup } from '@/views/WorkTree'
 import { mountIntegrations, registeredIntegrations } from '@/integrations'
 import { testIssue } from '@/test/issues'
-import { DJINN, testProject } from '@/test/projects'
+import { testProject } from '@/test/projects'
 import { renderWithProjects, settle, until, type Rendered } from '@/test/render'
 import type { WorkBlock, WorkDisplay } from '@/lib/work'
 import { StageMark, StagesSection } from './StageProgress'
@@ -58,31 +58,18 @@ const states = (root: ParentNode) => [...root.querySelectorAll('[data-step-state
 const lines = (root: ParentNode) => [...root.querySelectorAll('li')].map((li) => li.textContent)
 
 describe('what a djinn work list mounts', () => {
-  it('is its stages and nothing that needs .djinn', () => {
+  it('mounts the badge, stage row mark and stages section', () => {
     const mounted = mountIntegrations(arcade, registeredIntegrations())
+    expect(mounted.projectBadges).toHaveLength(1)
     expect(mounted.detailSections.map((s) => s.id)).toEqual(['stages'])
     expect(mounted.rowMarks.map((s) => s.id)).toEqual(['stage'])
-    for (const slot of [
-      mounted.views,
-      mounted.projectBadges,
-      mounted.issueActions,
-      mounted.bulkActions,
-      mounted.statTiles,
-      mounted.labels,
-      mounted.paletteCommands,
-      mounted.shortcuts,
-    ]) {
-      expect(slot).toEqual([])
-    }
-    expect(mounted.workspaces.map((w) => w.enabled)).toEqual([false])
   })
 
-  it('leaves a project with .djinn as it was, without stages', () => {
-    const mounted = mountIntegrations(testProject('loom', DJINN), registeredIntegrations())
+  it('mounts nothing for a plain project', () => {
+    const mounted = mountIntegrations(testProject('plain'), registeredIntegrations())
+    expect(mounted.projectBadges).toEqual([])
+    expect(mounted.detailSections).toEqual([])
     expect(mounted.rowMarks).toEqual([])
-    expect(mounted.detailSections.map((s) => s.id)).toEqual(['evidence'])
-    expect(mounted.issueActions).toHaveLength(1)
-    expect(mounted.projectBadges).toHaveLength(1)
   })
 })
 

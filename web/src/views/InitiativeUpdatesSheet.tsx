@@ -28,14 +28,11 @@ export function InitiativeUpdatesSheet({
   epic,
   onClose,
   onOpenIssue,
-  onOpenRun,
 }: {
   project: string
   epic: string
   onClose: () => void
   onOpenIssue: (id: string) => void
-  /** Opens a cited run's detail page. Only runs the project has are cited as links. */
-  onOpenRun: (id: string) => void
 }) {
   const { data, isLoading, error, refetch } = useInitiativeUpdates(project, epic)
   const panelRef = useRef<HTMLElement>(null)
@@ -44,7 +41,6 @@ export function InitiativeUpdatesSheet({
 
   const updates = useMemo(() => data?.updates ?? [], [data?.updates])
   const knownIssueIds = useMemo(() => data?.knownIssueIds ?? [], [data?.knownIssueIds])
-  const knownRunIds = useMemo(() => data?.knownRunIds ?? [], [data?.knownRunIds])
   const newestWeek = updates[0]?.week
 
   // Nothing refetches under an open sheet or its confirm dialog.
@@ -103,7 +99,6 @@ export function InitiativeUpdatesSheet({
             update={update}
             expanded={isExpanded(update)}
             knownIssueIds={knownIssueIds}
-            knownRunIds={knownRunIds}
             onToggle={() =>
               setExpanded((current) => ({
                 ...current,
@@ -111,7 +106,6 @@ export function InitiativeUpdatesSheet({
               }))
             }
             onOpenIssue={onOpenIssue}
-            onOpenRun={onOpenRun}
             onPublish={() => setConfirming(update)}
           />
         ))}
@@ -186,25 +180,21 @@ function UpdateRow({
   update,
   expanded,
   knownIssueIds,
-  knownRunIds,
   onToggle,
   onOpenIssue,
-  onOpenRun,
   onPublish,
 }: {
   update: InitiativeUpdate
   expanded: boolean
   knownIssueIds: string[]
-  knownRunIds: string[]
   onToggle: () => void
   onOpenIssue: (id: string) => void
-  onOpenRun: (id: string) => void
   onPublish: () => void
 }) {
   const draft = update.status === 'draft'
   const rendered = useMemo(
-    () => (expanded ? linkifyCitations(update.body, knownIssueIds, knownRunIds) : ''),
-    [expanded, update.body, knownIssueIds, knownRunIds],
+    () => (expanded ? linkifyCitations(update.body, knownIssueIds) : ''),
+    [expanded, update.body, knownIssueIds],
   )
 
   return (
@@ -241,7 +231,7 @@ function UpdateRow({
               This week's stored value could not be read: {update.parseError}
             </p>
           ) : (
-            <Markdown onIssueLink={onOpenIssue} onRunLink={onOpenRun}>
+            <Markdown onIssueLink={onOpenIssue}>
               {rendered}
             </Markdown>
           )}

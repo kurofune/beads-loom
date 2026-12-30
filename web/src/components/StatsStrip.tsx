@@ -1,29 +1,9 @@
 import { useMemo } from 'react'
 import type { ApiError } from '@/api/client'
 import type { Stats, TrendPoint } from '@/api/types'
-import { useIntegrations } from '@/integrations'
 import { InlineError, InlineLoading } from './states'
 
-/**
- * The backlog's stats strip.
- *
- * One row, four facts, no chrome. The trend is a sparkline rather than a chart
- * because the question it answers is "are we closing faster than we're opening"
- * — a shape, not a set of values — and a real chart with axes would cost four
- * times the vertical space to say the same thing less quickly.
- *
- * Every number is a *link into an answer*: ready frontier is what can start,
- * dep-blocked is what is stuck behind something, and the two are deliberately
- * adjacent because their ratio is the health of the backlog. Mounted
- * integrations add their own tiles at the end (djinn: spend).
- *
- * Until the counts arrive the strip holds its row with a loading bar; a failed
- * count is said inline with a Retry, beside the last good counts when there
- * are some. The project is up when this renders, so a slow count (504
- * query_timeout) is never the unreachable-server panel.
- */
 export function StatsStrip({
-  project,
   stats,
   error,
   onRetry,
@@ -32,7 +12,7 @@ export function StatsStrip({
   onFilterStale,
   staleCount,
 }: {
-  project: string
+  project?: string
   stats: Stats | undefined
   error?: ApiError | null
   onRetry?: () => void
@@ -55,7 +35,6 @@ export function StatsStrip({
   }
   return (
     <StatsRow
-      project={project}
       stats={stats}
       error={error}
       onRetry={onRetry}
@@ -68,7 +47,6 @@ export function StatsStrip({
 }
 
 function StatsRow({
-  project,
   stats,
   error,
   onRetry,
@@ -77,7 +55,6 @@ function StatsRow({
   onFilterStale,
   staleCount,
 }: {
-  project: string
   stats: Stats
   error?: ApiError | null
   onRetry?: () => void
@@ -89,7 +66,6 @@ function StatsRow({
 }) {
   const ready = stats.readyFrontier ?? stats.ready
   const trend = stats.trend ?? []
-  const { statTiles } = useIntegrations(project)
 
   return (
     <div
@@ -144,10 +120,6 @@ function StatsRow({
       <span className="mono text-[10.5px] text-faint" title="Closed in the last 7 days">
         <span className="text-[12px] text-muted">{stats.closedLast7d}</span> closed 7d
       </span>
-
-      {statTiles.map((tile) => (
-        <tile.component key={tile.id} project={project} />
-      ))}
 
       {error && (
         <span className="shrink-0 whitespace-nowrap">

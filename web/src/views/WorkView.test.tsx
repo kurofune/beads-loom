@@ -6,7 +6,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { api, ApiError } from '@/api/client'
 import { BUILTIN_SCHEMA, type Issue, type IssueDetail, type NeedsYouEntry, type Project } from '@/api/types'
 import { ToastProvider } from '@/components/Toast'
-import { IntegrationRoots } from '@/integrations'
 import { BOARD_PAGE_SIZE } from '@/lib/board'
 import { reveal } from '@/lib/reveal'
 import { WorkView } from './WorkView'
@@ -146,7 +145,6 @@ async function renderWork(
     root?.render(
       <QueryClientProvider client={queries}>
         <ToastProvider>
-          <IntegrationRoots>
             <MemoryRouter initialEntries={['/kas/work']}>
               <Where />
               <Routes>
@@ -154,7 +152,6 @@ async function renderWork(
                 <Route path="/:project/work/issue/:id" element={<WorkView projects={projects} />} />
               </Routes>
             </MemoryRouter>
-          </IntegrationRoots>
         </ToastProvider>
       </QueryClientProvider>,
     )

@@ -6,7 +6,6 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '@/api/client'
 import type { Project } from '@/api/types'
 import { ToastProvider } from '@/components/Toast'
-import { IntegrationRoots } from '@/integrations'
 import { GraphView } from './GraphView'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
@@ -56,14 +55,12 @@ async function renderGraph(initial: string) {
     root?.render(
       <QueryClientProvider client={qc}>
         <ToastProvider>
-          <IntegrationRoots>
             <MemoryRouter initialEntries={[initial]}>
               <LocationProbe />
               <Routes>
                 <Route path="/:project/graph" element={<GraphView projects={[project]} />} />
               </Routes>
             </MemoryRouter>
-          </IntegrationRoots>
         </ToastProvider>
       </QueryClientProvider>,
     )

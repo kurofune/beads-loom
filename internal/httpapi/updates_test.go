@@ -8,20 +8,14 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/kurofune/beads-loom/internal/bdexec"
 	"github.com/kurofune/beads-loom/internal/config"
-	"github.com/kurofune/beads-loom/internal/integration"
-	"github.com/kurofune/beads-loom/internal/integration/djinn"
 	"github.com/kurofune/beads-loom/internal/registry"
-	"github.com/kurofune/beads-loom/internal/runs"
 	"github.com/kurofune/beads-loom/internal/updates"
 )
 
@@ -87,40 +81,7 @@ type updatesDriver struct{ conn *updatesConn }
 
 func (d updatesDriver) Open(string) (driver.Conn, error) { return d.conn, nil }
 
-// newUpdatesServer wires a server whose bd is a mock and whose SQL is scripted.
-// No integration is mounted, so the server has no run history.
 func newUpdatesServer(t *testing.T, conn *updatesConn) (*Server, *bdexec.MockRunner, string) {
-	t.Helper()
-	return buildUpdatesServer(t, conn, func(string) integration.Set { return nil })
-}
-
-// newUpdatesServerWithRunHistory is newUpdatesServer with the djinn provider
-// registered through New(Options{Integrations: ...}), the way the binary does
-// it. Its run history holds one persisted run per id.
-func newUpdatesServerWithRunHistory(t *testing.T, conn *updatesConn, runIDs ...string) (*Server, *bdexec.MockRunner, string) {
-	t.Helper()
-	return buildUpdatesServer(t, conn, func(workdir string) integration.Set {
-		if err := os.MkdirAll(filepath.Join(workdir, ".djinn"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		provider := djinn.New(djinn.Options{StateDir: t.TempDir()})
-		for i, id := range runIDs {
-			run := runs.Run{
-				ID:        id,
-				Project:   "loom",
-				State:     runs.StateFinished,
-				Source:    runs.SourceLoom,
-				StartedAt: time.Date(2026, 8, 4, 12, i, 0, 0, time.UTC),
-			}
-			if err := provider.Store().Save(run); err != nil {
-				t.Fatal(err)
-			}
-		}
-		return integration.Set{provider}
-	})
-}
-
-func buildUpdatesServer(t *testing.T, conn *updatesConn, integrations func(workdir string) integration.Set) (*Server, *bdexec.MockRunner, string) {
 	t.Helper()
 	workdir := t.TempDir()
 	reg := registry.New(&config.Config{Projects: []config.Project{{Name: "loom", Workdir: workdir}}})
@@ -135,7 +96,7 @@ func buildUpdatesServer(t *testing.T, conn *updatesConn, integrations func(workd
 	t.Cleanup(func() { db.Close() })
 
 	bdRunner := bdexec.NewMockRunner()
-	s := New(Options{Registry: reg, BD: bdexec.New(bdRunner), Integrations: integrations(workdir)})
+	s := New(Options{Registry: reg, BD: bdexec.New(bdRunner)})
 	s.queryDB = func(ctx context.Context, project string, fn func(context.Context, *sql.DB) error) error {
 		if project != "loom" {
 			t.Fatalf("queryDB project = %q, want loom", project)
@@ -275,96 +236,6 @@ func TestInitiativeUpdatesReturnHistoryNewestFirstWithResolvedCitations(t *testi
 	}
 	if !askedReadOnly {
 		t.Fatalf("asked = %#v, want the id-shaped prose checked and rejected", conn.asked)
-	}
-}
-
-// A run id is a citation shape with a Loom surface behind it, so it resolves
-// the way a bead id does: only the ids the project's run history knows come
-// back, and only those become links.
-func TestInitiativeUpdatesResolveCitedRunIDsAgainstRunHistory(t *testing.T) {
-	const known = "run-1754270000000000000"
-	const stale = "run-1600000000000000000"
-	store := map[string]string{
-		updates.Key("loom-d1q", "2026-W32"): storedValue(t, "loom-d1q", "2026-W32", "draft",
-			"## Closed\n- loom-d1q.1 landed, verified by "+known+
-				"\n- loom-d1q.2 started under "+stale+"\n"),
-	}
-	s, _, _ := newUpdatesServerWithRunHistory(t, &updatesConn{real: map[string]bool{"loom-d1q.1": true}}, known)
-	s.bd = bdexec.New(kvBackedRunner(store))
-
-	rec := do(t, s, http.MethodGet, "/api/projects/loom/initiatives/loom-d1q/updates", "")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200 (body %s)", rec.Code, rec.Body.String())
-	}
-	var got struct {
-		KnownIssueIDs []string `json:"knownIssueIds"`
-		KnownRunIDs   []string `json:"knownRunIds"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(got.KnownRunIDs, []string{known}) {
-		t.Fatalf("knownRunIds = %#v, want only the run the history has", got.KnownRunIDs)
-	}
-	if !reflect.DeepEqual(got.KnownIssueIDs, []string{"loom-d1q.1"}) {
-		t.Fatalf("knownIssueIds = %#v, want the bead half unchanged", got.KnownIssueIDs)
-	}
-}
-
-// A citation written before external run ids named their project carries the
-// ext-<timestamp> alias. Against real external history it links exactly when
-// that alias denotes a run the project has, as History.Get resolves it.
-func TestInitiativeUpdatesResolveALegacyExternalRunCitation(t *testing.T) {
-	const legacy = "ext-20260624T074233Z"
-	const noRun = "ext-20260624T074234Z"
-	store := map[string]string{
-		updates.Key("loom-d1q", "2026-W26"): storedValue(t, "loom-d1q", "2026-W26", "draft",
-			"## Closed\n- loom-d1q.1 landed under "+legacy+
-				"\n- loom-d1q.2 started under "+noRun+"\n"),
-	}
-	s, _, _ := buildUpdatesServer(t, &updatesConn{real: map[string]bool{"loom-d1q.1": true}}, func(workdir string) integration.Set {
-		logDir := runs.Project{Name: "loom", Workdir: workdir}.LegacySummonerLogDir()
-		if err := os.MkdirAll(logDir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		writeFile(t, filepath.Join(logDir, "2026-06-24.log"),
-			"2026-06-24T07:42:33Z\tloom-d1q.1\tspawn\n"+
-				"2026-06-24T07:55:50Z\tloom-d1q.1\texit\tCOMPLETE\tclosed\n")
-		return integration.Set{djinn.New(djinn.Options{StateDir: t.TempDir()})}
-	})
-	s.bd = bdexec.New(kvBackedRunner(store))
-
-	rec := do(t, s, http.MethodGet, "/api/projects/loom/initiatives/loom-d1q/updates", "")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200 (body %s)", rec.Code, rec.Body.String())
-	}
-	var got struct {
-		KnownRunIDs []string `json:"knownRunIds"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(got.KnownRunIDs, []string{legacy}) {
-		t.Fatalf("knownRunIds = %#v, want the legacy alias of the run the history has, and not the one of no run", got.KnownRunIDs)
-	}
-}
-
-// Update history is served for every project; run history exists only for a
-// djinn project. A project without one answers with no linkable runs, not a 500.
-func TestInitiativeUpdatesReturnNoKnownRunIDsWithoutRunHistory(t *testing.T) {
-	store := map[string]string{
-		updates.Key("loom-d1q", "2026-W32"): storedValue(t, "loom-d1q", "2026-W32", "draft",
-			"- loom-d1q.1 landed, verified by run-1754270000000000000\n"),
-	}
-	s, _, _ := newUpdatesServer(t, &updatesConn{})
-	s.bd = bdexec.New(kvBackedRunner(store))
-
-	rec := do(t, s, http.MethodGet, "/api/projects/loom/initiatives/loom-d1q/updates", "")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200 (body %s)", rec.Code, rec.Body.String())
-	}
-	if !strings.Contains(rec.Body.String(), `"knownRunIds":[]`) {
-		t.Fatalf("body = %s, want an empty knownRunIds array", rec.Body.String())
 	}
 }
 

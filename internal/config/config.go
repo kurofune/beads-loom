@@ -82,27 +82,6 @@ type Project struct {
 	// Server names an entry in Config.Servers. Empty means "resolve locally
 	// from <workdir>/.beads/dolt-server.port".
 	Server string `yaml:"server,omitempty"`
-	// Summoner is the legacy spelling of Integrations.Djinn. It still decodes;
-	// DjinnSettings decides which one applies.
-	Summoner     *Summoner            `yaml:"summoner,omitempty"`
-	Integrations *ProjectIntegrations `yaml:"integrations,omitempty"`
-}
-
-// ProjectIntegrations holds one project's settings for each optional
-// integration.
-type ProjectIntegrations struct {
-	Djinn *Summoner `yaml:"djinn,omitempty"`
-}
-
-// DjinnSettings returns the project's djinn dispatch defaults, or nil when it
-// sets none. integrations.djinn wins over the legacy summoner block as a whole
-// block: the two are never merged field by field, so what the file says under
-// integrations.djinn is exactly what applies.
-func (p Project) DjinnSettings() *Summoner {
-	if p.Integrations != nil && p.Integrations.Djinn != nil {
-		return p.Integrations.Djinn
-	}
-	return p.Summoner
 }
 
 // Values of integrations.djinn.enabled.
@@ -156,13 +135,6 @@ func (c *Config) DjinnMode() string {
 
 // DjinnEnabled reports whether the djinn integration is on at all.
 func (c *Config) DjinnEnabled() bool { return c.DjinnMode() != DjinnOff }
-
-// Summoner holds per-project defaults for dispatching djinn workers.
-type Summoner struct {
-	MaxWorkers int  `yaml:"max_workers,omitempty"`
-	MaxBeads   int  `yaml:"max_beads,omitempty"`
-	NoPush     bool `yaml:"no_push,omitempty"`
-}
 
 // DefaultYAML is the config shipped when the user has none. It names no
 // projects: discovery finds the beads workspaces under the directory Loom
@@ -400,27 +372,6 @@ func (c *Config) validate(label string) error {
 		if p.Server != "" && !seenServer[p.Server] {
 			return fmt.Errorf("config %s: project %q: unknown server %q", label, p.Name, p.Server)
 		}
-		if err := p.Summoner.validate("summoner"); err != nil {
-			return fmt.Errorf("config %s: project %q: %w", label, p.Name, err)
-		}
-		if p.Integrations != nil {
-			if err := p.Integrations.Djinn.validate("integrations.djinn"); err != nil {
-				return fmt.Errorf("config %s: project %q: %w", label, p.Name, err)
-			}
-		}
-	}
-	return nil
-}
-
-func (s *Summoner) validate(field string) error {
-	if s == nil {
-		return nil
-	}
-	if s.MaxWorkers < 0 {
-		return fmt.Errorf("%s.max_workers must be >= 0", field)
-	}
-	if s.MaxBeads < 0 {
-		return fmt.Errorf("%s.max_beads must be >= 0", field)
 	}
 	return nil
 }

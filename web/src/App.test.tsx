@@ -1,51 +1,13 @@
-import { act, Children, isValidElement, type ReactNode } from 'react'
+import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { BrowserRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DiscoveryStatus } from '@/api/types'
 import { PROJECT_SNIPPET } from '@/components/NoProjectsFound'
-import { IntegrationRoots, IntegrationRoutes } from '@/integrations'
 import { issuePage, testIssue } from '@/test/issues'
 import { testProject } from '@/test/projects'
 import { DEFAULT_THEME, nextTheme, STORAGE_KEY, THEMES, themeOf, type ThemeId } from '@/lib/theme'
-import App from './App'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
-
-/**
- * The chain of component types from the root down to `target`, or null when
- * `target` never appears. Walking the element tree — instead of mounting it —
- * pins the provider NESTING, which is exactly what loom-p95 was about: the
- * unit suites rebuild an equivalent nesting by hand, so only an assertion on
- * App itself can notice the provider sliding back under the router.
- */
-function pathTo(node: ReactNode, target: unknown, trail: unknown[] = []): unknown[] | null {
-  if (!isValidElement(node)) return null
-  const next = [...trail, node.type]
-  if (node.type === target) return next
-  for (const child of Children.toArray((node.props as { children?: ReactNode }).children)) {
-    const found = pathTo(child, target, next)
-    if (found) return found
-  }
-  return null
-}
-
-describe('App wiring (loom-p95)', () => {
-  it('mounts the integration roots above the router, so a route swap cannot unmount djinn\'s queue', () => {
-    const path = pathTo(App(), BrowserRouter)
-    // The router must exist, and the roots must already be on the way down to
-    // it — an ancestor, never a descendant or a sibling. IntegrationRoots
-    // renders every registered root around its children (integrations tests).
-    expect(path).not.toBeNull()
-    expect(path).toContain(IntegrationRoots)
-  })
-
-  it('mounts the roots\' route parts inside the router, so djinn sees every project switch (loom-a7s)', () => {
-    const path = pathTo(App(), IntegrationRoutes)
-    expect(path).not.toBeNull()
-    expect(path).toContain(BrowserRouter)
-  })
-})
 
 /**
  * Whole-App mounts against a stubbed fetch, so these exercise the real routes,
